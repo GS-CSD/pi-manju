@@ -75,8 +75,6 @@ logs/               按时间戳保存的运行日志（本机生成）
 output/             本机交付文件，如成片和字幕
 ```
 
-项目旧名为 J.A.R.V.I.S；内部 `@jarvis/*` 包名和部分历史文档暂保留兼容。更多模块边界见[仓库结构图](doc/REPOSITORY_STRUCTURE.md)与[上下文地图](doc/CONTEXT-MAP.md)。
-
 ## 文档
 
 - [文档索引](doc/README.md)
