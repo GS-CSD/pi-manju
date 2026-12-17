@@ -8,6 +8,7 @@ import path from 'node:path';
 import {once} from 'node:events';
 const job=JSON.parse(await readFile(process.argv[2],'utf8'));
 const abort=new AbortController();let browser,server,encoder;
+let stage='settings';
 const progress=(value,message)=>process.send?.({type:'progress',progress:value,message});
 const stop=()=>{abort.abort();encoder?.kill('SIGKILL');void server?.kill().finally(()=>process.exit(1));setTimeout(()=>process.exit(1),2000).unref();};
 process.on('SIGTERM',stop);process.on('disconnect',stop);
@@ -31,6 +32,7 @@ async function info(file,frames){const bytes=await readFile(file);return {file:p
 try{
   if(![24,30,60].includes(job.fps)||!Number.isInteger(job.width)||!Number.isInteger(job.height)||job.width<2||job.height<2||job.width*job.height>1920*1080||job.width%2||job.height%2)throw Error('MOTION_INVALID_SETTINGS');
   await mkdir(job.output,{recursive:true});
+  stage='browser';
   server=await chromium.launchServer({headless:true,executablePath:job.chromium,chromiumSandbox:true,args:['--js-flags=--max-old-space-size=256'],timeout:30000});
   browser=await chromium.connect(server.wsEndpoint());
   const context=await browser.newContext({viewport:{width:job.width,height:job.height},serviceWorkers:'block',acceptDownloads:false});
@@ -42,6 +44,7 @@ try{
   for(let index=0;index<job.shots.length;index++){
     const shot=job.shots[index];abort.signal.throwIfAborted();
     const count=Math.round((shot.startSeconds+shot.durationSeconds)*job.fps)-Math.round(shot.startSeconds*job.fps);
+    stage='sandbox';
     const page=await context.newPage();
     // Commit the parent document before navigating the sandbox to srcdoc.
     // On a fresh about:blank Chromium can crash with SiteInstance::has_site_.
@@ -53,9 +56,18 @@ try{
     }),{times:1});
     await page.goto(parentUrl);
     const policy='<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data:; font-src data:; connect-src \'none\';">';
-    await page.locator('iframe').evaluate((element,html)=>{element.srcdoc='<!doctype html><html><head>'+html.policy+'</head><body>'+html.code+'</body></html>';},{policy,code:shot.html});
-    const frame=await page.locator('iframe').elementHandle().then(element=>element.contentFrame());
-    await frame.waitForFunction(()=>typeof window.renderFrame==='function',{},{timeout:10000});
+    // Wait for the srcdoc navigation to commit before accessing the child
+    // context. Frame readiness must not depend on headless animation frames.
+    const iframe=page.locator('iframe');
+    await iframe.evaluate((element,html)=>new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(Error('MOTION_SANDBOX_TIMEOUT')),10000);
+      element.addEventListener('load',()=>{clearTimeout(timer);resolve();},{once:true});
+      element.srcdoc='<!doctype html><html><head>'+html.policy+'</head><body>'+html.code+'</body></html>';
+    }),{policy,code:shot.html});
+    const frame=await iframe.elementHandle().then(element=>element.contentFrame());
+    stage='renderFrame';
+    await frame.waitForFunction(()=>typeof window.renderFrame==='function',undefined,{timeout:10000,polling:50});
+    stage='encoding';
     const file=path.join(job.output,`shot-${index+1}.mp4`);
     const {child,done}=startEncoder(['-y','-f','image2pipe','-vcodec','png','-framerate',String(job.fps),'-i','pipe:0','-an','-vf',`scale=${job.width}:${job.height}:force_original_aspect_ratio=decrease,pad=${job.width}:${job.height}:(ow-iw)/2:(oh-ih)/2:black,setsar=1`,'-c:v','libx264','-preset','veryfast','-crf','18','-pix_fmt','yuv420p','-frames:v',String(count),'-fs','134217728','-movflags','+faststart',file]);
     try{
@@ -75,4 +87,4 @@ try{
   await validate(final,total);
   await writeFile(path.join(job.output,'result.json'),JSON.stringify({shots:results,final:await info(final,total)}));
   await browser.close();await server.close();process.removeListener('disconnect',stop);process.send?.({type:'complete'});process.disconnect?.();
-}catch{await server?.kill().catch(()=>{});process.send?.({type:'failed'});process.exit(1);}
+}catch{await server?.kill().catch(()=>{});process.send?.({type:'failed',stage});process.exit(1);}

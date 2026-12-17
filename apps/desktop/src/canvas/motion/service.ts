@@ -33,7 +33,10 @@ export async function runMotionWorker(input:MotionWorkerInput):Promise<void>{
     const stop=(reason:string)=>{if(failure)return;failure=reason;child.kill('SIGTERM');killTimer=setTimeout(()=>{try{process.platform==='win32'?child.kill('SIGKILL'):process.kill(-child.pid!,'SIGKILL');}catch{}},4000);};
     const abort=()=>stop('后台渲染已取消');input.signal.addEventListener('abort',abort,{once:true});if(input.signal.aborted)abort();
     const timeout=setTimeout(()=>stop('后台渲染超过10分钟上限'),600000);
-    child.on('message',(value:any)=>{if(value?.type==='progress'&&Number.isFinite(value.progress)&&typeof value.message==='string')input.progress(Math.min(.99,Math.max(0,value.progress)),value.message.slice(0,200));});
+    child.on('message',(value:any)=>{
+      if(value?.type==='failed' && ['settings','browser','sandbox','renderFrame','encoding'].includes(value.stage))
+        failure ||= '后台渲染失败，失败阶段为 '+value.stage;
+      if(value?.type==='progress'&&Number.isFinite(value.progress)&&typeof value.message==='string')input.progress(Math.min(.99,Math.max(0,value.progress)),value.message.slice(0,200));});
     const finish=(error?:Error)=>{clearTimeout(timeout);if(killTimer)clearTimeout(killTimer);input.signal.removeEventListener('abort',abort);error?reject(error):resolve();};
     child.once('error',()=>finish(Error('无法启动后台渲染器')));child.once('close',code=>finish(failure||code!==0?Error(failure||'后台渲染失败；请检查 renderFrame 函数、Chrome 沙箱或视频编码器'):undefined));
   });

@@ -20,7 +20,15 @@ git diff --check
 
 For a focused change, run the affected test files while iterating, then the repository checks before opening a pull request.
 
-Pi itself is an optional local installation, not a workspace dependency. CI runs the full application suite; existing failures must be reported or fixed, not hidden by narrowing the gate.
+The native scene tests use real Pi and Codex processes with a local fake model. No external model key is needed. If these tools are missing from your machine, run the following from the repository root before `pnpm test` on macOS or Linux. The test dependencies stay separate from the application and the Docker image.
+
+```sh
+npm ci --prefix config/native-tests --ignore-scripts --no-audit --no-fund
+export JARVIS_PI_SDK_PATH="$PWD/config/native-tests/node_modules/@earendil-works/pi-coding-agent/dist/index.js"
+export JARVIS_CODEX_EXECUTABLE="$PWD/config/native-tests/node_modules/.bin/codex"
+```
+
+For the render test, set `JARVIS_MOTION_CHROMIUM_EXECUTABLE` to a sandbox-capable Chrome or Chromium executable if the default path is unavailable. CI checks these tools before running the full suite.
 
 `config/vitest.config.ts` runs host/runtime tests in Node and renderer interaction tests in jsdom. `pnpm test` selects that configuration; pass test paths after the command to run a focused subset. Keep browser globals out of host tests; Node transport behavior must use Node's own Fetch/AbortSignal implementations.
 

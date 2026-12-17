@@ -19,12 +19,15 @@ function scoped(execute: PiStudioScopedExecution['execute']): PiStudioScopedExec
 }
 const resources: Array<() => Promise<unknown> | void> = [];
 afterEach(async () => { for (const close of resources.splice(0).reverse()) await close(); });
-async function fixture() {
+async function fixture(mode: 'native' | 'host-only' = 'native') {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'native-scoped-scene-'));
   resources.push(() => rm(directory, { recursive: true, force: true }));
   const workerPath = path.join(directory, 'worker.mjs');
   await writeFile(workerPath, `import {appendFile} from 'node:fs/promises'; await appendFile(${JSON.stringify(path.join(directory, 'spawns'))}, 'spawn\\n'); await import(${JSON.stringify(pathToFileURL(path.resolve('apps/desktop/scripts/agent/pi/worker.mjs')).href)});`);
-  return { directory, workerPath, sdkPath: await locateSdk(), nodeExecutable: process.execPath };
+  // The IPC fixtures supply their own worker or reject the request before spawning.
+  // Only real Pi/Codex sessions need to discover and import the SDK.
+  const sdkPath = mode === 'native' ? await locateSdk() : workerPath;
+  return { directory, workerPath, sdkPath, nodeExecutable: process.execPath };
 }
 function listen(server: Server): Promise<number> {
   resources.push(() => new Promise<void>(resolve => { server.closeAllConnections(); server.close(() => resolve()); }));
@@ -432,7 +435,7 @@ describe('host-scoped native scene tool loop (real SDK/app-server, local fake mo
   }, 20000);
 
   it('does not accept scoped authority from the ordinary input body', async () => {
-    const options = await fixture();
+    const options = await fixture('host-only');
     await writeFile(options.workerPath, `let source='';for await(const chunk of process.stdin)source+=chunk;const input=JSON.parse(source);process.stdout.write(JSON.stringify({type:'result',engine:'pi',model:input.model,text:JSON.stringify({kind:'clarification',message:JSON.stringify({scoped:input.scopedTask===true,sceneTool:input.systemTools.some(tool=>tool.name==='studio_scene_execute'||tool.name==='studio_scene_create_program'),forwardedRound:typeof input.modelRound==='number'})})})+'\\n');`);
     const service = createPiStudioAgentService(options);
     resources.push(() => service.dispose());
@@ -443,7 +446,7 @@ describe('host-scoped native scene tool loop (real SDK/app-server, local fake mo
 
   it('rejects missing, invalid or decreasing IPC model rounds before dispatch', async () => {
     for (const sequence of [[undefined], [0], [1.5], [1, 0]]) {
-      const options = await fixture();
+      const options = await fixture('host-only');
       await writeFile(options.workerPath, `let source='';for await(const chunk of process.stdin)source+=chunk;const input=JSON.parse(source);const rounds=${JSON.stringify(sequence)};let index=0;const send=()=>process.send({type:'system_tool',id:'call_'+index,name:'studio_scene_inspect',input:{},modelRound:rounds[index++]});process.on('message',message=>{if(message.type==='scoped_model_request_result'||message.type==='system_tool_result'&&index<rounds.length)send();});if(rounds.length===2)process.send({type:'scoped_model_request',id:'reserve',modelRound:1});else send();`);
       const service = createPiStudioAgentService({ ...options, timeoutMs: 3000 });
       resources.push(() => service.dispose());
@@ -454,7 +457,7 @@ describe('host-scoped native scene tool loop (real SDK/app-server, local fake mo
   });
 
   it('explicitly rejects DSH scoped scenes rather than silently dropping tool-result images', async () => {
-    const options = await fixture();
+    const options = await fixture('host-only');
     const service = createPiStudioAgentService(options);
     resources.push(() => service.dispose());
     await expect(service.ask({ requestId: 'dsh_scope', project: project(), request: 'scene', engine: 'dsh', model: { provider: 'deepseek', id: 'deepseek-flash' } }, scoped(async () => ({})))).rejects.toMatchObject({ code: 'AGENT_ENGINE_UNSUPPORTED' });
@@ -462,7 +465,7 @@ describe('host-scoped native scene tool loop (real SDK/app-server, local fake mo
   });
 
   it.each(['system_terminal_run', 'studio_node_shell', 'studio_node_edit_source', 'studio_scene_handoff'])('rejects invalid host scope %s before starting a worker', async name => {
-    const options = await fixture();
+    const options = await fixture('host-only');
     const service = createPiStudioAgentService(options);
     resources.push(() => service.dispose());
     const execution = scoped(async () => ({})); execution.tools[0].name = name;

@@ -80,5 +80,19 @@ jobs:
       - name: Build local installation image
         run: docker compose --project-directory . -f config/docker/compose.yaml build
 
+      - name: Install isolated native test tools
+        run: |
+          npm ci --prefix config/native-tests --ignore-scripts --no-audit --no-fund
+          tools="$GITHUB_WORKSPACE/config/native-tests/node_modules"
+          sdk="$tools/@earendil-works/pi-coding-agent/dist/index.js"
+          chrome="$(command -v google-chrome || command -v chromium)"
+          test -r "$sdk"
+          test -x "$chrome"
+          "$chrome" --version
+          "$tools/.bin/codex" --version
+          echo "JARVIS_MOTION_CHROMIUM_EXECUTABLE=$chrome" >> "$GITHUB_ENV"
+          echo "JARVIS_PI_SDK_PATH=$sdk" >> "$GITHUB_ENV"
+          echo "JARVIS_CODEX_EXECUTABLE=$tools/.bin/codex" >> "$GITHUB_ENV"
+
       - name: Test
         run: pnpm test
