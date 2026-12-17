@@ -3,7 +3,7 @@ import { constants } from "node:fs";
 import { lstat, open, realpath } from "node:fs/promises";
 import path from "node:path";
 export async function serveStudioLocalMedia(request: IncomingMessage, response: ServerResponse, outputs: string): Promise<void> {
-  const match = /^\/api\/jarvis\/studio-media\/([\w-]+)\/([\w-]+)\/([\w-]+\.(?:mp4|glb|blend|png|jpg))$/.exec(request.url ?? "");
+  const match = /^\/api\/jarvis\/studio-media\/([\w-]+)\/([\w-]+)\/([\w-]+\.(?:mp4|wav|glb|blend|png|jpg))$/.exec(request.url ?? "");
   const host = request.headers.host ?? "";
   if (!match || !["GET", "HEAD"].includes(request.method ?? "")) { response.writeHead(400); response.end(); return; }
   if (!/^(?:localhost|127\.0\.0\.1|\[::1\]):\d+$/.test(host) || request.headers["sec-fetch-site"] === "cross-site" || request.headers.origin && request.headers.origin !== `http://${host}`) { response.writeHead(403); response.end(); return; }
@@ -31,7 +31,7 @@ export async function serveStudioLocalMedia(request: IncomingMessage, response: 
     const handle = pendingHandle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
     const opened = await handle.stat();
     if (opened.dev !== info.dev || opened.ino !== info.ino || opened.nlink !== 1 || await realpath(directory) !== directory) { await handle.close(); throw Error('media changed'); }
-    const mime = match[3].endsWith('.glb') ? 'model/gltf-binary' : match[3].endsWith('.blend') ? 'application/x-blender' : match[3].endsWith('.png') ? 'image/png' : match[3].endsWith('.jpg') ? 'image/jpeg' : 'video/mp4';
+    const mime = match[3].endsWith('.wav') ? 'audio/wav' : match[3].endsWith('.glb') ? 'model/gltf-binary' : match[3].endsWith('.blend') ? 'application/x-blender' : match[3].endsWith('.png') ? 'image/png' : match[3].endsWith('.jpg') ? 'image/jpeg' : 'video/mp4';
     response.writeHead(range ? 206 : 200, { "content-type": mime, ...(match[3].endsWith('.blend') ? {'content-disposition': `attachment; filename="${match[3]}"`} : {}), "content-length": end - start + 1, "accept-ranges": "bytes", "cache-control": "private, max-age=3600", "x-content-type-options": "nosniff", ...(range ? { "content-range": `bytes ${start}-${end}/${info.size}` } : {}) });
     if (request.method === "HEAD") { await handle.close(); response.end(); return; }
     const stream = handle.createReadStream({ start, end }); pendingHandle = undefined; stream.on("error", () => response.destroy()); response.on("close", () => stream.destroy()); stream.pipe(response);

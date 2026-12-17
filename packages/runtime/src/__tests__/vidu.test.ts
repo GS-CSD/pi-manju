@@ -130,3 +130,21 @@ describe('Vidu official API',()=>{
     expect(JSON.stringify(failed)).not.toContain('only-for-test');
   });
 });
+
+it.each([true,false])('keeps a successful video result even if local caching fails (cache %s)',async success=>{
+  const {node,project,fetchImpl,provider}=fixture();
+  const local='/api/jarvis/studio-media/p/playback/'+'a'.repeat(64)+'.mp4';
+  const cacheVideo=vi.fn(async()=>{if(!success)throw Error('disk full');return local;});
+  const runner=createVideoStudioJobRunner({fetchImpl,cacheVideo,resolveSecret:async()=>'test',saveJob:async()=>{}});
+  fetchImpl.mockResolvedValueOnce(Response.json({task_id:'test',state:'created'}))
+    .mockResolvedValueOnce(Response.json({id:'test',state:'success',creations:[{url:clip}]}));
+  const job=await runner.poll(await runner.submit(project,node,provider),provider);
+  expect(job.status).toBe('succeeded');
+  expect(job.outputs[0].uri).toBe(clip);
+  expect(job.outputs[0].localVideoUri).toBe(success?local:undefined);
+  expect(cacheVideo).toHaveBeenCalledWith(project.id,clip);
+  const {applyCanvasJobResult}=await import('../videoStudio/workflow');
+  const updated=applyCanvasJobResult(project,node.id,job);
+  expect(updated.assetIndex[updated.graph.nodes[0].outputAssetIds[0]].localVideoUri).toBe(success?local:undefined);
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+});

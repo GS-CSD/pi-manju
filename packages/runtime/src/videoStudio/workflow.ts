@@ -181,6 +181,7 @@ export function applyCanvasJobResult(project: VideoProject, nodeId: string, job:
     node.outputAssetIds = job.outputs.map((output, index) => {
       const id = `${job.id}_output_${index + 1}`;
       next.assetIndex[id] = { id, kind: output.text ? "text" : kind, name: `${node.title} 结果 ${index + 1}`, uri: output.uri,
+        ...(output.localVideoUri ? {localVideoUri:output.localVideoUri} : {}),
         ...(output.text ? { text: output.text } : {}),
         ...(output.checksum ? { checksum: output.checksum } : {}), ...(output.mimeType ? { mimeType: output.mimeType } : {}),
         provenance: { source: "generated", nodeId, revisionId: job.revisionId, providerConnectionId: job.connectionId,

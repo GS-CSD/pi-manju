@@ -253,6 +253,7 @@ function defaultRequestImpl(url, options, onResponse) {
 }
 
 export function createPinnedProviderFetch({
+  publicMedia = false,
   lookupImpl = dnsLookup,
   requestImpl = defaultRequestImpl
 } = {}) {
@@ -262,13 +263,16 @@ export function createPinnedProviderFetch({
     if (url.protocol !== "http:" && url.protocol !== "https:") {
       throw new Error("Provider URL protocol is not supported.");
     }
-    if (url.username || url.password || url.search || url.hash) {
+    if (url.username || url.password || (!publicMedia && url.search) || url.hash) {
       throw new Error("Provider URL contains forbidden components.");
     }
+    if (publicMedia && (url.protocol !== 'https:' || url.port || fetchRequest.method !== 'GET' ||
+      isLoopbackHostname(url.hostname) || [...fetchRequest.headers].length)) throw new Error('Invalid media request.');
     assertHostnameAllowed(url.hostname);
     if (fetchRequest.signal.aborted) throw abortError();
 
     const selected = await resolvePinnedAddress(url.hostname, lookupImpl, fetchRequest.signal);
+    if (publicMedia && addressKind(selected.address) !== 'public') throw new Error('Invalid media host.');
     if (fetchRequest.signal.aborted) throw abortError();
     const headers = Object.fromEntries(fetchRequest.headers.entries());
     const body = fetchRequest.body ? Buffer.from(await fetchRequest.arrayBuffer()) : undefined;
@@ -297,6 +301,7 @@ export function createPinnedProviderFetch({
         request = requestImpl(url, {
           method: fetchRequest.method,
           headers,
+          ...(publicMedia ? {agent:false} : {}),
           lookup: pinnedLookup(originalHostname, selected),
           ...(url.protocol === "https:" && !isIP(originalHostname)
             ? { servername: originalHostname }

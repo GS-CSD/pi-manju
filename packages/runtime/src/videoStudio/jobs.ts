@@ -43,6 +43,7 @@ export type VideoStudioJobStatus =
   | "cancelled";
 
 export type VideoStudioJobOutput = {
+  localVideoUri?:string;
   uri: string;
   text?: string;
   mimeType?: string;
@@ -133,6 +134,7 @@ export type VideoStudioJobRunnerDependencies = {
   maxResponseBytes?: number;
   maxRetryAttempts?: number;
   pollIntervalMs?: number;
+  cacheVideo?(projectId:string,uri:string):Promise<string>;
   persistBinaryOutput?(input: PersistBinaryOutputInput): Promise<VideoStudioJobOutput[]>;
   persistInlineOutputs?(input: PersistInlineOutputsInput): Promise<VideoStudioJobOutput[]>;
 };
@@ -226,6 +228,7 @@ const jobSchema: z.ZodType<VideoStudioJob> = z.object({
   progress: z.number().min(0).max(1).optional(),
   outputs: z.array(z.object({
     uri: jobOutputUriSchema,
+    localVideoUri: z.string().regex(/^\/api\/jarvis\/studio-media\/[\w-]+\/playback\/[a-f0-9]{64}\.mp4$/).optional(),
     text: z.string().min(1).max(200_000).optional(),
     mimeType: z.string().optional(),
     checksum: z.string().regex(/^[a-f0-9]{64}$/).optional()
@@ -1042,6 +1045,13 @@ export function createVideoStudioJobRunner(
       } else {
         updated.status = "succeeded";
         updated.outputs = result.outputs;
+        if (dependencies.cacheVideo && job.capabilityId==='video.generate') {
+          const output=updated.outputs[0];
+          if (output.uri.startsWith('https://')) {
+            try { output.localVideoUri=await dependencies.cacheVideo(job.projectId,output.uri); }
+            catch { /* Keep the original URL. A delivery failure must never trigger another paid submit. */ }
+          }
+        }
       }
       delete updated.nextPollAt;
     } else if (updated.remoteTaskId || result.remoteStatus === "running" || result.remoteStatus === "queued") {

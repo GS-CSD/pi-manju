@@ -135,3 +135,13 @@ it('separates descriptions and images on the canvas and counts only actual shots
   expect(screen.queryAllByRole('rowheader')).toHaveLength(0);
   expect(screen.getByText(/分镜表格式有误/)).toBeVisible();
 });
+
+it('plays the exported video directly on a completed editing node, without opening the editor',()=>{
+  const clicked=vi.fn();
+  const asset={id:'movie',name:'成片',kind:'video' as const,uri:'/api/jarvis/studio-media/p/playback/'+'1'.repeat(64)+'.mp4',durationSeconds:30,createdAt:new Date().toISOString(),provenance:{source:'generated' as const,parentAssetIds:[]}};
+  render(<div onClick={clicked}><StudioNodeContent node={{...node('timeline.compose'),status:'succeeded',outputAssetIds:['movie']}} preview={asset}/></div>);
+  const video=screen.getByLabelText('成片');
+  expect(video).toHaveAttribute('controls');
+  expect(video).toHaveAttribute('src',asset.uri);
+  fireEvent.click(video);expect(clicked).not.toHaveBeenCalled();
+});

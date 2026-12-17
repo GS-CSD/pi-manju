@@ -49,7 +49,7 @@ export function ShotContinuationPanel({ project, node, models, bridge, disabled,
     if (!context || !video || !model || reading || stale || disabled || busyRef.current || !bridge?.draftShotContinuation) return;
     busyRef.current = true; setBusy(true); setError(""); setReply(undefined); abort.current = new AbortController(); const at = project.headRevision;
     try {
-      const image = await captureEndingFrame(previewMediaUri(video.uri), abort.current.signal);
+      const image = await captureEndingFrame(previewMediaUri(video), abort.current.signal);
       if (!alive.current || revision.current !== at) return; setFrame(image);
       const result = await bridge.draftShotContinuation({ project, nodeId: node.id, scriptNodeId: context.scriptNodeId, sourceHash: context.sourceHash,
         sourceAssetId: video.id, lineStart: context.nextLineStart, lineEnd: context.nextLineEnd, connectionId: model.connectionId, modelId: model.remoteId, confirmedImageInput: true, frame: image });

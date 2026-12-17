@@ -127,6 +127,7 @@ export type AssetProvenance = {
 };
 
 export type StudioAsset = {
+  localVideoUri?: string;
   text?: string;
   id: string;
   kind: AssetKind;

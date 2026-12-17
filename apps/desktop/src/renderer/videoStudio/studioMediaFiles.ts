@@ -10,7 +10,7 @@ export async function readStudioAssetFile(projectId: string, asset: StudioAsset,
   const local = asset.uri.startsWith("blob:") ? await loadLocalAssetFile(projectId, asset.id).catch(() => undefined) : undefined;
   signal.throwIfAborted();
   if (local) { if (local.size > byteLimit) throw new Error(`「${asset.name}」超过 ${limitLabel}。`); return local; }
-  const uri = previewMediaUri(asset.uri);
+  const uri = previewMediaUri(asset);
   if (!/^(https?:|blob:|file:)/i.test(uri) && !isLocalStudioMediaUri(uri)) throw new Error(`「${asset.name}」没有可读取的文件地址。`);
   const controller = new AbortController();
   const cancel = () => controller.abort(signal.reason);
@@ -44,4 +44,19 @@ export function downloadStudioBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob); const link = document.createElement("a");
   link.href = url; link.download = filename.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").slice(0, 150);
   link.click(); setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/** The browser's object URL is only valid for that page. Store the bytes by
+ * digest on Studio's own origin; offline and older hosts retain the IDB path. */
+export async function saveBrowserPlayback(projectId:string, file:Blob, format:'mp4'|'wav', signal?:AbortSignal) {
+  if (location.protocol!=='http:' || location.hostname!=='127.0.0.1' || !/^[\w-]{1,160}$/.test(projectId) ||
+      !file.size || file.size>MEDIA_BYTE_LIMIT) return;
+  try {
+    const hash = await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
+    const checksum=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+    const uri='/api/jarvis/studio-media/'+projectId+'/playback/'+checksum+'.'+format;
+    const response=await fetch(uri,{method:'POST',headers:{'X-Jarvis-Studio':'1','Content-Type':format==='mp4'?'video/mp4':'audio/wav'},
+      body:file,signal,redirect:'error',credentials:'omit'});
+    if (response.status===204) return uri;
+  } catch { signal?.throwIfAborted(); }
 }

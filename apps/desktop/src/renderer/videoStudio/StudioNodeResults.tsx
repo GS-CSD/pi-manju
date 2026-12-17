@@ -45,7 +45,7 @@ function ResultAsset({ projectId, asset }: { projectId: string; asset: StudioAss
       <button type="button" disabled={pending !== null} aria-label={`下载 ${asset.name}`} onClick={() => void act('download')}>{pending === 'download' ? <LoaderCircle size={13} className="is-spinning"/> : <Download size={13}/>}下载</button>
     </div></header>
     <StudioAssetDetails asset={asset}/>
-    {asset.text !== undefined ? <pre aria-label="文本生成结果" tabIndex={0}>{asset.text}</pre> : asset.kind === 'image' ? <NodeImagePreview title={asset.name} uri={asset.uri}/> : asset.kind === 'video' ? <video aria-label={asset.name} controls preload="metadata" src={previewMediaUri(asset.uri)} onError={() => setError('视频加载失败，请检查素材地址是否有效。')}/> : asset.kind === 'audio' ? <audio aria-label={asset.name} controls preload="none" src={previewMediaUri(asset.uri)} onError={() => setError('音频加载失败，请检查素材地址是否有效。')}/> : <p className="studio-result-file"><FileText size={20}/>此类素材可下载后查看。</p>}
+    {asset.text !== undefined ? <pre aria-label="文本生成结果" tabIndex={0}>{asset.text}</pre> : asset.kind === 'image' ? <NodeImagePreview title={asset.name} uri={asset.uri}/> : asset.kind === 'video' ? <video aria-label={asset.name} controls preload="metadata" src={previewMediaUri(asset)} onError={() => setError('视频加载失败，请检查素材地址是否有效。')}/> : asset.kind === 'audio' ? <audio aria-label={asset.name} controls preload="none" src={previewMediaUri(asset)} onError={() => setError('音频加载失败，请检查素材地址是否有效。')}/> : <p className="studio-result-file"><FileText size={20}/>此类素材可下载后查看。</p>}
     {notice && <small role="status">{notice}</small>}{error && <p role="alert">{error}</p>}
   </article>;
 }

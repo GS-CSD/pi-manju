@@ -15,6 +15,7 @@ function portable(project: VideoProject): VideoProject {
   copy.providerBindings = {};
   for (const node of copy.graph.nodes) { delete node.providerBinding; delete node.jobId; delete node.lastSuccessfulHash; node.approval = "required"; node.status = node.outputAssetIds.length ? "cached" : "draft"; }
   for (const asset of Object.values(copy.assetIndex)) {
+    delete asset.localVideoUri;
     asset.uri = `archive:${asset.id}`;
     delete asset.provenance.sourceUrl;
     delete asset.provenance.providerConnectionId; delete asset.provenance.providerTaskId;

@@ -88,3 +88,7 @@
 @media (max-width: 720px) {
   .canvas-first .studio-node-inspector, .canvas-first .studio-node-inspector.inspector-storyboard { width: min(340px, calc(100vw - 40px)); }
 }
+
+.studio-final-preview {margin:0 12px 10px;display:grid;gap:7px;min-width:0}
+.studio-final-preview video {width:100%;aspect-ratio:16/9;object-fit:contain;border-radius:9px;background:#060909;display:block}
+.studio-final-preview small {font-size:12px;color:var(--text-secondary)}

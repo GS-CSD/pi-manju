@@ -28,3 +28,27 @@ describe("local MP4 preview boundary", () => {
     } finally { await new Promise<void>(resolve => server.close(() => resolve())); await rm(dir, { recursive: true, force: true }); }
   });
 });
+
+it('stores only same-origin, matching playback files and serves them after reload with byte ranges',async()=>{
+  const {storeBrowserPlayback}=await import('../media/playbackStore');
+  const {createHash}=await import('node:crypto');
+  const dir=await mkdtemp(path.join(os.tmpdir(),'playback-'));
+  let host='';
+  const server=createServer((req,res)=>{void (req.method==='POST'?storeBrowserPlayback(req,res,dir,host):serveStudioLocalMedia(req,res,dir));});
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  host='127.0.0.1:'+(server.address() as {port:number}).port;
+  const base='http://'+host;
+  try{
+    for(const [format,mime,signature] of [['mp4','video/mp4','0000ftypisom'],['wav','audio/wav','RIFF0000WAVE']]){
+      const body=Buffer.from(signature+'0'.repeat(100));
+      const url=base+'/api/jarvis/studio-media/demo/playback/'+createHash('sha256').update(body).digest('hex')+'.'+format;
+      const headers={'content-type':mime,origin:base,'x-jarvis-studio':'1'};
+      expect((await fetch(url,{method:'POST',headers:{...headers,origin:'https://wrong.example'},body})).status).toBe(403);
+      expect((await fetch(url,{method:'POST',headers,body:Buffer.concat([body,body])})).status).toBe(400);
+      expect((await fetch(url,{method:'POST',headers,body})).status).toBe(204);
+      const part=await fetch(url,{headers:{Range:'bytes=4-11'}});
+      expect(part.status).toBe(206);expect(part.headers.get('content-type')).toBe(mime);
+      expect(await part.text()).toBe(signature.slice(4));
+    }
+  }finally{server.close();await rm(dir,{force:true,recursive:true});}
+});

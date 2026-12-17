@@ -109,6 +109,7 @@ const provenanceSchema = z
 
 export const assetSchema = z
   .object({
+    localVideoUri: z.string().regex(/^\/api\/jarvis\/studio-media\/[\w-]+\/playback\/[a-f0-9]{64}\.mp4$/).optional(),
     id: idSchema,
     kind: z.enum(["image", "video", "audio", "caption", "text", "document", "brand", "model"]),
     name: z.string().trim().min(1),

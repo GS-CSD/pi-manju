@@ -8,7 +8,7 @@ import { loadLocalEnvFiles } from "./load-local-env.mjs";
 import { readBody, sendJson } from "./server/http.mjs";
 import { createProgressChannels } from "./server/progress.mjs";
 import { handleModelDiscoveryRequest } from "./model-discovery-api.mjs";
-import { createPreviewStudioBridge, handleStudioPreviewRequest, serveStudioLocalMedia, createReferenceMediaGateway } from "../src/videoStudioPreview.ts";
+import { createPreviewStudioBridge, handleStudioPreviewRequest, storeBrowserPlayback, serveStudioLocalMedia, createReferenceMediaGateway } from "../src/videoStudioPreview.ts";
 import { createSkillRegistryFromSnapshot } from "@jarvis/runtime/skills";
 import { createSkillChainLedgerFromSnapshot } from "@jarvis/runtime/skillChain";
 import {
@@ -3937,7 +3937,8 @@ function handleRequest(request, response, expectedHost) {
 
   const modelDiscoveryPath = "/api/jarvis/discover-models";
   if ((request.url ?? "").startsWith("/api/jarvis/studio-media/")) {
-    void serveStudioLocalMedia(request, response, path.join(dataDirectory, "outputs"));
+    if(request.method==="POST") void storeBrowserPlayback(request,response,path.join(dataDirectory,"outputs"),expectedHost);
+    else void serveStudioLocalMedia(request, response, path.join(dataDirectory, "outputs"));
     return;
   }
   if ((request.url ?? "").startsWith("/api/jarvis/studio-image/")) {

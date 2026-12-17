@@ -14,6 +14,7 @@ export type PinnedProviderRequest = (
 ) => ClientRequest;
 
 export type PinnedProviderFetchDependencies = {
+  publicMedia?: boolean;
   lookupImpl?: PinnedProviderLookup;
   requestImpl?: PinnedProviderRequest;
 };

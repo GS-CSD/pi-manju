@@ -36,7 +36,7 @@ import { StudioNodeConnections } from './canvas/StudioNodeConnections';
 import { studioPortLabel as portLabel } from './canvas/studioNodeUi';
 import { EditingNodeDialog } from "./editing/EditingNodeDialog";
 import { connectMediaToEditing, editTimelineNode, attachEditingExport } from "./editing/editingNode";
-import { downloadStudioBlob } from "./studioMediaFiles";
+import { downloadStudioBlob, saveBrowserPlayback } from "./studioMediaFiles";
 import { ImageModelPreparation } from "./modeling/ImageModelPreparation";
 import { CodeVideoDialog } from "./CodeVideoDialog";
 import { canvasNodeDeleteOperations } from "./canvas/canvasNodeDelete";
@@ -925,6 +925,33 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
     return () => { cancelAnimationFrame(frame); observer?.disconnect(); };
   }, [project.id, selectedNodeId, projectCenterOpen, codeVideoReady, codeVideoEditing]);
 
+  async function saveEditingMovie(blob: Blob, snapshot: VideoProject, nodeId:string, signal:AbortSignal) {
+    const matches = () => latestProject.current.id === snapshot.id && latestProject.current.headRevision === snapshot.headRevision
+      && JSON.stringify(latestProject.current.timeline) === JSON.stringify(snapshot.timeline)
+      && JSON.stringify(latestProject.current.assetIndex) === JSON.stringify(snapshot.assetIndex);
+    signal.throwIfAborted(); if (!matches()) throw Error("项目已变化，未应用旧成片。");
+    const evidence = await persistRenderedMedia(blob, snapshot, nodeId, signal, 'final_video');
+    const assetId = createId("asset");
+    const uri=await storeMovie(snapshot.id,assetId,blob,signal);
+    signal.throwIfAborted(); if (!mounted.current || !matches()) throw Error("项目已切换，未应用成片。");
+    const durationSeconds = snapshot.timeline.clips.reduce((end, clip) => Math.max(end, clip.startSeconds + clip.sourceOutSeconds - clip.sourceInSeconds), 0);
+    const asset: StudioAsset = { id: assetId, name: `${snapshot.graph.nodes.find(n=>n.id===nodeId)?.title ?? '剪辑'} · MP4 成片`, kind: "video", uri, mimeType: "video/mp4", durationSeconds, createdAt: nowIso(),
+      provenance: { source: "generated", nodeId: nodeId, parentAssetIds: [...new Set(snapshot.timeline.clips.map(clip => clip.assetId))], params: { renderEngine: "browser-timeline", sourceRevision: snapshot.headRevision, ...(evidence ? { evidenceId: evidence.evidenceId, outputSha256: evidence.sha256 } : {}) } } };
+    const next = attachEditingExport(latestProject.current, nodeId, asset, revisionId());
+    setProject(next);
+  }
+
+  async function storeMovie(projectId: string, assetId: string, blob: Blob, signal: AbortSignal) {
+    const uri = await saveBrowserPlayback(projectId, blob, 'mp4', signal);
+    if (uri) return uri;
+    await saveLocalAssetFiles([{ projectId, assetId, file: blob }]);
+    signal.throwIfAborted();
+    const local = URL.createObjectURL(blob);
+    objectUrls.current.push(local);
+    localAssetUrls.current.set(projectId+':'+assetId,local);
+    return local;
+  }
+
   async function persistRenderedMedia(blob: Blob, snapshot: VideoProject, nodeId: string, signal: AbortSignal, kind: 'code_video' | 'final_video') {
     const sourceKey = mediaReviewContextKey(snapshot, nodeId);
     const check = () => {
@@ -1244,16 +1271,15 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
     const node=snapshot.graph.nodes.find(n=>n.id===nodeId);
     if(!node || !threeSceneSchema.safeParse(node.params.modelingPlan).success || sceneReviewPlanKey(node.params.modelingPlan)!==sceneReviewPlanKey(plan))throw Error("场景已变化，请重新导出");
     const sourceKey=sceneReviewContextKey(snapshot,nodeId),assetId=createId("asset");
-    await saveLocalAssetFiles([{projectId:snapshot.id,assetId,file:blob}]);
+    const uri=await storeMovie(snapshot.id,assetId,blob,signal);
     signal.throwIfAborted();
     const current=latestProject.current;
     if(!mounted.current || current.id!==snapshot.id || sceneReviewContextKey(current,nodeId)!==sourceKey)throw Error("场景已变化，未回填旧视频");
-    const uri=URL.createObjectURL(blob);
     const asset:StudioAsset={id:assetId,name:node.title+" · Three.js MP4",kind:"video",mimeType:"video/mp4",uri,durationSeconds:plan.durationSeconds,createdAt:nowIso(),
       provenance:{source:"generated",nodeId,parentAssetIds:[],params:{renderEngine:"threejs-program",sourceNodeId:nodeId,sourceRevision:snapshot.headRevision,modelingPlan:JSON.parse(JSON.stringify(plan))}}};
     const videoNode:StudioNode={id:createId("node"),title:asset.name,capabilityId:"asset.import",capabilityVersion:"1",position:{x:node.position.x+430,y:node.position.y},inputs:{},params:{assetIds:[assetId]},status:"succeeded",approval:"approved",outputAssetIds:[assetId]};
     const result=applyProjectPatch(current,{baseRevision:current.headRevision,summary:"Three.js 视频回填",operations:[{type:"upsertAsset",asset},{type:"addNode",node:videoNode}],affectedNodeIds:[videoNode.id],missingInputs:[]},validationCapabilities,{revisionId:revisionId(),now:nowIso()});
-    objectUrls.current.push(uri);localAssetUrls.current.set(snapshot.id+":"+assetId,uri);setProject(result.project);
+    setProject(result.project);
   }
 
   function revisionId(): string {
@@ -1990,7 +2016,15 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
         return { type: "upsertAsset" as const, asset };
       });
       let saved = true;
-      try { await saveLocalAssetFiles(operations.map((operation, index) => ({ projectId, assetId: operation.asset.id, file: fileList[index] }))); }
+      const browserFiles = [];
+      for (const [index, operation] of operations.entries()) {
+        const file=fileList[index], asset=operation.asset;
+        const format=asset.kind==='audio' && /\.wav$/i.test(file.name) ? 'wav' : undefined;
+        const uri=format && await saveBrowserPlayback(projectId,file,format);
+        if (uri) { URL.revokeObjectURL(asset.uri); asset.uri=uri; }
+        else browserFiles.push({projectId,assetId:asset.id,file});
+      }
+      try { await saveLocalAssetFiles(browserFiles); }
       catch { saved = false; }
       if (!mounted.current || latestProject.current.id !== projectId) { for (const url of urls) URL.revokeObjectURL(url); return; }
       const current = latestProject.current;
@@ -2001,10 +2035,12 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
         affectedNodeIds: [],
         missingInputs: []
       }, validationCapabilities, { revisionId: revisionId(), now: nowIso() });
-      objectUrls.current.push(...urls);
-      for (const operation of operations) localAssetUrls.current.set(`${projectId}:${operation.asset.id}`, operation.asset.uri);
+      for (const operation of operations) if(operation.asset.uri.startsWith("blob:")) {
+        objectUrls.current.push(operation.asset.uri);
+        localAssetUrls.current.set(`${projectId}:${operation.asset.id}`, operation.asset.uri);
+      }
       setProject(result.project);
-      setLocalAssetNotice(saved ? `已保存 ${fileList.length} 个素材到本机浏览器存储，刷新后可恢复。` : "素材已导入，但本地文件保存失败（可能空间不足）。当前仍可预览，请勿刷新，先备份原文件。");
+      setLocalAssetNotice(saved ? `已保存 ${fileList.length} 个素材到本机，刷新后可恢复。` : "素材已导入，但本地文件保存失败（可能空间不足）。当前仍可预览，请勿刷新，先备份原文件。");
     } catch (error) {
       for (const url of urls) URL.revokeObjectURL(url);
       setPlannerError(error instanceof Error ? error.message : String(error));
@@ -2453,23 +2489,11 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
           setProject(next); return next.headRevision;
         }}
         onExport={async (blob, snapshot, signal) => {
-          const matches = () => latestProject.current.id === snapshot.id && latestProject.current.headRevision === snapshot.headRevision
-            && JSON.stringify(latestProject.current.timeline) === JSON.stringify(snapshot.timeline)
-            && JSON.stringify(latestProject.current.assetIndex) === JSON.stringify(snapshot.assetIndex);
-          signal.throwIfAborted(); if (!matches()) throw Error("项目已变化，未应用旧成片。");
-          const evidence = await persistRenderedMedia(blob, snapshot, selectedNode.id, signal, 'final_video');
-          const assetId = createId("asset");
-          await saveLocalAssetFiles([{ projectId: snapshot.id, assetId, file: blob }]);
-          signal.throwIfAborted(); if (!mounted.current || !matches()) throw Error("项目已切换，未应用成片。");
-          const uri = URL.createObjectURL(blob), durationSeconds = snapshot.timeline.clips.reduce((end, clip) => Math.max(end, clip.startSeconds + clip.sourceOutSeconds - clip.sourceInSeconds), 0);
-          const asset: StudioAsset = { id: assetId, name: `${selectedNode.title} · MP4 成片`, kind: "video", uri, mimeType: "video/mp4", durationSeconds, createdAt: nowIso(),
-            provenance: { source: "generated", nodeId: selectedNode.id, parentAssetIds: [...new Set(snapshot.timeline.clips.map(clip => clip.assetId))], params: { renderEngine: "browser-timeline", sourceRevision: snapshot.headRevision, ...(evidence ? { evidenceId: evidence.evidenceId, outputSha256: evidence.sha256 } : {}) } } };
-          const next = attachEditingExport(latestProject.current, selectedNode.id, asset, revisionId());
-          objectUrls.current.push(uri); localAssetUrls.current.set(`${snapshot.id}:${assetId}`, uri); setProject(next);
+          await saveEditingMovie(blob,snapshot,selectedNode.id,signal);
           downloadStudioBlob(blob, `${snapshot.title}.mp4`);
         }} />}
       {motionProgressOpen && <MotionBatchDialog task={motionExport.task} error={motionExport.error} cancelling={motionExport.cancelling} onClose={()=>setMotionProgressOpen(false)} onCancel={()=>void motionExport.cancel()} onView={()=>{setMotionProgressOpen(false);if(motionExport.task?.outputNodeId)setSelectedNodeId(motionExport.task.outputNodeId);}}/>}
-      {deliveryOpen && <StudioDeliveryDialog project={project} onRendered={async (blob, snapshot, signal) => { const node = finalEditingNode(snapshot); if (!node) throw Error('未找到成片剪辑节点，请先打开最终剪辑'); await persistRenderedMedia(blob, snapshot, node.id, signal, 'final_video'); }} close={() => setDeliveryOpen(false)} restore={async (input, signal) => {
+      {deliveryOpen && <StudioDeliveryDialog project={project} onRendered={async (blob, snapshot, signal) => { const node = finalEditingNode(snapshot); if (!node) throw Error('未找到成片剪辑节点，请先打开最终剪辑'); await saveEditingMovie(blob,snapshot,node.id,signal); }} close={() => setDeliveryOpen(false)} restore={async (input, signal) => {
         if (workflowBusy || localAssetsBusy || activeNodeJob || planning) throw new Error("当前任务未结束，暂不能替换项目。");
         signal.throwIfAborted();
         if (chatHistory.enabled && !(await chatHistory.flush())) throw new Error("聊天记录未能保存，未替换项目；请先下载聊天备份。");

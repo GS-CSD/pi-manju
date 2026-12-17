@@ -6,6 +6,8 @@ import {createModelVisibilityStore} from './modelVisibilityStore';
 import {createMotionRenderService} from './canvas/motion/service';
 import {withProjectDeletion, ProjectDeletionError} from './projects/projectDeletion';
 import {createCopilotAccount} from './agent/pi/copilotAccount';
+import {cacheVideoOutput} from './media/playbackStore';
+export {storeBrowserPlayback} from './media/playbackStore';
 export { serveStudioLocalMedia } from "./media/studioLocalMedia";
 export { createReferenceMediaGateway } from "./media/referenceMediaGateway";
 import { getScriptPlanningProgress } from "./scriptPlanningProgress";
@@ -71,6 +73,7 @@ export function createPreviewStudioBridge(directory: string, onWorkflowChanged?:
     cancelReview: requestId => pi.cancel(requestId)
   });
   const execution = createVideoStudioExecutionService({ secrets, providerStore, fetchImpl: fetch,
+    cacheVideo: (projectId, uri) => cacheVideoOutput(path.join(directory,'outputs'),projectId,uri),
     codexImage: input=>pi.generateImage(input),
     prepareVideoReferences: async (variables, adapter) => mediaStorage.prepareVideoInputs(await mediaStorage.prepareImageInputs(variables, ['vidu-video', 'seedance-video', 'kling-video', 'kling-flash', 'jimeng-video', 'minimax-h3', 'minimax-hailuo'].includes(adapter ?? ''))),
     prepareJimengImages: variables => mediaStorage.prepareImageInputs(variables, 'url-only'),

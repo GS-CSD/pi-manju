@@ -159,7 +159,7 @@ export async function appendEditingInputs(project: VideoProject, nodeId: string,
   async function duration(asset: StudioAsset) {
     const shot = timed.get(asset.id);
     if (shot) {
-      const actual = await readDuration(previewMediaUri(asset.uri), 'video', signal);
+      const actual = await readDuration(previewMediaUri(asset), 'video', signal);
       if (!Number.isFinite(actual) || actual < shot.duration || (asset.durationSeconds ?? Infinity) < shot.duration) {
         throw Error(`分镜 ${shot.sequence} 第 ${shot.part} 段视频时长不足，需要 ${shot.duration} 秒。`);
       }
@@ -170,7 +170,7 @@ export async function appendEditingInputs(project: VideoProject, nodeId: string,
       if (!Number.isFinite(asset.durationSeconds) || asset.durationSeconds <= 0) throw Error(`「${asset.name}」缺少有效时长。`);
       return asset.durationSeconds;
     }
-    return readDuration(previewMediaUri(asset.uri), asset.kind as "video" | "audio", signal);
+    return readDuration(previewMediaUri(asset), asset.kind as "video" | "audio", signal);
   }
   const durations: number[] = [];
   for (let i = 0; i < assets.length; i += 6) {

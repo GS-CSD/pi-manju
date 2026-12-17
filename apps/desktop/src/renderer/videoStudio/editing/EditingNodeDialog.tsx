@@ -30,6 +30,7 @@ export function EditingNodeDialog({ project, node, disabled, initialSourceAssetI
   useEffect(() => () => abort.current?.abort(), []);
   const locked = disabled || exporting || Boolean(batchRequest);
   const inputs = editingInputs(project, node.id), pending = pendingEditingAssets(project, node.id);
+  const exported = node.status==='succeeded' ? node.outputAssetIds.map(id=>project.assetIndex[id]).find(asset=>asset?.kind==='video') : undefined;
   const available = inputs.flatMap(input => input.assets), extraConnections = connectMediaToEditing(project, node.id);
   const continuityNodes = project.graph.nodes
     .filter(item => item.capabilityId === "video.generate")
@@ -65,6 +66,11 @@ export function EditingNodeDialog({ project, node, disabled, initialSourceAssetI
     <div className="editing-node-layout" style={{ "--editing-timeline-height": `${timelineHeight}px` } as CSSProperties}>
       <aside className="editing-node-inputs" aria-label="剪辑输入素材"><header><strong>已连接素材</strong><small>{available.length} 个就绪</small></header>
         {!inputs.length && <div className="editing-input-empty"><Film size={24}/><strong>暂无素材</strong><p>连接图片、视频或音频节点，即可开始剪辑。</p></div>}
+        {exported && <section>
+          <strong>已导出成片</strong>
+          <button type="button" aria-pressed={tab==='source' && sourceId===exported.id}
+            onClick={()=>{setSourceId(exported.id);setTab('source');}}>预览成片 MP4</button>
+        </section>}
         {inputs.map((input, index) => <section key={`${input.node.id}:${index}`}><strong>{String(index + 1).padStart(2, "0")} · {input.node.title}</strong>
           {!input.assets.length && <small>{input.node.status === "failed" ? "上游生成失败" : input.node.status === "cancelled" ? "上游已取消" : input.node.status === "stale" ? "上游已修改，等待新结果" : "等待可用生成结果"}</small>}
           {input.assets.map(asset => { const shot = shotContinuityForAsset(project, asset.id); return <button type="button" key={asset.id} aria-label={`预览素材：${asset.name}`} aria-pressed={sourceId === asset.id && tab === "source"}
@@ -81,7 +87,7 @@ export function EditingNodeDialog({ project, node, disabled, initialSourceAssetI
       </div><span>{project.renderSettings.width} × {project.renderSettings.height} · {project.timeline.fps} FPS</span></header>
         <div ref={setMonitorTarget} className="studio-monitor-host" role="tabpanel" id="editing-program-monitor" aria-labelledby="editing-program-tab" hidden={tab !== "program"} />
         <div className="studio-source-host" role="tabpanel" id="editing-source-monitor" aria-labelledby="editing-source-tab" hidden={tab !== "source"}>
-          <StudioSourceMonitor key={sourceId} asset={project.assetIndex[sourceId]} active={tab === "source"} disabled={locked} onInsert={() => {
+          <StudioSourceMonitor key={sourceId} asset={project.assetIndex[sourceId]} active={tab === "source"} disabled={locked} onInsert={sourceId===exported?.id ? undefined : () => {
             setTab("program"); setInsertRequest({ id: crypto.randomUUID(), projectId: project.id, assetId: sourceId });
           }} />
         </div>

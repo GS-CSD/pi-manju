@@ -189,3 +189,22 @@ describe("timeline preview", () => {
     expect(screen.getByLabelText("当前播放时间")).toHaveTextContent("00:00:00.00");
   });
 });
+
+it('holds the final picture at the exact out-point, keeps real gaps empty and replays from zero',()=>{
+  const p=project(),{monitor,inspector}=monitorHosts();
+  p.assetIndex.video.localVideoUri='/api/jarvis/studio-media/p/playback/'+'a'.repeat(64)+'.mp4';
+  const view=render(<StudioTimeline project={p} docked monitorTarget={monitor} inspectorTarget={inspector}/>);
+  const slider=screen.getByLabelText('监看播放位置');
+  fireEvent.change(slider,{target:{value:'4'}});
+  expect(slider).toHaveValue('4');
+  expect(monitor.querySelector('video')).toHaveAttribute('src',p.assetIndex.video.localVideoUri);
+  expect(monitor.querySelector('audio')).toBeNull();
+  expect(screen.queryByText('当前为音频或空白片段')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button',{name:'播放成片'}));
+  expect(slider).toHaveValue('0');
+  expect(monitor.querySelector('img')).not.toBeNull();
+  const longer=structuredClone(p);longer.timeline.clips[2].sourceOutSeconds=7;
+  view.rerender(<StudioTimeline project={longer} docked monitorTarget={monitor} inspectorTarget={inspector}/>);
+  fireEvent.change(slider,{target:{value:'5'}});
+  expect(screen.getByText('当前为音频或空白片段')).toBeVisible();
+});

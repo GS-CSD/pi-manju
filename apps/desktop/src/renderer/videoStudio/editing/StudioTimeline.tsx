@@ -73,7 +73,7 @@ function TimelineMedia({ asset, clip, settings, time, playing, audible, weight =
     return () => { latest.current.playing = false; media?.pause(); onBuffer(clip.id, false); };
   }, [clip.id, onBuffer]);
   const props = {
-    src: previewMediaUri(asset.uri), preload: "auto", onLoadedMetadata: () => {
+    src: previewMediaUri(asset), preload: "auto", onLoadedMetadata: () => {
       if (ref.current instanceof HTMLVideoElement) setSize({ width: ref.current.videoWidth, height: ref.current.videoHeight });
       sync();
     },
@@ -178,7 +178,11 @@ export function StudioTimeline({ project, hidden = false, editingDisabled = fals
   }), []);
   const duration = timelineDuration(project);
   const width = Math.max(760, Math.max(15, duration) * zoom);
-  const active = activeTimelineClips(project, time).filter(clip => project.assetIndex[clip.assetId]?.kind !== "audio" || timelineTrackAudible(project.timeline.tracks, clip.trackId));
+  // A clip excludes its out-point. Keep the transport at the exact end but
+  // sample the last picture while stopped, without wrapping interior cuts.
+  const atEnd = duration > 0 && time >= duration;
+  const pictureTime = atEnd ? Math.max(0, duration - 1 / project.timeline.fps) : time;
+  const active = activeTimelineClips(project, pictureTime).filter(clip => project.assetIndex[clip.assetId]?.kind !== "audio" || timelineTrackAudible(project.timeline.tracks, clip.trackId));
   const tickStep = Math.max(5, Math.ceil(Math.max(15, duration) / 100 / 5) * 5);
   const fail = (message: string) => { setPlaying(false); setError(message); };
   const seek = (value: number) => { setTime(Math.max(0, Math.min(duration, value))); setError(""); };
@@ -211,7 +215,7 @@ export function StudioTimeline({ project, hidden = false, editingDisabled = fals
   }, []);
 
   const visual = active.some(clip => ["video", "image"].includes(project.assetIndex[clip.assetId]?.kind));
-  const dissolves = activeTimelineDissolves(project.timeline.clips, time);
+  const dissolves = activeTimelineDissolves(project.timeline.clips, pictureTime);
   const weights = new Map(dissolves.flatMap(pair => [[pair.left.id, 1 - pair.progress], [pair.right.id, pair.progress]] as [string, number][]));
   const missing = active.filter(clip => !project.assetIndex[clip.assetId]?.uri && !clip.captionText);
   const canTransform = Boolean(onEdit && selected && !selected.captionText && !selected.visualMotion && active.some(clip => clip.id === selected.id)
@@ -265,8 +269,8 @@ export function StudioTimeline({ project, hidden = false, editingDisabled = fals
           {active.filter(clip => clip.trackId === track.id && !clip.captionText).map(original => {
             const clip = draft && original.id === selectedId ? { ...original, visualTransform: draft } : original;
             const asset = project.assetIndex[clip.assetId]; if (!asset?.uri) return null;
-            if (asset.kind === "image") return <StudioTimelineImage key={`${clip.id}:${asset.uri}`} asset={asset} clip={clip} time={time} weight={weights.get(clip.id)} blending={weights.has(clip.id)} settings={project.renderSettings} onFailure={fail} onBuffer={onBuffer} />;
-            if (asset.kind === "video") return <TimelineMedia key={`${clip.id}:${asset.uri}`} asset={asset} clip={clip} settings={project.renderSettings} time={time} weight={weights.get(clip.id)} blending={weights.has(clip.id)} audible={timelineTrackAudible(project.timeline.tracks, clip.trackId)} playing={playing && buffering.size === 0 && (!docked || monitorVisible || screening)} onFailure={fail} onBuffer={onBuffer} />;
+            if (asset.kind === "image") return <StudioTimelineImage key={`${clip.id}:${asset.uri}`} asset={asset} clip={clip} time={pictureTime} weight={weights.get(clip.id)} blending={weights.has(clip.id)} settings={project.renderSettings} onFailure={fail} onBuffer={onBuffer} />;
+            if (asset.kind === "video") return <TimelineMedia key={`${clip.id}:${asset.uri}`} asset={asset} clip={clip} settings={project.renderSettings} time={pictureTime} weight={weights.get(clip.id)} blending={weights.has(clip.id)} audible={timelineTrackAudible(project.timeline.tracks, clip.trackId)} playing={!atEnd && playing && buffering.size === 0 && (!docked || monitorVisible || screening)} onFailure={fail} onBuffer={onBuffer} />;
             return null;
           })}
         </div>)}
@@ -274,7 +278,7 @@ export function StudioTimeline({ project, hidden = false, editingDisabled = fals
           const asset = project.assetIndex[clip.assetId];
           if (clip.captionText) return <div key={clip.id} className="studio-playback-caption">{clip.captionText}</div>;
           if (!asset?.uri) return null;
-          if (asset.kind === "audio") return <TimelineMedia key={`${clip.id}:${asset.uri}`} asset={asset} clip={clip} settings={project.renderSettings} time={time} audible={timelineTrackAudible(project.timeline.tracks, clip.trackId)} playing={playing && buffering.size === 0 && (!docked || monitorVisible || screening)} onFailure={fail} onBuffer={onBuffer} />;
+          if (!atEnd && asset.kind === "audio") return <TimelineMedia key={`${clip.id}:${asset.uri}`} asset={asset} clip={clip} settings={project.renderSettings} time={time} audible={timelineTrackAudible(project.timeline.tracks, clip.trackId)} playing={!atEnd && playing && buffering.size === 0 && (!docked || monitorVisible || screening)} onFailure={fail} onBuffer={onBuffer} />;
           return null;
         })}
         {canTransform && handles && selected && <StudioTransformHandles key={`${project.id}:${selected.id}`} project={project} clip={selected} time={time} draft={draft}

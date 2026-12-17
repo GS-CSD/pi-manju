@@ -40,7 +40,7 @@ export function ShotQualityAnalysisPanel({ projectId, node, videos, models, brid
     setBusy(true); setError("");
     const controller = new AbortController();
     try {
-      const frames = await sampleVideoFrames(previewMediaUri(asset.uri), asset.durationSeconds ?? Number(node.params.duration ?? 5), controller.signal);
+      const frames = await sampleVideoFrames(previewMediaUri(asset), asset.durationSeconds ?? Number(node.params.duration ?? 5), controller.signal);
       const response = await bridge.analyzeShot({ connectionId: selected.connectionId, modelId: selected.remoteId,
         shotPrompt: String(node.params.prompt ?? ""), continuity: JSON.stringify(node.params.continuity ?? {}),
         durationSeconds: asset.durationSeconds ?? Number(node.params.duration ?? 5), frames, confirmedImageInput: true });
@@ -65,7 +65,7 @@ export function ShotQualityAnalysisPanel({ projectId, node, videos, models, brid
       {!videos.length && <small>该镜头还没有本地生成视频。</small>}
       {!!options.length && !bridge?.analyzeShot && <small>当前服务尚未提供镜头分析接口，请更新并重启本地服务。</small>}
     </>}
-    {asset && (enabled || result) && <video ref={videoRef} key={asset.id} className="shot-quality-video" controls preload="metadata" playsInline src={previewMediaUri(asset.uri)} aria-label={`镜头分析预览：${asset.name}`} />}
+    {asset && (enabled || result) && <video ref={videoRef} key={asset.id} className="shot-quality-video" controls preload="metadata" playsInline src={previewMediaUri(asset)} aria-label={`镜头分析预览：${asset.name}`} />}
     {result && <div className="shot-quality-result" aria-live="polite"><strong>分析结果</strong><p>{result.summary}</p>{preference.analyzedAt && <small>分析时间：{new Date(preference.analyzedAt).toLocaleString()}</small>}{result.issues.length ? <ol>{result.issues.map((issue, index) => <li key={`${issue.seconds}:${index}`}><button type="button" className="shot-quality-seek" disabled={!asset} onClick={() => seekTo(issue.seconds)}>定位 {issue.seconds.toFixed(1)}s · {issue.category} · {issue.severity === "high" ? "高" : issue.severity === "medium" ? "中" : "低"}</button><span>{issue.detail}</span><small>建议：{issue.suggestion}</small></li>)}</ol> : <p>抽样画面中未发现明确问题；这不代表整段视频已验收。</p>}{result.totalTokens !== undefined && <small>本次模型报告用量：{result.totalTokens} tokens；实际费用按服务商账单为准。</small>}</div>}
     {error && <p role="alert">{error}</p>}
   </section>;

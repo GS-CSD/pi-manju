@@ -42,6 +42,7 @@ export type VideoStudioJobStore = {
 
 export type VideoStudioExecutionServiceDependencies = {
   codexImage?:import('@jarvis/runtime/videoStudio/jobs').VideoStudioJobRunnerDependencies['codexImage'];
+  cacheVideo?(projectId:string,uri:string):Promise<string>;
   prepareVideoReferences?(variables: import('@jarvis/runtime/videoStudio/browser').JsonObject, adapter?: string): Promise<import('@jarvis/runtime/videoStudio/browser').JsonObject>;
   prepareJimengImages?(variables: import('@jarvis/runtime/videoStudio/browser').JsonObject): Promise<import('@jarvis/runtime/videoStudio/browser').JsonObject>;
   prepareCodeVideoInputs?(variables: import('@jarvis/runtime/videoStudio/browser').JsonObject): Promise<import('@jarvis/runtime/videoStudio/browser').JsonObject>;
@@ -325,6 +326,7 @@ export function createVideoStudioExecutionService(
     return result;
   };
   const runner = createVideoStudioJobRunner({
+    cacheVideo:dependencies.cacheVideo,
     codexImage:dependencies.codexImage,
     fetchImpl: dependencies.fetchImpl,
     signRequest: createJimengSigner(dependencies.secrets),

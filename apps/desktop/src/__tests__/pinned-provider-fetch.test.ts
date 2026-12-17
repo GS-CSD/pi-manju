@@ -379,3 +379,21 @@ describe("createPinnedProviderFetch", () => {
     expect(destroy).toHaveBeenCalled();
   });
 });
+
+it('allows signed media downloads without enabling private network, redirects or forwarding credentials',async()=>{
+  const transport=requestHarness();
+  const lookupImpl=async()=>[{address:'93.184.216.34',family:4}];
+  const media=createPinnedProviderFetch({publicMedia:true,requestImpl:transport.requestImpl,lookupImpl});
+  const url='https://media.example/result.mp4?expires=46700&sig=temporary';
+  await expect(media(url,{headers:{Authorization:'test'}})).rejects.toThrow();
+  await expect(media('http://media.example/result.mp4')).rejects.toThrow();
+  await expect(media('https://127.0.0.1/')).rejects.toThrow();
+  await expect(media('https://localhost/')).rejects.toThrow();
+  await expect(media('https://10.0.0.10/')).rejects.toThrow();
+  await expect(media('https://media.example:8443/')).rejects.toThrow();
+  expect(transport.calls).toHaveLength(0);
+  const response=await media(url);
+  await response.text();
+  expect(transport.calls[0].url.href).toBe(url);
+  expect(transport.calls[0].options.headers).toEqual({});
+});

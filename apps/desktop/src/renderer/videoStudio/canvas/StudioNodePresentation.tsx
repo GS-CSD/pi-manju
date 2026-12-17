@@ -50,8 +50,8 @@ export function StudioNodeIcon({ node }: { node: StudioNode }) { const Icon = no
 
 function MediaPreview({ asset }: { asset: StudioAsset }) {
   if (asset.kind === "image") return <img alt={asset.name} src={previewImageUri(asset.uri)} />;
-  if (asset.kind === "video") return <video aria-label={asset.name} className="nodrag nowheel" controls preload="metadata" src={previewMediaUri(asset.uri)} />;
-  if (asset.kind === "audio") return <audio aria-label={asset.name} className="nodrag nowheel" controls preload="none" src={previewMediaUri(asset.uri)} />;
+  if (asset.kind === "video") return <video aria-label={asset.name} className="nodrag nopan nowheel" playsInline controls onClick={event=>event.stopPropagation()} onDoubleClick={event=>event.stopPropagation()} preload="metadata" src={previewMediaUri(asset)} />;
+  if (asset.kind === "audio") return <audio aria-label={asset.name} className="nodrag nowheel" controls preload="none" src={previewMediaUri(asset)} />;
   if (asset.kind === "text" && asset.text !== undefined) return <pre className="studio-asset-text-preview nodrag nowheel">{asset.text}</pre>;
   return <span className="studio-media-empty"><FileText size={26} /><small>{asset.name}</small></span>;
 }
@@ -115,6 +115,10 @@ export function StudioNodeContent({ sceneVideo,node, shotFrames, linkedText, pre
     status={linkedText ? '上游文本' : resultLabel} awaitingResult={!!node.providerBinding && generatedText === undefined}/>;
   if (kind === "quality") return <div className="studio-quality-sheet" aria-label="质量检查卡片"><div className="studio-sheet-eyebrow"><ShieldCheck size={15} /> 质量检查 <span>旁路报告</span></div><strong>检查画面、声音与连续性</strong><p>{content || "等待上游媒体生成后进行质检"}</p><small>质检结果用于返修建议，不改变最终剪辑节点位置。</small></div>;
   if (kind === "timeline") {
+    if (preview?.kind === 'video' && node.status === 'succeeded') return <div className="studio-final-preview">
+      <MediaPreview asset={preview}/>
+      <small>已导出成片 · {preview.durationSeconds?.toFixed(2)} 秒</small>
+    </div>;
     const end = Math.max(0,...(timeline?.clips.map(clip=>clip.startSeconds+(clip.sourceOutSeconds-clip.sourceInSeconds))??[]));
     return <div className="studio-mini-edit" aria-label="剪辑轨道卡片"><div className="studio-sheet-eyebrow">剪辑时间线 <span><b>{timeline?.clips.length??0} 个片段</b> · {end.toFixed(1)} 秒</span></div>
       {editingSummary&&<div className="studio-edit-input-summary"><Layers3 size={13}/><span>{editingSummary.sources} 个产物节点 · {editingSummary.ready} 个素材就绪</span></div>}
