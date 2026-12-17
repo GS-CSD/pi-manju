@@ -1,0 +1,38 @@
+import React from 'react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { StudioNode } from '@jarvis/runtime/videoStudio/browser';
+import { ScenePlanEditor } from '../videoStudio/modeling/ScenePlanEditor';
+afterEach(cleanup);
+const node: StudioNode = { id: 'scene', title: 'scene', capabilityId: 'model.generate', capabilityVersion: '1', params: {}, inputs: {}, position: { x: 0, y: 0 }, status: 'draft', approval: 'required', outputAssetIds: [] };
+it('saves portrait resolution explicitly, restores it, discards changes and respects execution locks', () => {
+  const save = vi.fn();
+  const view = render(<ScenePlanEditor node={node} disabled={false} onSave={save} />);
+  expect((screen.getByLabelText('场景输出画幅') as HTMLSelectElement).value).toBe('16:9');
+  fireEvent.change(screen.getByLabelText('场景输出画幅'), { target: { value: '9:16' } });
+  fireEvent.change(screen.getByLabelText('场景输出清晰度'), { target: { value: '1080p' } });
+  expect(screen.getByLabelText('场景输出尺寸').textContent).toContain('1080 × 1920');
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText('保存场景计划（不执行）'));
+  expect(save.mock.calls[0][0].output).toEqual({ aspectRatio: '9:16', resolution: '1080p' });
+  const savedNode = { ...node, params: { modelingPlan: save.mock.calls[0][0] } };
+  view.unmount();
+  const savedView = render(<ScenePlanEditor node={savedNode} disabled={false} onSave={save} />);
+  expect((screen.getByLabelText('场景输出画幅') as HTMLSelectElement).value).toBe('9:16');
+  fireEvent.change(screen.getByLabelText('场景输出画幅'), { target: { value: '1:1' } });
+  fireEvent.click(screen.getByText('放弃未保存调整'));
+  expect(screen.getByLabelText('场景输出尺寸').textContent).toContain('1080 × 1920');
+  savedView.rerender(<ScenePlanEditor node={savedNode} disabled={true} onSave={save} />);
+  expect((screen.getByLabelText('场景输出画幅') as HTMLSelectElement).closest('.web-scene-properties')?.hasAttribute('disabled')).toBe(true);
+});
+it('preserves viewport mode on existing plans until an output is chosen', () => {
+  const save = vi.fn();
+  render(<ScenePlanEditor node={{ ...node, params: { modelingPlan: { version: 1, objects: [] } } }} disabled={false} onSave={save} />);
+  expect((screen.getByLabelText('场景输出画幅') as HTMLSelectElement).value).toBe('viewport');
+  expect(screen.queryByLabelText('场景输出清晰度')).toBeNull();
+  fireEvent.change(screen.getByLabelText('场景输出画幅'), { target: { value: '1:1' } });
+  expect(screen.getByLabelText('场景输出尺寸').textContent).toContain('720 × 720');
+  fireEvent.change(screen.getByLabelText('场景输出画幅'), { target: { value: 'viewport' } });
+  fireEvent.click(screen.getByText('保存场景计划（不执行）'));
+  expect(save.mock.calls[0][0].output).toBeUndefined();
+});

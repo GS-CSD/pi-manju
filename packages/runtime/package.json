@@ -1,0 +1,120 @@
+{
+  "name": "@jarvis/runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    },
+    "./createRuntime": {
+      "types": "./src/createRuntime.ts",
+      "import": "./src/createRuntime.ts"
+    },
+    "./scheduler": {
+      "types": "./src/scheduler.ts",
+      "import": "./src/scheduler.ts"
+    },
+    "./agentOps": {
+      "types": "./src/agentOps.ts",
+      "import": "./src/agentOps.ts"
+    },
+    "./agentLoop": {
+      "types": "./src/agentLoop.ts",
+      "import": "./src/agentLoop.ts"
+    },
+    "./agentSecurity": {
+      "types": "./src/agentSecurity.ts",
+      "import": "./src/agentSecurity.ts"
+    },
+    "./sandboxNetwork": {
+      "types": "./src/sandboxNetwork.ts",
+      "import": "./src/sandboxNetwork.ts"
+    },
+    "./meetingAgent": {
+      "types": "./src/meetingAgent.ts",
+      "import": "./src/meetingAgent.ts"
+    },
+    "./meetingAudioBridge": {
+      "types": "./src/meetingAudioBridge.ts",
+      "import": "./src/meetingAudioBridge.ts"
+    },
+    "./skillFederation": {
+      "types": "./src/skillFederation.ts",
+      "import": "./src/skillFederation.ts"
+    },
+    "./federatedMemory": {
+      "types": "./src/federatedMemory.ts",
+      "import": "./src/federatedMemory.ts"
+    },
+    "./skillChain": {
+      "types": "./src/skillChain.ts",
+      "import": "./src/skillChain.ts"
+    },
+    "./skillStore": {
+      "types": "./src/skillStore.ts",
+      "import": "./src/skillStore.ts"
+    },
+    "./skills": {
+      "types": "./src/skills.ts",
+      "import": "./src/skills.ts"
+    },
+    "./state": {
+      "types": "./src/state.ts",
+      "import": "./src/state.ts"
+    },
+    "./workspaces": {
+      "types": "./src/workspaces.ts",
+      "import": "./src/workspaces.ts"
+    },
+    "./modelGateway": {
+      "types": "./src/modelGateway/index.ts",
+      "import": "./src/modelGateway/index.ts"
+    },
+    "./visionQueue": {
+      "types": "./src/visionQueue.ts",
+      "import": "./src/visionQueue.ts"
+    },
+    "./videoStudio": {
+      "types": "./src/videoStudio/index.ts",
+      "import": "./src/videoStudio/index.ts"
+    },
+    "./videoStudio/browser": {
+      "types": "./src/videoStudio/browser.ts",
+      "import": "./src/videoStudio/browser.ts"
+    },
+    "./videoStudio/providerHub": {
+      "types": "./src/videoStudio/providerHub.ts",
+      "import": "./src/videoStudio/providerHub.ts"
+    },
+    "./videoStudio/dynamicTemplates": {
+      "types": "./src/videoStudio/dynamicTemplates.ts",
+      "import": "./src/videoStudio/dynamicTemplates.ts"
+    },
+    "./videoStudio/jobs": {
+      "types": "./src/videoStudio/jobs.ts",
+      "import": "./src/videoStudio/jobs.ts"
+    },
+    "./videoStudio/render": {
+      "types": "./src/videoStudio/render.ts",
+      "import": "./src/videoStudio/render.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run --config ../../config/vitest.config.ts packages/runtime/src"
+  },
+  "dependencies": {
+    "@jarvis/shared": "workspace:*",
+    "@noble/hashes": "1.8.0",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.4",
+    "vitest": "^2.0.5"
+  }
+}

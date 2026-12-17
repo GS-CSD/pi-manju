@@ -1,0 +1,19 @@
+/* The toolbar has its own content-sized lane, never the same rectangle as the
+   React Flow viewport. Wrapping controls/notices automatically reserve space. */
+.canvas-first.is-node-editing .studio-canvas-shell {
+  display: flex; flex-direction: column; box-sizing: border-box; min-height: 0;
+}
+.canvas-first.is-node-editing .studio-canvas-shell > .react-flow,
+.canvas-first.is-node-editing.has-node-composer .studio-canvas-shell > .react-flow {
+  flex: 1 1 0%; min-height: 0; height: 0 !important;
+}
+.canvas-first.is-node-editing.has-node-composer .studio-canvas-shell {
+  padding-bottom: calc(var(--node-composer-height) + 32px);
+}
+.canvas-first.is-node-editing .studio-canvas-shell > .studio-canvas-bottom,
+.canvas-first.is-node-editing.has-node-composer .studio-canvas-shell > .studio-canvas-bottom {
+  position: relative; flex: 0 0 auto; bottom: auto; left: auto; right: auto;
+  box-sizing: border-box; width: 100%; min-width: 0; padding: 10px 12px 12px;
+  background: #191919;
+}
+.canvas-first.is-node-editing .studio-canvas-shell > .react-flow .react-flow__minimap { bottom: 12px; }

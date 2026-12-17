@@ -1,0 +1,2230 @@
+.jarvis-agenthub-workspace,
+.agenthub-settings-backdrop {
+  --hub-workspace: #f8fafb;
+  --hub-panel: #f4f7f9;
+  --hub-surface: #fff;
+  --hub-border: #d2d9df;
+  --hub-border-strong: #aebbc7;
+  --hub-text: #17212b;
+  --hub-muted: #53616d;
+  --hub-primary: #246cf0;
+  --hub-primary-text: #174fae;
+  --hub-primary-soft: #e5eefc;
+  --hub-success: #1ca574;
+  --hub-success-text: #0b7351;
+  --hub-success-soft: #e7f5f0;
+  --hub-warning: #925b0c;
+  --hub-failure: #cf5151;
+  --hub-failure-text: #a52f2f;
+  --hub-error-soft: #fff7f7;
+  --background: var(--hub-workspace);
+  --surface: var(--hub-surface);
+  --surface-2: var(--hub-panel);
+  --surface-3: #e8edf1;
+  --border: var(--hub-border);
+  --border-soft: #e3e8ec;
+  --text: var(--hub-text);
+  --muted: var(--hub-muted);
+  --faint: #697680;
+  --primary: var(--hub-primary);
+  --primary-soft: var(--hub-primary-soft);
+  --success: var(--hub-success);
+  --warning: var(--hub-warning);
+  --danger: var(--hub-failure);
+  color: var(--hub-text);
+  letter-spacing: 0;
+}
+
+.jarvis-agenthub-workspace *,
+.agenthub-settings-backdrop * {
+  letter-spacing: 0;
+}
+
+.jarvis-agenthub-workspace {
+  display: grid;
+  grid-template-rows: 44px minmax(0, 1fr);
+  grid-template-columns: 176px minmax(520px, 1fr);
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--hub-text);
+  background: var(--hub-workspace);
+}
+
+.jarvis-agenthub-workspace.has-context-panel {
+  grid-template-columns: 176px minmax(520px, 1fr) clamp(320px, 30vw, 520px);
+}
+
+.jarvis-agenthub-workspace button,
+.jarvis-agenthub-workspace input,
+.jarvis-agenthub-workspace textarea,
+.agenthub-settings-backdrop button,
+.agenthub-settings-backdrop :is(input, select) {
+  font: inherit;
+}
+
+.jarvis-agenthub-workspace button,
+.agenthub-settings-backdrop button {
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: inherit;
+  background: transparent;
+}
+
+.jarvis-agenthub-workspace button:not(:disabled):hover,
+.agenthub-settings-backdrop button:not(:disabled):hover {
+  border-color: var(--hub-border);
+  background: var(--hub-panel);
+}
+
+.jarvis-agenthub-workspace button:focus-visible,
+.jarvis-agenthub-workspace input:focus-visible,
+.jarvis-agenthub-workspace textarea:focus-visible,
+.jarvis-agenthub-workspace a:focus-visible,
+.agenthub-settings-backdrop button:focus-visible,
+.agenthub-settings-backdrop :is(input, select):focus-visible {
+  outline: 2px solid var(--hub-primary);
+  outline-offset: 2px;
+}
+
+.jarvis-agenthub-workspace button:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+.agenthub-topbar {
+  z-index: 4;
+  grid-row: 1;
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 176px minmax(0, 1fr) 44px;
+  align-items: center;
+  min-width: 0;
+  border-bottom: 1px solid var(--hub-border);
+  background: var(--hub-surface);
+}
+
+.agenthub-product {
+  display: flex;
+  min-width: 0;
+  height: 100%;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border-right: 1px solid var(--hub-border);
+}
+
+.agenthub-product > span {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--hub-primary);
+  border-radius: 4px;
+  color: #fff;
+  background: var(--hub-primary);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.agenthub-product strong,
+.agenthub-workspace-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agenthub-product strong {
+  font-size: 11px;
+}
+
+.agenthub-workspace-title {
+  padding: 0 14px;
+  color: var(--hub-muted);
+  font-size: 12px;
+}
+
+.agenthub-topbar-actions {
+  display: grid;
+  place-items: center;
+}
+
+.agenthub-topbar-actions button,
+.agenthub-context-panel > header button,
+.agenthub-settings-dialog > header button {
+  display: inline-grid;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  place-items: center;
+  color: var(--hub-muted);
+}
+
+.agenthub-sidebar {
+  grid-row: 2;
+  grid-column: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border-right: 1px solid var(--hub-border);
+  background: var(--hub-panel);
+}
+
+.agenthub-sidebar-label {
+  padding: 14px 12px 7px;
+  color: var(--hub-muted);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.agenthub-desktop-index {
+  display: grid;
+  gap: 2px;
+  padding: 0 7px;
+}
+
+.agenthub-desktop-index button,
+.agenthub-recent-tasks button {
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+}
+
+.agenthub-desktop-index button {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  min-height: 34px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 8px;
+  color: var(--hub-muted);
+  font-size: 11px;
+}
+
+.agenthub-desktop-index button > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agenthub-desktop-index button[aria-current="page"] {
+  border-color: #c7d7f1;
+  color: var(--hub-primary-text);
+  background: var(--hub-primary-soft);
+}
+
+.agenthub-recent-tasks {
+  display: grid;
+  gap: 5px;
+  min-height: 0;
+  margin-top: 16px;
+  overflow: auto;
+  padding: 0 8px 12px;
+}
+
+.agenthub-recent-tasks > strong {
+  padding: 0 5px;
+  color: var(--hub-muted);
+  font-size: 10px;
+  text-transform: uppercase;
+}
+
+.agenthub-recent-tasks button {
+  display: grid;
+  gap: 3px;
+  padding: 8px;
+  border-color: var(--hub-border);
+  background: var(--hub-surface);
+}
+
+.agenthub-recent-tasks button b,
+.agenthub-recent-tasks button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agenthub-recent-tasks button b {
+  font-size: 10px;
+}
+
+.agenthub-recent-tasks button span {
+  color: var(--hub-muted);
+  font-size: 10px;
+}
+
+.agenthub-mobile-index,
+.agenthub-mobile-more {
+  display: none;
+}
+
+.agenthub-main-region {
+  grid-row: 2;
+  grid-column: 2;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.agenthub-home {
+  height: 100%;
+  overflow: auto;
+  padding: 42px 28px;
+}
+
+.agenthub-home-inner {
+  display: grid;
+  width: min(100%, 760px);
+  margin: 0 auto;
+}
+
+.agenthub-home-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--hub-muted);
+  font-size: 10px;
+}
+
+.agenthub-home-status strong {
+  color: var(--hub-success-text);
+  font-size: 10px;
+}
+
+.agenthub-home h1 {
+  margin: 24px 0 0;
+  color: var(--hub-text);
+  font-size: 28px;
+  line-height: 1.2;
+}
+
+.agenthub-home > .agenthub-home-inner > p {
+  max-width: 560px;
+  margin: 9px 0 0;
+  color: var(--hub-muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.agenthub-home-composer {
+  margin-top: 24px;
+  overflow: hidden;
+  border: 1px solid var(--hub-border-strong);
+  border-radius: 6px;
+  background: var(--hub-surface);
+  box-shadow: 0 8px 24px rgba(23, 33, 43, 0.06);
+}
+
+.agenthub-home-composer:focus-within {
+  border-color: var(--hub-primary);
+  box-shadow: 0 0 0 2px var(--hub-primary-soft);
+}
+
+.agenthub-home-composer textarea,
+.jarvis-composer textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  resize: none;
+  border: 0;
+  color: var(--hub-text);
+  outline: 0;
+  background: transparent;
+  line-height: 1.6;
+}
+
+.agenthub-home-composer textarea {
+  min-height: 112px;
+  padding: 15px 16px;
+  font-size: 13px;
+}
+
+.agenthub-home-composer textarea::placeholder,
+.jarvis-composer textarea::placeholder,
+.agenthub-settings-form input::placeholder {
+  color: #66747f;
+}
+
+.agenthub-home-composer footer,
+.jarvis-composer footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid #e5e9ed;
+}
+
+.agenthub-home-composer footer {
+  min-height: 42px;
+  padding: 5px 6px 5px 10px;
+}
+
+.agenthub-home-composer footer button,
+.jarvis-composer footer button {
+  display: inline-flex;
+  min-height: 30px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 9px;
+  color: var(--hub-muted);
+  font-size: 10px;
+}
+
+.agenthub-home-composer footer > button,
+.jarvis-composer footer > button:last-child {
+  width: 31px;
+  padding: 0;
+  color: #fff;
+  background: var(--hub-primary);
+}
+
+.agenthub-home-composer footer > button:not(:disabled):hover,
+.agenthub-home-composer footer > button:focus-visible,
+.jarvis-agenthub-workspace .jarvis-composer footer > button:last-child:not(:disabled):hover,
+.jarvis-agenthub-workspace .jarvis-composer footer > button:last-child:focus-visible {
+  border-color: #1858c5;
+  color: #fff;
+  background: var(--hub-primary);
+}
+
+.agenthub-domain-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 30px;
+}
+
+.agenthub-domain-heading strong {
+  font-size: 11px;
+}
+
+.agenthub-domain-heading span {
+  color: var(--hub-muted);
+  font-size: 10px;
+}
+
+.agenthub-domain-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 9px;
+}
+
+.agenthub-domain-grid article {
+  display: grid;
+  min-width: 0;
+  min-height: 108px;
+  align-content: start;
+  gap: 7px;
+  padding: 11px;
+  border: 1px solid var(--hub-border);
+  border-radius: 5px;
+  background: var(--hub-surface);
+}
+
+.agenthub-domain-grid article > span {
+  display: grid;
+  width: 25px;
+  height: 22px;
+  place-items: center;
+  border-radius: 3px;
+  color: var(--hub-primary-text);
+  background: var(--hub-primary-soft);
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.agenthub-domain-grid article strong {
+  overflow-wrap: anywhere;
+  font-size: 11px;
+}
+
+.agenthub-domain-grid article p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--hub-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.agenthub-task-workspace {
+  display: grid;
+  grid-template-rows: 56px auto auto minmax(0, 1fr) auto;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--hub-workspace);
+}
+
+.agenthub-task-header {
+  grid-row: 1;
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--hub-border);
+  background: var(--hub-surface);
+}
+
+.agenthub-task-header > div {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.agenthub-task-header > div:first-child {
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.agenthub-task-header > div:first-child > span {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.agenthub-task-header > div:last-child {
+  flex: 0 1 auto;
+  justify-content: flex-end;
+}
+
+.agenthub-task-header > div:first-child > i {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--hub-success);
+}
+
+.agenthub-task-header h1,
+.agenthub-task-header small {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  margin: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agenthub-task-header h1 {
+  font-size: 12px;
+}
+
+.agenthub-task-header small {
+  margin-top: 2px;
+  color: var(--hub-muted);
+  font-size: 10px;
+}
+
+.agenthub-task-header button {
+  display: inline-flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  border-color: var(--hub-border);
+  color: var(--hub-muted);
+  background: var(--hub-surface);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.production-floor-trigger {
+  color: var(--hub-primary-text) !important;
+}
+
+.agenthub-task-status {
+  display: inline-flex;
+  min-height: 24px;
+  align-items: center;
+  padding: 0 7px;
+  border: 1px solid var(--hub-border);
+  border-radius: 4px;
+  color: var(--hub-muted);
+  background: var(--hub-panel);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.agenthub-task-status.running {
+  border-color: #e6cba3;
+  color: var(--hub-warning);
+}
+
+.agenthub-task-status.error {
+  border-color: #ebc0c0;
+  color: var(--hub-failure-text);
+}
+
+.agenthub-plan-stepper {
+  grid-row: 2;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  border-bottom: 1px solid var(--hub-border);
+  background: var(--hub-border);
+  list-style: none;
+}
+
+.agenthub-plan-stepper li {
+  display: grid;
+  grid-template-columns: 25px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  min-width: 0;
+  align-content: center;
+  column-gap: 8px;
+  min-height: 56px;
+  padding: 7px 11px;
+  background: var(--hub-panel);
+}
+
+.agenthub-plan-stepper li > span {
+  grid-row: 1 / 3;
+  display: grid;
+  width: 23px;
+  height: 23px;
+  align-self: center;
+  place-items: center;
+  border: 1px solid var(--hub-border-strong);
+  border-radius: 50%;
+  color: var(--hub-muted);
+  font-size: 10px;
+}
+
+.agenthub-plan-stepper li strong,
+.agenthub-plan-stepper li small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agenthub-plan-stepper li strong {
+  font-size: 10px;
+}
+
+.agenthub-plan-stepper li small {
+  color: var(--hub-muted);
+  font-size: 10px;
+}
+
+.agenthub-plan-stepper li.status-completed > span {
+  border-color: var(--hub-success);
+  color: #fff;
+  background: var(--hub-success);
+}
+
+.agenthub-plan-stepper li.status-running > span {
+  border-color: var(--hub-primary);
+  color: var(--hub-primary-text);
+  background: var(--hub-primary-soft);
+}
+
+.agenthub-task-error {
+  grid-row: 3;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 5px 14px;
+  padding: 10px 14px;
+  border-bottom: 1px solid #ebc0c0;
+  background: var(--hub-error-soft);
+}
+
+.agenthub-task-error strong {
+  color: var(--hub-failure-text);
+  font-size: 11px;
+}
+
+.agenthub-task-error p {
+  grid-column: 1;
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--hub-muted);
+  font-size: 10px;
+}
+
+.agenthub-task-error > div {
+  grid-row: 1 / 3;
+  grid-column: 2;
+  display: flex;
+  gap: 6px;
+}
+
+.agenthub-task-error button {
+  min-height: 28px;
+  padding: 0 9px;
+  border-color: #e1b1b1;
+  background: var(--hub-surface);
+  font-size: 10px;
+}
+
+.jarvis-agenthub-workspace .message-list {
+  grid-row: 4;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px 20px;
+}
+
+.jarvis-agenthub-workspace .agenthub-message {
+  display: flex;
+  width: min(100%, 760px);
+  align-items: flex-start;
+  gap: 9px;
+  margin: 0 auto 12px;
+}
+
+.jarvis-agenthub-workspace .agenthub-message.user {
+  flex-direction: row-reverse;
+}
+
+.jarvis-agenthub-workspace .agent-avatar {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--hub-border);
+  border-radius: 4px;
+  color: var(--hub-primary-text);
+  background: var(--hub-primary-soft);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.jarvis-agenthub-workspace .message-avatar {
+  margin-top: 18px;
+}
+
+.jarvis-agenthub-workspace .agenthub-message.user .message-avatar {
+  color: var(--hub-text);
+  background: #edf0f2;
+}
+
+.jarvis-agenthub-workspace .message-content {
+  display: grid;
+  min-width: 0;
+  max-width: min(650px, calc(100% - 35px));
+  gap: 4px;
+}
+
+.jarvis-agenthub-workspace .agenthub-message.user .message-content {
+  justify-items: end;
+}
+
+.jarvis-agenthub-workspace .message-heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--hub-muted);
+  font-size: 10px;
+}
+
+.jarvis-agenthub-workspace .message-heading strong {
+  color: var(--hub-text);
+  font-size: 10px;
+}
+
+.jarvis-agenthub-workspace .message-heading span {
+  padding: 2px 4px;
+  border-radius: 3px;
+  color: var(--hub-primary-text);
+  background: var(--hub-primary-soft);
+  font-size: 10px;
+}
+
+.jarvis-agenthub-workspace .message-card {
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  padding: 10px 11px;
+  border: 1px solid var(--hub-border);
+  border-radius: 5px;
+  background: var(--hub-surface);
+  font-size: 11px;
+}
+
+.jarvis-agenthub-workspace .agenthub-message.user .message-card {
+  border-color: #c5d5ec;
+  background: #eef4fd;
+}
+
+.jarvis-agenthub-workspace .typewriter-active .message-card {
+  border-left: 2px solid var(--hub-primary);
+  animation: typewriter-scan 1.5s ease-in-out infinite;
+}
+
+@keyframes typewriter-scan {
+  0%,
+  100% {
+    border-left-color: var(--hub-primary);
+    box-shadow: inset 2px 0 0 rgba(36, 108, 240, 0.08);
+  }
+
+  50% {
+    border-left-color: #174fae;
+    box-shadow: inset 4px 0 0 rgba(36, 108, 240, 0.16);
+  }
+}
+
+.jarvis-agenthub-workspace .jarvis-composer {
+  grid-row: 5;
+  margin: 0 14px 12px;
+  overflow: hidden;
+  border: 1px solid var(--hub-border-strong);
+  border-radius: 6px;
+  background: var(--hub-surface);
+}
+
+.jarvis-agenthub-workspace .jarvis-composer:focus-within {
+  border-color: var(--hub-primary);
+  box-shadow: 0 0 0 2px var(--hub-primary-soft);
+}
+
+.jarvis-agenthub-workspace .jarvis-composer textarea {
+  min-height: 54px;
+  max-height: 118px;
+  padding: 10px 11px;
+  font-size: 11px;
+}
+
+.jarvis-agenthub-workspace .jarvis-composer footer {
+  min-height: 36px;
+  padding: 3px 5px 3px 8px;
+}
+
+.jarvis-agenthub-workspace .execution-trace {
+  display: grid;
+  gap: 6px;
+  margin-top: 9px;
+}
+
+.jarvis-agenthub-workspace .trace-group {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--hub-border);
+  border-radius: 4px;
+  background: var(--hub-panel);
+}
+
+.jarvis-agenthub-workspace .trace-group strong,
+.jarvis-agenthub-workspace .trace-group summary {
+  font-size: 10px;
+}
+
+.jarvis-agenthub-workspace .trace-group summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--hub-primary-text);
+  cursor: pointer;
+}
+
+.jarvis-agenthub-workspace .trace-group summary span {
+  color: var(--hub-muted-text);
+  font-weight: 500;
+}
+
+.jarvis-agenthub-workspace .trace-group pre,
+.jarvis-agenthub-workspace .terminal-output-message,
+.jarvis-agenthub-workspace .rich-code-block,
+.jarvis-agenthub-workspace .code-canvas pre,
+.jarvis-agenthub-workspace .wan-video-spec pre {
+  overflow: auto;
+  margin: 6px 0 0;
+  padding: 9px;
+  border: 1px solid #c9d1d8;
+  border-radius: 4px;
+  color: #dce4eb;
+  background: #26313b;
+  font-size: 10px;
+  white-space: pre-wrap;
+}
+
+.jarvis-agenthub-workspace .artifact-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+  margin-top: 9px;
+}
+
+.jarvis-agenthub-workspace .artifact-preview,
+.jarvis-agenthub-workspace .artifact-link {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--hub-border);
+  border-radius: 4px;
+  background: var(--hub-surface);
+}
+
+.jarvis-agenthub-workspace .artifact-preview img,
+.jarvis-agenthub-workspace .artifact-preview video {
+  display: block;
+  width: 100%;
+  max-height: 340px;
+  object-fit: contain;
+  background: #e9eef2;
+}
+
+.jarvis-agenthub-workspace .artifact-preview figcaption,
+.jarvis-agenthub-workspace .artifact-link {
+  display: block;
+  padding: 7px 8px;
+  color: var(--hub-primary-text);
+  font-size: 10px;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.jarvis-agenthub-workspace .text-artifact pre {
+  overflow: auto;
+  margin: 0;
+  padding: 8px;
+  color: #dce4eb;
+  background: #26313b;
+  font-size: 10px;
+  white-space: pre-wrap;
+}
+
+.jarvis-agenthub-workspace .rich-text-renderer a {
+  color: var(--hub-primary-text);
+}
+
+.jarvis-agenthub-workspace .rich-text-renderer code {
+  border-color: var(--hub-border);
+  color: var(--hub-text);
+  background: var(--hub-panel);
+}
+
+.jarvis-agenthub-workspace .rich-table-scroll th,
+.jarvis-agenthub-workspace .rich-html-table th {
+  color: var(--hub-text);
+  background: var(--hub-panel);
+}
+
+.agenthub-context-panel {
+  grid-row: 2;
+  grid-column: 3;
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--hub-border);
+  background: var(--hub-surface);
+}
+
+.agenthub-context-panel > header {
+  display: flex;
+  min-width: 0;
+  min-height: 54px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--hub-border);
+  background: var(--hub-panel);
+}
+
+.agenthub-context-panel > header > div:first-child {
+  min-width: 0;
+}
+
+.agenthub-context-panel > header span,
+.agenthub-context-panel > header strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agenthub-context-panel > header span {
+  color: var(--hub-muted);
+  font-size: 10px;
+}
+
+.agenthub-context-panel > header strong {
+  margin-top: 3px;
+  font-size: 11px;
+}
+
+.agenthub-artifact-panel {
+  grid-template-rows: 54px minmax(0, 1fr) auto;
+}
+
+.agenthub-artifact-content {
+  min-height: 0;
+  overflow: auto;
+}
+
+.agenthub-artifact-panel > footer {
+  min-width: 0;
+  max-height: min(34vh, 220px);
+  overflow: auto;
+  border-top: 1px solid var(--hub-border);
+}
+
+.agenthub-context-panel > header .production-back-command {
+  display: none;
+}
+
+.jarvis-agenthub-workspace .artifact-canvas {
+  display: grid;
+  min-height: 100%;
+  align-content: start;
+  gap: 14px;
+  padding: 16px;
+  background: var(--hub-workspace);
+}
+
+.jarvis-agenthub-workspace .canvas-header,
+.jarvis-agenthub-workspace .canvas-actions,
+.jarvis-agenthub-workspace .workflow-status-strip,
+.jarvis-agenthub-workspace .workflow-goal-strip {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+}
+
+.jarvis-agenthub-workspace .canvas-header {
+  justify-content: space-between;
+}
+
+.jarvis-agenthub-workspace .canvas-header span,
+.jarvis-agenthub-workspace .canvas-header strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jarvis-agenthub-workspace .canvas-header span {
+  color: var(--hub-muted);
+  font-size: 10px;
+}
+
+.jarvis-agenthub-workspace .canvas-header strong {
+  font-size: 10px;
+}
+
+.jarvis-agenthub-workspace .canvas-actions {
+  flex-wrap: wrap;
+}
+
+.jarvis-agenthub-workspace .canvas-actions button,
+.jarvis-agenthub-workspace .canvas-actions span {
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--hub-border);
+  border-radius: 4px;
+  color: var(--hub-muted);
+  background: var(--hub-surface);
+  font-size: 10px;
+}
+
+.jarvis-agenthub-workspace .code-canvas pre {
+  min-height: 420px;
+  margin: 0;
+  line-height: 1.55;
+}
+
+.jarvis-agenthub-workspace .workflow-workbench-topline {
+  display: grid;
+  gap: 7px;
+}
+
+.jarvis-agenthub-workspace .workflow-status-strip,
+.jarvis-agenthub-workspace .workflow-goal-strip {
+  flex-wrap: wrap;
+}
+
+.jarvis-agenthub-workspace .workflow-status-strip span,
+.jarvis-agenthub-workspace .workflow-status-strip strong,
+.jarvis-agenthub-workspace .workflow-goal-strip span,
+.jarvis-agenthub-workspace .wan-video-spec-grid span,
+.jarvis-agenthub-workspace .wan-video-kv span,
+.jarvis-agenthub-workspace .wan-video-missing span {
+  max-width: 100%;
+  padding: 4px 6px;
+  border: 1px solid var(--hub-border);
+  border-radius: 4px;
+  color: var(--hub-muted);
+  background: var(--hub-surface);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+.jarvis-agenthub-workspace .workflow-status-strip strong {
+  border-color: #aad8c8;
+  color: var(--hub-success-text);
+}
+
+.jarvis-agenthub-workspace .workflow-workbench-canvas {
+  position: relative;
+  min-height: 420px;
+  overflow: auto;
+  border: 1px solid var(--hub-border);
+  border-radius: 5px;
+  background: #eef2f5;
+}
+
+.jarvis-agenthub-workspace .workflow-graph-stage,
+.jarvis-agenthub-workspace .workflow-connection-layer {
+  position: absolute;
+  inset: 0 auto auto 0;
+  min-width: 100%;
+  min-height: 100%;
+}
+
+.jarvis-agenthub-workspace .workflow-connection-layer {
+  overflow: visible;
+  pointer-events: none;
+}
+
+.jarvis-agenthub-workspace .workflow-connection-layer path {
+  fill: none;
+  stroke: #6994d8;
+  stroke-linecap: round;
+  stroke-width: 2;
+}
+
+.jarvis-agenthub-workspace .workflow-connection-layer marker path {
+  fill: #6994d8;
+}
+
+.jarvis-agenthub-workspace .workflow-graph-node {
+  position: absolute;
+  display: grid;
+  grid-template-rows: 40px minmax(0, 1fr);
+  width: 222px;
+  height: 136px;
+  min-width: 0;
+  border: 1px solid var(--hub-border-strong);
+  border-radius: 5px;
+  background: var(--hub-surface);
+  box-shadow: 0 8px 20px rgba(23, 33, 43, 0.1);
+}
+
+.jarvis-agenthub-workspace .workflow-graph-node.passed {
+  border-color: var(--hub-success);
+}
+
+.jarvis-agenthub-workspace .workflow-graph-node.failed {
+  border-color: var(--hub-failure);
+}
+
+.jarvis-agenthub-workspace .workflow-graph-node.running {
+  border-color: var(--hub-warning);
+}
+
+.jarvis-agenthub-workspace .workflow-port {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--hub-surface);
+  border-radius: 50%;
+  background: var(--hub-primary);
+  transform: translateY(-50%);
+}
+
+.jarvis-agenthub-workspace .workflow-port.input {
+  left: -6px;
+}
+
+.jarvis-agenthub-workspace .workflow-port.output {
+  right: -6px;
+}
+
+.jarvis-agenthub-workspace .workflow-graph-node-header {
+  display: grid;
+  grid-template-columns: 25px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--hub-border);
+}
+
+.jarvis-agenthub-workspace .workflow-graph-node-header span {
+  display: grid;
+  width: 24px;
+  height: 22px;
+  place-items: center;
+  border-radius: 3px;
+  color: var(--hub-primary-text);
+  background: var(--hub-primary-soft);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.jarvis-agenthub-workspace .workflow-graph-node-header strong {
+  overflow: hidden;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jarvis-agenthub-workspace .workflow-graph-node-header em,
+.jarvis-agenthub-workspace .workflow-graph-node-body > span,
+.jarvis-agenthub-workspace .workflow-graph-node-meta span {
+  padding: 3px 5px;
+  border: 1px solid var(--hub-border);
+  border-radius: 3px;
+  color: var(--hub-muted);
+  background: var(--hub-panel);
+  font-size: 10px;
+  font-style: normal;
+}
+
+.jarvis-agenthub-workspace .workflow-graph-node-body {
+  display: grid;
+  min-width: 0;
+  align-content: start;
+  gap: 5px;
+  padding: 8px;
+}
+
+.jarvis-agenthub-workspace .workflow-graph-node-body > span {
+  justify-self: start;
+}
+
+.jarvis-agenthub-workspace .workflow-graph-node-body p,
+.jarvis-agenthub-workspace .workflow-graph-node-body small {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0;
+  color: var(--hub-muted);
+  font-size: 10px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+}
+
+.jarvis-agenthub-workspace .workflow-graph-node-body p {
+  -webkit-line-clamp: 2;
+}
+
+.jarvis-agenthub-workspace .workflow-graph-node-body small {
+  -webkit-line-clamp: 1;
+}
+
+.jarvis-agenthub-workspace .workflow-graph-node-meta,
+.jarvis-agenthub-workspace .wan-video-spec-grid,
+.jarvis-agenthub-workspace .wan-video-kv,
+.jarvis-agenthub-workspace .wan-video-missing {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.jarvis-agenthub-workspace .workflow-minimap {
+  position: sticky;
+  right: 10px;
+  bottom: 10px;
+  float: right;
+  z-index: 3;
+  width: 148px;
+  height: 86px;
+  margin: 322px 12px 12px 0;
+  border: 1px solid var(--hub-border-strong);
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.94);
+}
+
+.jarvis-agenthub-workspace .workflow-minimap svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 7px;
+}
+
+.jarvis-agenthub-workspace .workflow-minimap path {
+  fill: none;
+  stroke: #9ab5df;
+  stroke-width: 7;
+}
+
+.jarvis-agenthub-workspace .workflow-minimap rect {
+  fill: #d8e0e7;
+  stroke: #8997a3;
+  stroke-width: 3;
+}
+
+.jarvis-agenthub-workspace .workflow-edges {
+  overflow: hidden;
+  padding: 7px;
+  border: 1px solid var(--hub-border);
+  border-radius: 4px;
+  color: var(--hub-muted);
+  background: var(--hub-panel);
+  font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jarvis-agenthub-workspace .wan-video-spec,
+.jarvis-agenthub-workspace .workflow-attempts,
+.jarvis-agenthub-workspace .workflow-outputs {
+  display: grid;
+  gap: 7px;
+  padding: 9px;
+  border: 1px solid var(--hub-border);
+  border-radius: 4px;
+  background: var(--hub-surface);
+}
+
+.jarvis-agenthub-workspace .wan-video-spec p {
+  margin: 0;
+  color: var(--hub-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.jarvis-agenthub-workspace .wan-video-spec pre {
+  max-height: 110px;
+}
+
+.jarvis-agenthub-workspace .wan-video-spec-grid strong {
+  padding: 4px 6px;
+  border-radius: 3px;
+  color: var(--hub-success-text);
+  background: var(--hub-success-soft);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+.jarvis-agenthub-workspace .wan-video-missing span {
+  border-color: #e6cba3;
+  color: var(--hub-warning);
+  background: #fff9ef;
+}
+
+.jarvis-agenthub-workspace .workflow-attempts-title,
+.jarvis-agenthub-workspace .workflow-attempt-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 7px;
+}
+
+.jarvis-agenthub-workspace .workflow-attempts-title span,
+.jarvis-agenthub-workspace .workflow-attempt-row span,
+.jarvis-agenthub-workspace .workflow-attempt-row small {
+  color: var(--hub-muted);
+  font-size: 10px;
+}
+
+.jarvis-agenthub-workspace .workflow-attempts-title strong,
+.jarvis-agenthub-workspace .workflow-attempt-row strong {
+  font-size: 10px;
+}
+
+.jarvis-agenthub-workspace .workflow-attempt-row {
+  padding-top: 6px;
+  border-top: 1px solid var(--hub-border);
+}
+
+.jarvis-agenthub-workspace .workflow-output-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 7px;
+}
+
+.jarvis-agenthub-workspace .workflow-output-card {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--hub-border);
+  border-radius: 4px;
+  background: var(--hub-panel);
+}
+
+.jarvis-agenthub-workspace .workflow-output-card img,
+.jarvis-agenthub-workspace .workflow-output-card video {
+  display: block;
+  width: 100%;
+  max-height: 260px;
+  object-fit: contain;
+}
+
+.jarvis-agenthub-workspace .workflow-output-card figcaption,
+.jarvis-agenthub-workspace .workflow-output-card.text {
+  padding: 7px;
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+.jarvis-agenthub-workspace .canvas-metadata {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--hub-border);
+}
+
+.jarvis-agenthub-workspace .canvas-metadata div {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+  padding: 8px;
+  background: var(--hub-panel);
+}
+
+.jarvis-agenthub-workspace .canvas-metadata span {
+  color: var(--hub-muted);
+  font-size: 10px;
+}
+
+.jarvis-agenthub-workspace .canvas-metadata strong {
+  overflow: hidden;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jarvis-agenthub-workspace .media-canvas .artifact-preview img,
+.jarvis-agenthub-workspace .media-canvas .artifact-preview video {
+  max-height: min(62vh, 620px);
+}
+
+.jarvis-agenthub-workspace .link-canvas a,
+.jarvis-agenthub-workspace .link-canvas p {
+  overflow-wrap: anywhere;
+}
+
+.production-floor {
+  grid-template-rows: 54px auto minmax(0, 1fr) auto auto;
+}
+
+.production-floor-heading {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.production-floor-heading > span {
+  display: grid !important;
+  width: 26px;
+  height: 24px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 3px;
+  color: var(--hub-primary-text) !important;
+  background: var(--hub-primary-soft);
+  font-size: 10px !important;
+  font-weight: 800;
+}
+
+.production-floor-heading small {
+  display: block;
+  margin-top: 2px;
+  color: var(--hub-muted);
+  font-size: 10px;
+}
+
+.production-summary {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 1px;
+  margin: 0;
+  border-bottom: 1px solid var(--hub-border);
+  background: var(--hub-border);
+}
+
+.production-summary div {
+  min-width: 0;
+  padding: 7px 5px;
+  text-align: center;
+  background: var(--hub-panel);
+}
+
+.production-summary dt,
+.production-summary dd {
+  overflow: hidden;
+  margin: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.production-summary dt {
+  color: var(--hub-muted);
+  font-size: 10px;
+}
+
+.production-summary dd {
+  margin-top: 3px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.production-body {
+  display: grid;
+  grid-template-columns: 44% 56%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.production-stages {
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  overflow: auto;
+  padding: 8px;
+  border-right: 1px solid var(--hub-border);
+  background: var(--hub-panel);
+  list-style: none;
+}
+
+.production-stages li + li {
+  margin-top: 5px;
+}
+
+.production-stages button {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  padding: 7px;
+  border-color: var(--hub-border);
+  text-align: left;
+  background: var(--hub-surface);
+}
+
+.production-stages button[aria-pressed="true"] {
+  border-color: var(--hub-primary);
+  box-shadow: inset 2px 0 0 var(--hub-primary);
+}
+
+.production-stages button > span:first-child {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border: 1px solid var(--hub-border-strong);
+  border-radius: 50%;
+  color: var(--hub-muted);
+  font-size: 10px;
+}
+
+.production-stages li.status-succeeded button > span:first-child {
+  border-color: var(--hub-success);
+  color: #fff;
+  background: var(--hub-success);
+}
+
+.production-stages li.status-running button > span:first-child,
+.production-stages li.status-retrying button > span:first-child {
+  border-color: var(--hub-warning);
+  color: var(--hub-warning);
+}
+
+.production-stages li.status-failed button > span:first-child,
+.production-stages li.status-cancelled button > span:first-child {
+  border-color: var(--hub-failure);
+  color: var(--hub-failure-text);
+}
+
+.production-stages button strong,
+.production-stages button small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.production-stages button strong {
+  font-size: 10px;
+}
+
+.production-stages button small {
+  margin-top: 3px;
+  color: var(--hub-muted);
+  font-size: 10px;
+}
+
+.production-detail {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 11px;
+}
+
+.production-detail > span {
+  color: var(--hub-muted);
+  font-size: 10px;
+}
+
+.production-detail h2 {
+  margin: 5px 0 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+
+.production-detail > p {
+  margin: 7px 0;
+  overflow-wrap: anywhere;
+  color: var(--hub-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.production-provider-progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  margin: 8px 0;
+  color: var(--hub-primary-text);
+  font-size: 10px;
+}
+
+.production-provider-progress progress {
+  width: 100%;
+  height: 5px;
+  accent-color: var(--hub-primary);
+}
+
+.production-detail dl {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1px;
+  margin: 8px 0 0;
+  background: var(--hub-border);
+}
+
+.production-detail dl div {
+  min-width: 0;
+  padding: 7px;
+  background: var(--hub-panel);
+}
+
+.production-detail dt,
+.production-detail dd {
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+
+.production-detail dt {
+  color: var(--hub-muted);
+  font-size: 10px;
+}
+
+.production-detail dd {
+  margin-top: 3px;
+  font-size: 10px;
+}
+
+.production-outputs,
+.production-workflow-outputs {
+  display: grid;
+  gap: 6px;
+  padding: 9px;
+  border-top: 1px solid var(--hub-border);
+}
+
+.production-workflow-outputs {
+  max-height: 140px;
+  overflow: auto;
+}
+
+.production-output-list {
+  display: grid;
+  gap: 5px;
+}
+
+.production-output {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+  padding: 6px;
+  border: 1px solid var(--hub-border);
+  border-radius: 4px;
+  background: var(--hub-panel);
+}
+
+.production-output strong,
+.production-output span,
+.production-output a {
+  overflow-wrap: anywhere;
+  font-size: 10px;
+}
+
+.production-output span {
+  color: var(--hub-muted);
+}
+
+.production-output a {
+  color: var(--hub-primary-text);
+}
+
+.production-floor > footer {
+  display: grid;
+  gap: 6px;
+  max-height: 160px;
+  overflow: auto;
+  padding: 9px;
+  border-top: 1px solid var(--hub-border);
+  background: var(--hub-panel);
+}
+
+.production-floor > footer > strong {
+  font-size: 10px;
+}
+
+.production-events {
+  display: grid;
+  gap: 4px;
+}
+
+.production-events p {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px;
+  margin: 0;
+  color: var(--hub-muted);
+  font-size: 10px;
+}
+
+.production-events span {
+  overflow-wrap: anywhere;
+}
+
+.production-floor > footer button {
+  justify-self: start;
+  min-height: 27px;
+  padding: 0 8px;
+  border-color: var(--hub-border);
+  background: var(--hub-surface);
+  font-size: 10px;
+}
+
+.agenthub-settings-backdrop {
+  position: fixed;
+  z-index: 80;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(23, 33, 43, 0.34);
+}
+
+.agenthub-settings-dialog {
+  display: grid;
+  grid-template-rows: 64px minmax(0, 1fr);
+  width: min(520px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow: hidden;
+  border: 1px solid var(--hub-border-strong);
+  border-radius: 6px;
+  color: var(--hub-text);
+  background: var(--hub-surface);
+  box-shadow: 0 24px 70px rgba(23, 33, 43, 0.22);
+}
+
+.agenthub-settings-dialog > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 9px 12px 9px 16px;
+  border-bottom: 1px solid var(--hub-border);
+  background: var(--hub-panel);
+}
+
+.agenthub-settings-dialog > header div {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 9px;
+}
+
+.agenthub-settings-dialog > header span {
+  grid-row: 1 / 3;
+  align-self: center;
+  padding: 5px 6px;
+  border-radius: 3px;
+  color: var(--hub-primary-text);
+  background: var(--hub-primary-soft);
+  font-size: 10px;
+  font-weight: 800;
+}
+
+.agenthub-settings-dialog > header strong {
+  font-size: 12px;
+}
+
+.agenthub-settings-dialog > header small {
+  color: var(--hub-muted);
+  font-size: 10px;
+}
+
+.agenthub-settings-form {
+  display: grid;
+  gap: 13px;
+  min-height: 0;
+  overflow: auto;
+  padding: 18px;
+}
+
+.agenthub-settings-form label {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  color: var(--hub-muted);
+  font-size: 10px;
+}
+
+.agenthub-settings-model-field {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  color: var(--hub-muted);
+  font-size: 10px;
+}
+
+.agenthub-settings-model-field > label {
+  display: block;
+}
+
+.agenthub-model-discovery-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 36px;
+  min-width: 0;
+  gap: 6px;
+}
+
+.agenthub-model-discovery-control select { text-overflow: ellipsis; cursor: pointer; }
+.agenthub-model-discovery-control select:disabled { color: var(--hub-muted); cursor: default; }
+
+.agenthub-model-discovery-control button {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  place-items: center;
+  border: 1px solid var(--hub-border);
+  border-radius: 4px;
+  color: var(--hub-primary-text);
+  background: var(--hub-panel);
+}
+
+.agenthub-model-discovery-control button:disabled {
+  color: var(--hub-muted);
+  cursor: default;
+  opacity: 0.55;
+}
+
+.agenthub-model-discovery-status {
+  min-height: 12px;
+  margin: 0;
+  color: var(--hub-muted);
+  font-size: 10px;
+  line-height: 1.2;
+}
+
+.agenthub-model-discovery-status.is-error {
+  color: var(--hub-failure-text);
+}
+
+.agenthub-settings-form :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--hub-border);
+  border-radius: 4px;
+  color: var(--hub-text);
+  outline: 0;
+  background: var(--hub-surface);
+  font-size: 10px;
+}
+
+@media (max-width: 1179px) {
+  .jarvis-agenthub-workspace,
+  .jarvis-agenthub-workspace.has-context-panel {
+    grid-template-columns: 56px minmax(0, 1fr);
+  }
+
+  .agenthub-topbar {
+    grid-template-columns: 56px minmax(0, 1fr) 44px;
+  }
+
+  .agenthub-product {
+    justify-content: center;
+    padding: 0;
+  }
+
+  .agenthub-product strong,
+  .agenthub-sidebar-label,
+  .agenthub-desktop-index button span,
+  .agenthub-recent-tasks {
+    display: none;
+  }
+
+  .agenthub-desktop-index {
+    padding: 7px 4px;
+  }
+
+  .agenthub-desktop-index button {
+    display: grid;
+    grid-template-columns: 1fr;
+    width: 48px;
+    height: 40px;
+    padding: 0;
+    place-items: center;
+  }
+
+  .agenthub-context-panel {
+    position: fixed;
+    z-index: 35;
+    top: 44px;
+    right: 0;
+    bottom: 0;
+    width: min(520px, calc(100% - 56px));
+    border-left: 1px solid var(--hub-border-strong);
+    box-shadow: -14px 0 34px rgba(23, 33, 43, 0.14);
+  }
+}
+
+@media (max-width: 759px) {
+  .jarvis-agenthub-workspace,
+  .jarvis-agenthub-workspace.has-context-panel {
+    grid-template-rows: 48px minmax(0, 1fr) 54px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .agenthub-topbar {
+    grid-row: 1;
+    grid-column: 1;
+    grid-template-columns: minmax(0, 1fr) 40px;
+    min-height: 48px;
+  }
+
+  .agenthub-product {
+    justify-content: flex-start;
+    gap: 8px;
+    padding: 0 10px;
+    border-right: 0;
+  }
+
+  .agenthub-product strong {
+    display: block;
+  }
+
+  .agenthub-workspace-title {
+    display: none;
+  }
+
+  .agenthub-sidebar {
+    grid-row: 3;
+    grid-column: 1;
+    display: block;
+    overflow: visible;
+    border: 0;
+  }
+
+  .agenthub-desktop-index,
+  .agenthub-sidebar-label,
+  .agenthub-recent-tasks {
+    display: none;
+  }
+
+  .agenthub-mobile-index {
+    z-index: 20;
+    grid-row: 3;
+    grid-column: 1;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    height: 54px;
+    min-width: 0;
+    border-top: 1px solid var(--hub-border);
+    background: var(--hub-surface);
+  }
+
+  .agenthub-mobile-index button {
+    display: grid;
+    min-width: 0;
+    align-content: center;
+    justify-items: center;
+    gap: 3px;
+    padding: 3px;
+    color: var(--hub-muted);
+    font-size: 10px;
+  }
+
+  .agenthub-mobile-index button[aria-current="page"] {
+    color: var(--hub-primary-text);
+    background: var(--hub-primary-soft);
+  }
+
+  .agenthub-mobile-more {
+    position: fixed;
+    z-index: 45;
+    right: 8px;
+    bottom: 60px;
+    display: grid;
+    width: min(190px, calc(100% - 16px));
+    gap: 3px;
+    padding: 5px;
+    border: 1px solid var(--hub-border-strong);
+    border-radius: 5px;
+    background: var(--hub-surface);
+    box-shadow: 0 12px 30px rgba(23, 33, 43, 0.18);
+  }
+
+  .agenthub-mobile-more button {
+    display: flex;
+    min-height: 36px;
+    align-items: center;
+    gap: 8px;
+    padding: 0 9px;
+    font-size: 10px;
+  }
+
+  .agenthub-main-region {
+    grid-row: 2;
+    grid-column: 1;
+  }
+
+  .agenthub-home {
+    padding: 22px 14px;
+  }
+
+  .agenthub-home h1 {
+    margin-top: 18px;
+    font-size: 23px;
+  }
+
+  .agenthub-home-composer {
+    margin-top: 18px;
+  }
+
+  .agenthub-domain-heading {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 3px;
+    margin-top: 24px;
+  }
+
+  .agenthub-domain-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .agenthub-domain-grid article {
+    min-height: 104px;
+  }
+
+  .agenthub-task-header {
+    padding: 0 9px;
+  }
+
+  .agenthub-task-header > div:last-child {
+    gap: 4px;
+  }
+
+  .agenthub-task-header button {
+    max-width: 112px;
+    overflow: hidden;
+    padding: 0 6px;
+    text-overflow: ellipsis;
+  }
+
+  .agenthub-task-status {
+    display: none;
+  }
+
+  .agenthub-plan-stepper li {
+    grid-template-columns: 20px minmax(0, 1fr);
+    column-gap: 5px;
+    padding: 6px;
+  }
+
+  .agenthub-plan-stepper li > span {
+    width: 19px;
+    height: 19px;
+  }
+
+  .agenthub-plan-stepper li strong {
+    font-size: 10px;
+  }
+
+  .agenthub-plan-stepper li small {
+    font-size: 10px;
+  }
+
+  .agenthub-task-error {
+    grid-template-columns: 1fr;
+  }
+
+  .agenthub-task-error > div {
+    grid-row: auto;
+    grid-column: 1;
+  }
+
+  .jarvis-agenthub-workspace .message-list {
+    padding: 12px 10px;
+  }
+
+  .jarvis-agenthub-workspace .agenthub-message,
+  .jarvis-agenthub-workspace .agenthub-message.user {
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .jarvis-agenthub-workspace .message-avatar {
+    margin-top: 0;
+  }
+
+  .jarvis-agenthub-workspace .message-content {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .jarvis-agenthub-workspace .agenthub-message.user .message-content {
+    justify-items: stretch;
+  }
+
+  .jarvis-agenthub-workspace .jarvis-composer {
+    margin: 0 9px 8px;
+  }
+
+  .agenthub-context-panel {
+    position: fixed;
+    z-index: 60;
+    inset: 0;
+    width: 100%;
+    border: 0;
+    box-shadow: none;
+  }
+
+  .agenthub-artifact-panel {
+    top: auto;
+    bottom: 54px;
+    height: min(68vh, 560px);
+    max-height: calc(100vh - 102px);
+    border-top: 1px solid var(--hub-border);
+    box-shadow: 0 -12px 28px rgba(23, 33, 43, 0.14);
+  }
+
+  .production-floor {
+    inset: 0;
+    height: auto;
+    max-height: none;
+  }
+
+  .agenthub-context-panel > header .production-close-command {
+    display: none;
+  }
+
+  .agenthub-context-panel > header .production-back-command {
+    display: inline-flex;
+    width: auto;
+    padding: 0 8px;
+    gap: 5px;
+  }
+
+  .production-body {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+    overflow: auto;
+  }
+
+  .production-stages {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+    max-height: 190px;
+    border-right: 0;
+    border-bottom: 1px solid var(--hub-border);
+  }
+
+  .production-stages li + li {
+    margin-top: 0;
+  }
+
+  .production-detail {
+    overflow: visible;
+  }
+
+  .production-summary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .jarvis-agenthub-workspace .canvas-metadata {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .agenthub-settings-backdrop {
+    padding: 0;
+  }
+
+  .agenthub-settings-dialog {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .agenthub-settings-form {
+    align-content: start;
+    grid-auto-rows: max-content;
+    gap: 10px;
+    padding: 14px;
+  }
+
+  .agenthub-settings-model-field {
+    max-height: 80px;
+    gap: 4px;
+  }
+}
+
+@keyframes agenthub-model-discovery-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .agenthub-model-discovery-spinner {
+    animation: agenthub-model-discovery-spin 0.8s linear infinite;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jarvis-agenthub-workspace .typewriter-active .message-card {
+    animation: none;
+  }
+
+  .jarvis-agenthub-workspace *,
+  .jarvis-agenthub-workspace *::before,
+  .jarvis-agenthub-workspace *::after,
+  .agenthub-settings-backdrop *,
+  .agenthub-settings-backdrop *::before,
+  .agenthub-settings-backdrop *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

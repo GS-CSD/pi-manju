@@ -1,0 +1,70 @@
+import {cleanup,fireEvent,render,screen,within} from '@testing-library/react';
+import {afterEach,expect,it,vi} from 'vitest';
+import type {StudioNode} from '@jarvis/runtime/videoStudio/browser';
+import {CanvasDeletePicker} from '../videoStudio/canvas/CanvasDeletePicker';
+
+afterEach(cleanup);
+function node(id:string):StudioNode{return {id,title:'片头',capabilityId:'model.generate',capabilityVersion:'1',position:{x:0,y:0},params:{},inputs:{},approval:'required',status:'draft',outputAssetIds:[]};}
+it('filters duplicate titles by ID and deletes only the clicked node',()=>{
+ const remove=vi.fn();
+ render(<CanvasDeletePicker nodes={[node('node-aaaa1111'),node('node-bbbb2222')]} disabled={false} onDelete={remove}/>);
+ fireEvent.click(screen.getByRole('button',{name:'删除画布节点'}));
+ const picker=screen.getByRole('region',{name:'选择要删除的节点'});
+ expect(picker.getAttribute('aria-describedby')).toBe(screen.getByText('删除节点与连线，可撤销；已生成素材保留').id);
+ expect(screen.getByRole('searchbox',{name:'搜索要删除的节点'})).toBe(document.activeElement);
+ expect(within(picker).getAllByRole('button')).toHaveLength(2);
+ fireEvent.change(within(picker).getByRole('searchbox'),{target:{value:'bbbb2222'}});
+ fireEvent.click(within(picker).getByRole('button',{name:/bbbb2222/}));
+ expect(remove.mock.calls).toEqual([['node-bbbb2222']]);
+ expect(screen.queryByRole('searchbox')).toBeNull();
+});
+it('closes without deleting on Escape or when editing becomes locked',()=>{
+ const remove=vi.fn(),nodes=[node('clip')];const view=render(<CanvasDeletePicker nodes={nodes} disabled={false} onDelete={remove}/>);
+ const button=screen.getByRole('button',{name:'删除画布节点'});
+ fireEvent.click(button);fireEvent.keyDown(screen.getByRole('searchbox'),{key:'Escape'});
+ expect(document.activeElement).toBe(button);
+ fireEvent.click(button);view.rerender(<CanvasDeletePicker nodes={nodes} disabled onDelete={remove}/>);
+ expect(screen.queryByRole('searchbox')).toBeNull();expect(remove).not.toHaveBeenCalled();
+});
+it('uses an icon-only trigger and shows a helpful empty search state without deleting',()=>{
+ const remove=vi.fn();
+ render(<CanvasDeletePicker nodes={[node('clip')]} disabled={false} onDelete={remove}/>);
+ const button=screen.getByRole('button',{name:'删除画布节点'});
+ expect(button.textContent).toBe('');
+ expect(button.querySelectorAll('svg')).toHaveLength(1);
+ expect(button.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+ expect(button.getAttribute('data-tooltip')).toBe('删除节点');
+ expect(button.getAttribute('aria-expanded')).toBe('false');
+ fireEvent.click(button);
+ expect(button.getAttribute('aria-expanded')).toBe('true');
+ expect(button.getAttribute('aria-controls')).toBe(screen.getByRole('region',{name:'选择要删除的节点'}).id);
+ fireEvent.change(screen.getByRole('searchbox',{name:'搜索要删除的节点'}),{target:{value:'missing'}});
+ const picker=screen.getByRole('region',{name:'选择要删除的节点'});
+ expect(within(picker).getByRole('status').textContent).toContain('没有匹配的节点');
+ expect(within(picker).getByText('试试其他名称或节点 ID')).toBeTruthy();
+ expect(within(picker).queryAllByRole('button')).toHaveLength(0);
+ fireEvent.keyDown(screen.getByRole('searchbox'),{key:'Escape'});
+ expect(document.activeElement).toBe(button);
+ fireEvent.click(button);
+ expect(screen.getByRole('searchbox').getAttribute('value')).toBe('');
+ expect(within(screen.getByRole('region')).getByRole('button',{name:'删除 片头'})).toBeTruthy();
+ expect(remove).not.toHaveBeenCalled();
+});
+it('dismisses on outside pointer or focus and disables the trigger for an empty canvas',()=>{
+ const remove=vi.fn();
+ const view=render(<><CanvasDeletePicker nodes={[node('clip')]} disabled={false} onDelete={remove}/><button>外部工具</button></>);
+ const button=screen.getByRole('button',{name:'删除画布节点'});
+ fireEvent.click(button);
+ fireEvent.pointerDown(screen.getByRole('button',{name:'外部工具'}));
+ expect(screen.queryByRole('region')).toBeNull();
+ fireEvent.click(button);
+ fireEvent.blur(screen.getByRole('searchbox'),{relatedTarget:screen.getByRole('button',{name:'外部工具'})});
+ expect(screen.queryByRole('region')).toBeNull();
+ fireEvent.click(button);
+ view.rerender(<CanvasDeletePicker nodes={[]} disabled={false} onDelete={remove}/>);
+ expect(screen.queryByRole('region')).toBeNull();
+ expect((screen.getByRole('button',{name:'删除画布节点'}) as HTMLButtonElement).disabled).toBe(true);
+ fireEvent.click(screen.getByRole('button',{name:'删除画布节点'}));
+ expect(screen.queryByRole('region')).toBeNull();
+ expect(remove).not.toHaveBeenCalled();
+});

@@ -1,0 +1,29 @@
+/* Keep Handle centers and the SDK's positioning transform unchanged. The outer
+   target is larger; only the inner mark and descriptive label are decorative. */
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle,
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle:is(.is-connected,.has-direct-input) {
+  width: 16px; height: 16px; border: 0; background: transparent;
+}
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle::after {
+  content: ''; position: absolute; inset: 4px; border: 1px solid #aaa;
+  border-radius: 50%; background: #484848; pointer-events: none;
+}
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle-right::after { border-radius: 2px; }
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle.is-connected::after { background: var(--node-accent,#ccc); border-color: var(--node-accent,#ccc); }
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle.has-direct-input:not(.is-connected)::after { border-style: dashed; background: #858585; }
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle[aria-disabled=true] { cursor: not-allowed; }
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle[aria-disabled=true]::after { opacity: .5; }
+.canvas-first.is-node-editing .studio-flow-node .studio-port-label {
+  display: flex; align-items: center; gap: 5px; top: 50%; translate: 0 -50%;
+  box-sizing: border-box; max-width: 170px; padding: 2px 6px; border-radius: 5px;
+  font-size: 11px; line-height: 16px; background: #252525; color: #ddd;
+  border-color: #494949; box-shadow: 0 2px 8px #0003;
+}
+.studio-flow-node .studio-port-label b { font-size: inherit; font-weight: 500; white-space: nowrap; }
+.studio-flow-node .studio-port-label i { margin-left: 2px; font-style: normal; }
+.studio-flow-node .studio-port-label small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #aaa; font-size: 10px; }
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle-left .studio-port-label { right: 21px; }
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle-right .studio-port-label { left: 21px; }
+@media (prefers-reduced-motion: reduce) {
+  .studio-flow-node .studio-port-label,.studio-flow-node .react-flow__handle { transition: none !important; }
+}

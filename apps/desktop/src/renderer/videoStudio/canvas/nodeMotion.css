@@ -1,0 +1,69 @@
+/* Geometry belongs to React Flow: never transition node/viewport transforms,
+   card scale, dimensions or paths. These would make dragging/ports lag behind. */
+.studio-canvas-shell {
+  --studio-motion-fast: 140ms;
+  --studio-motion-enter: 180ms;
+  --studio-motion-ease: cubic-bezier(.2,.7,.2,1);
+}
+.studio-flow-node {
+  transition: border-color var(--studio-motion-fast) ease,
+    background-color var(--studio-motion-fast) ease,
+    box-shadow var(--studio-motion-fast) ease;
+  animation: studio-node-appear var(--studio-motion-enter) ease-out;
+}
+.canvas-first.is-node-editing .studio-flow-node:not(.selected):not(.status-failed):hover {
+  border-color: color-mix(in srgb, var(--node-accent, currentColor) 65%, transparent);
+}
+.canvas-first.is-node-editing .react-flow__node.dragging .studio-flow-node {
+  border-color: var(--node-accent, currentColor);
+  box-shadow: 0 12px 28px #0005;
+  cursor: grabbing;
+}
+.studio-flow-node .react-flow__handle {
+  transition: background-color var(--studio-motion-fast) ease,
+    border-color var(--studio-motion-fast) ease,
+    box-shadow var(--studio-motion-fast) ease;
+}
+.canvas-first.is-node-editing .studio-flow-node.selected .studio-port-label {
+  opacity: 1;
+}
+.studio-canvas-shell :is(.studio-node-actions button,.studio-node-actions summary,.studio-node-input-action,.studio-card-delete,.studio-inspector-tabs button,.studio-inspector-tools button,.studio-floating-dock button,.studio-canvas-statusbar button) {
+  transition: opacity var(--studio-motion-fast) ease,
+    color var(--studio-motion-fast) ease,
+    background-color var(--studio-motion-fast) ease,
+    border-color var(--studio-motion-fast) ease;
+}
+/* No height tween: opening a composer must not resize/recenter the stage per frame. */
+.studio-composer-main > [role="tabpanel"]:not([hidden]),
+.studio-add-menu,
+.studio-composer-model-picker[open] > .studio-composer-model-popover,
+.studio-composer-settings[open] > .studio-composer-settings-body,
+.studio-node-actions details[open] > div {
+  animation: studio-panel-appear 180ms cubic-bezier(.2,.7,.2,1);
+}
+.studio-node-dialog,.studio-dialog-backdrop > [role="dialog"] {
+  animation: studio-node-appear 180ms ease-out;
+}
+.studio-flow-edge .react-flow__edge-path {
+  transition: stroke 140ms ease, stroke-opacity 140ms ease, stroke-width 140ms ease;
+}
+.studio-flow-edge.animated .react-flow__edge-path { animation-duration: 1.6s; }
+.studio-node-status.status-running::before { animation: studio-status-breathe 1.6s ease-in-out infinite; }
+@keyframes studio-node-appear { from { opacity: .55; } to { opacity: 1; } }
+@keyframes studio-panel-appear { from { opacity: .55; translate: 0 6px; } to { opacity: 1; translate: 0 0; } }
+@keyframes studio-status-breathe { 0%,100% { opacity: 1; } 50% { opacity: .4; } }
+@media (prefers-reduced-motion: reduce) {
+  .studio-flow-node,.studio-composer-main > [role="tabpanel"]:not([hidden]),.studio-add-menu,
+  .studio-composer-model-picker[open] > .studio-composer-model-popover,
+  .studio-composer-settings[open] > .studio-composer-settings-body,
+  .studio-node-actions details[open] > div,
+  .studio-node-dialog,.studio-dialog-backdrop > [role="dialog"],
+  .studio-node-status.status-running::before,
+  .studio-flow-edge.animated .react-flow__edge-path { animation: none !important; }
+  .studio-canvas-shell .react-flow__edge-path,
+  .studio-canvas-shell .studio-flow-node,
+  .studio-canvas-shell .studio-flow-node *,
+  .studio-canvas-shell .studio-node-composer *,
+  .studio-canvas-shell .studio-floating-dock *,
+  .studio-canvas-shell .studio-canvas-statusbar * { transition: none !important; }
+}

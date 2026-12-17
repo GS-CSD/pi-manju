@@ -1,0 +1,168 @@
+/* Original React workspace, informed by FilmCraft's panel hierarchy. */
+.video-studio-workspace.canvas-first.filmcraft-editor:is(.is-editing, .is-node-editing) {
+  --studio-panel: #191c22;
+  --studio-panel-raised: #232730;
+  --studio-canvas: #101217;
+  --studio-border: #303541;
+  --studio-border-strong: #475064;
+  --studio-text: #e4e8ef;
+  --studio-muted: #929bad;
+  --studio-blue: #7da2ff;
+  grid-template-columns: 0 0 minmax(0, 1fr) 0 0;
+  grid-template-rows: 46px minmax(0, 1fr);
+  font-size: 12px;
+  height: 100dvh;
+}
+.video-studio-workspace.canvas-first.filmcraft-editor.assets-open { grid-template-columns: var(--editor-library-width) 6px minmax(0, 1fr) 0 0; }
+.video-studio-workspace.canvas-first.filmcraft-editor.chat-open { grid-template-columns: 0 0 minmax(0, 1fr) 6px var(--editor-sidebar-width); }
+.video-studio-workspace.canvas-first.filmcraft-editor.assets-open.chat-open { grid-template-columns: var(--editor-library-width) 6px minmax(0, 1fr) 6px var(--editor-sidebar-width); }
+.filmcraft-editor .studio-editor-global-toolbar { grid-column: 1 / -1; grid-row: 1; min-width: 0; }
+.filmcraft-editor.canvas-first > .studio-assets-panel { position: static; inset: auto; width: auto; transform: none; box-shadow: none; grid-column: 1; grid-row: 2; border: 0; z-index: auto; }
+.filmcraft-editor.canvas-first .studio-assets-backdrop { display: none; }
+.filmcraft-editor.canvas-first > .studio-center-column { grid-column: 3; grid-row: 2; grid-template-rows: minmax(160px, 1fr) 6px minmax(160px, min(var(--editor-timeline-height), 45dvh)); }
+.filmcraft-editor.canvas-first > .studio-center-column.timeline-collapsed { grid-template-rows: minmax(160px, 1fr); }
+.filmcraft-editor.canvas-first > .studio-chat-panel { display: flex; flex-direction: column; grid-column: 5; grid-row: 2; border: 0; }
+.filmcraft-editor.canvas-first .studio-chat-messages { flex: 1; }
+.filmcraft-editor.canvas-first .studio-chat-composer { flex-shrink: 0; max-height: 60%; overflow-y: auto; }
+.filmcraft-editor .studio-library-resize { grid-column: 2; grid-row: 2; }
+.filmcraft-editor .studio-sidebar-resize { grid-column: 4; grid-row: 2; }
+.filmcraft-editor .studio-timeline-resize { grid-row: 2; grid-column: 1; }
+.filmcraft-editor .studio-center-column > .studio-timeline { grid-row: 3; grid-column: 1; }
+.filmcraft-editor .studio-center-column > .studio-canvas-shell, .filmcraft-editor .studio-editing-stage { grid-row: 1; grid-column: 1; }
+.filmcraft-editor.canvas-first .studio-toolbar { height: 46px; min-width: 0; padding: 0 10px; gap: 10px; background: #191c22; }
+.filmcraft-editor .studio-workspace-modes { display: flex; flex-shrink: 0; align-self: stretch; gap: 4px; }
+.filmcraft-editor .studio-workspace-modes button { display: flex; align-items: center; gap: 5px; padding: 0 8px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: #9ba5b7; cursor: pointer; }
+.filmcraft-editor .studio-workspace-modes button[aria-pressed=true] { color: #eaf0ff; border-bottom-color: #7da2ff; }
+.filmcraft-editor .studio-project-title { flex: 0 1 160px; min-width: 0; }
+.filmcraft-editor .studio-project-title > div { min-width: 0; flex: 1 1 auto; overflow: hidden; }
+.filmcraft-editor .studio-project-title > svg { flex: 0 0 auto; }
+.filmcraft-editor.canvas-first .studio-project-title strong, .filmcraft-editor.canvas-first .studio-project-title span { width: 100%; max-width: 100%; }
+.filmcraft-editor.canvas-first .studio-project-title strong { font-weight: 500; }
+.filmcraft-editor .studio-toolbar-actions { flex: 1 1 auto; min-width: 0; justify-content: flex-start; gap: 4px; overflow-x: auto; scrollbar-width: thin; }
+.filmcraft-editor .studio-toolbar-actions > * { flex-shrink: 0; }
+.filmcraft-editor.canvas-first .studio-toolbar-actions .studio-agent-toggle { border-radius: 4px; padding: 6px 8px; font-size: 11px; border-color: #384252; background: #232832; }
+.filmcraft-editor.canvas-first .studio-mobile-assets-toggle { display: inline-grid; }
+ .studio-toolbar-more { position: relative; font-size: 12px; color: #bdc6d4; }
+.studio-toolbar-more > summary { cursor: pointer; padding: 7px 10px; border: 1px solid #3c4657; border-radius: 6px; white-space: nowrap; }
+.studio-toolbar-more[open] > div { position: absolute; right: 0; top: 100%; margin-top: 6px; min-width: 210px; display: flex; flex-direction: column; gap: 6px; padding: 10px; z-index: 50; background: #1b2029; border: 1px solid #465268; border-radius: 8px; box-shadow: 0 8px 24px #0008; }
+.studio-toolbar-more > div > button { justify-content: flex-start; }
+.filmcraft-editor .studio-editing-stage { display: grid; grid-template-rows: 34px minmax(0, 1fr); min-width: 0; min-height: 0; background: #111318; overflow: hidden; }
+.filmcraft-editor .studio-monitor-tabs { display: flex; align-items: stretch; justify-content: space-between; min-width: 0; border-bottom: 1px solid var(--studio-border); background: #191c22; }
+.filmcraft-editor .studio-monitor-tabs > div { display: flex; }
+.filmcraft-editor .studio-monitor-tabs button { height: 34px; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; color: #9ba5b7; background: transparent; cursor: pointer; }
+.filmcraft-editor .studio-monitor-tabs button[aria-selected=true] { color: #edf2ff; border-bottom-color: #7da2ff; background: #222630; }
+.filmcraft-editor .studio-monitor-tabs small { margin-left: 5px; font-size: 10px; opacity: .7; }
+.filmcraft-editor .studio-monitor-tabs > span { align-self: center; padding: 0 12px; color: #8893a6; font: 10px ui-monospace, monospace; white-space: nowrap; }
+.filmcraft-editor .studio-monitor-host, .filmcraft-editor .studio-source-host { min-width: 0; min-height: 0; grid-row: 2; grid-column: 1; }
+.filmcraft-editor .studio-monitor-host { container-type: size; }
+.filmcraft-editor .studio-playback-preview.is-docked { position: relative; inset: auto; box-sizing: border-box; width: 100%; height: 100%; max-height: none; padding: 16px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; border: 0; border-radius: 0; box-shadow: none; background: transparent; overflow: hidden; }
+.filmcraft-editor .is-docked .studio-playback-screen { flex: 0 0 auto; min-width: 0; max-width: 100%; border-radius: 0; border: 1px solid #252a35; box-shadow: 0 2px 18px #0005; }
+.filmcraft-editor .is-docked .studio-preview-close { display: none; }
+.filmcraft-editor .studio-monitor-status { max-width: 100%; color: #b5c2d8; font-size: 11px; text-align: center; }
+.filmcraft-editor .studio-monitor-status:empty { display: none; }
+.filmcraft-editor .studio-monitor-status [role=alert] { color: #ffaaaa; }
+.filmcraft-editor .studio-monitor-transport { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 30px; justify-content: center; color: #b0bacb; font: 11px ui-monospace, monospace; }
+.filmcraft-editor .studio-monitor-transport button { display: grid; place-items: center; width: 28px; height: 28px; background: #222832; border: 1px solid #384252; border-radius: 3px; color: #dae6ff; cursor: pointer; }
+.filmcraft-editor .studio-monitor-transport output { color: #a9c1ff; white-space: nowrap; }
+.filmcraft-editor .studio-monitor-transport > span { white-space: nowrap; }
+.filmcraft-editor .studio-monitor-transport input { flex: 1; min-width: 40px; max-width: 240px; accent-color: #7da2ff; }
+.filmcraft-editor .studio-source-monitor { display: grid; grid-template-rows: minmax(0, 1fr) 42px; height: 100%; min-height: 0; }
+.filmcraft-editor .studio-source-screen { display: grid; place-items: center; min-height: 0; overflow: hidden; padding: 16px; background: #0a0c10; }
+.filmcraft-editor .studio-source-screen > img, .filmcraft-editor .studio-source-screen > video { width: 100%; height: 100%; object-fit: contain; min-height: 0; }
+.filmcraft-editor .studio-source-audio { display: grid; place-items: center; gap: 24px; width: min(420px, 100%); color: #7da2ff; }
+.filmcraft-editor .studio-source-audio audio { width: 100%; }
+.filmcraft-editor .studio-source-monitor footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 14px; color: #8995a9; border-top: 1px solid #2d3441; font-size: 10px; }
+.filmcraft-editor .studio-source-monitor footer button { flex-shrink: 0; padding: 5px 8px; border: 1px solid #526c99; border-radius: 3px; background: #2b3c5c; color: #d8e7ff; cursor: pointer; font-size: 11px; }
+.filmcraft-editor .studio-source-monitor footer strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #ccd4e2; font-size: 11px; }
+.filmcraft-editor .studio-monitor-empty { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 24px; color: #69758b; text-align: center; }
+.filmcraft-editor .studio-monitor-empty strong { color: #b7c2d5; font-size: 15px; font-weight: 500; }
+.filmcraft-editor .studio-monitor-empty span { max-width: 360px; line-height: 1.7; }
+.filmcraft-editor .studio-panel-resize { background: #090b0f; touch-action: none; user-select: none; outline-offset: -1px; }
+.filmcraft-editor .studio-panel-resize.vertical { cursor: col-resize; }
+.filmcraft-editor .studio-panel-resize.horizontal { cursor: row-resize; }
+.filmcraft-editor .studio-panel-resize:hover, .filmcraft-editor .studio-panel-resize:focus-visible { background: #618ae3; outline: 1px solid #b4cbff; }
+.filmcraft-editor.canvas-first .studio-brand, .filmcraft-editor.canvas-first .studio-chat-header { height: 46px; min-height: 46px; box-sizing: border-box; background: #191c22; }
+.filmcraft-editor.is-editing .studio-consistency-library { display: none; }
+.filmcraft-editor .studio-asset-filters { gap: 4px; padding-inline: 10px; }
+.filmcraft-editor .studio-asset-filters button { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 6px 4px; font-size: 11px; white-space: nowrap; }
+.filmcraft-editor .studio-asset-filters button svg { flex-shrink: 0; width: 13px; height: 13px; }
+.filmcraft-editor .studio-asset-row { display: block; padding: 0; border-radius: 2px; }
+.filmcraft-editor .studio-asset-preview { display: flex; align-items: center; gap: 10px; padding: 8px; width: 100%; min-width: 0; border: 1px solid transparent; border-radius: 2px; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.filmcraft-editor .studio-asset-preview > div { flex: 1; min-width: 0; }
+.filmcraft-editor .studio-asset-preview strong, .filmcraft-editor .studio-asset-preview small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.filmcraft-editor .studio-asset-preview strong { font-size: 11px; font-weight: 500; }
+.filmcraft-editor .studio-asset-preview small { margin-top: 3px; font-size: 10px; color: #8c98ad; }
+.filmcraft-editor .studio-asset-preview:hover { background: #242b37; }
+.filmcraft-editor .studio-asset-preview[aria-pressed=true] { border-color: #628cde; background: #273751; }
+.filmcraft-editor .studio-sidebar-tabs { display: flex; height: 34px; flex-shrink: 0; border-bottom: 1px solid var(--studio-border); background: #191c22; }
+.filmcraft-editor .studio-sidebar-tabs button { display: flex; gap: 7px; align-items: center; padding: 0 14px; border: 0; border-bottom: 2px solid transparent; color: #8d99ae; background: transparent; cursor: pointer; }
+.filmcraft-editor .studio-sidebar-tabs button[aria-pressed=true] { color: #e2ebff; border-bottom-color: #7da2ff; background: #232832; }
+.filmcraft-editor .studio-clip-inspector-host { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
+.filmcraft-editor .studio-clip-inspector-host:empty::after { content: "选择成片监看与时间线片段，查看剪辑参数。"; color: #8995a9; font-size: 12px; line-height: 1.8; }
+.filmcraft-editor .studio-clip-inspector-host .studio-playback-notes { justify-content: flex-start; gap: 10px; }
+.filmcraft-editor .studio-clip-inspector-host .studio-clip-editor > strong { max-width: none; }
+.filmcraft-editor .studio-chat-panel.is-inspecting > .studio-chat-messages, .filmcraft-editor .studio-chat-panel.is-inspecting > .studio-chat-composer { display: none; }
+.filmcraft-editor .studio-inspector-hint { line-height: 1.8; color: #929fb5; }
+.filmcraft-editor .studio-timeline { background: #191d25; border-color: #303541; }
+.filmcraft-editor .studio-timeline-toolbar { background: #20252f; border-bottom: 1px solid #333c4d; }
+.filmcraft-editor .studio-track-lane { background-color: #11151d; }
+.filmcraft-editor .studio-track-lane.kind-video .studio-timeline-clip { background: #344c79; border-color: #6a8bbb; color: #e2ecff; }
+.filmcraft-editor .studio-track-lane.kind-voice .studio-timeline-clip, .filmcraft-editor .studio-track-lane.kind-music .studio-timeline-clip { background: #2b5953; border-color: #518c7e; }
+.filmcraft-editor .studio-playback-head, .filmcraft-editor .studio-playback-head::before { background: #87abff; }
+.filmcraft-editor .studio-playback-seek, .filmcraft-editor .studio-timeline-toolbar input { accent-color: #7da2ff; }
+.filmcraft-editor button:focus-visible { outline: 2px solid #91b2ff; outline-offset: -2px; }
+.filmcraft-editor button:disabled { opacity: .4; cursor: not-allowed; }
+@media (max-width: 1200px) {
+  .filmcraft-editor .studio-toolbar-actions .studio-agent-toggle span, .filmcraft-editor .studio-toolbar-actions .studio-history-button span { display: none; }
+}
+@media (max-width: 900px) {
+  .video-studio-workspace.canvas-first.filmcraft-editor, .video-studio-workspace.canvas-first.filmcraft-editor.assets-open { grid-template-columns: 0 0 minmax(0, 1fr) 0 0; }
+  .video-studio-workspace.canvas-first.filmcraft-editor.chat-open, .video-studio-workspace.canvas-first.filmcraft-editor.assets-open.chat-open { grid-template-columns: 0 0 minmax(0, 1fr) 6px 280px; }
+  .filmcraft-editor.canvas-first > .studio-assets-panel { position: fixed; inset: 46px auto 0 0; width: min(300px, 85vw); z-index: 70; border-right: 1px solid #52617d; box-shadow: 10px 0 30px #0008; }
+  .filmcraft-editor.canvas-first .studio-assets-backdrop { display: block; inset: 46px 0 0; z-index: 60; background: #0008; }
+  .filmcraft-editor .studio-library-resize { display: none; }
+  .filmcraft-editor .studio-monitor-tabs > span { display: none; }
+  .filmcraft-editor .studio-project-title { flex-basis: 80px; }
+}
+@media (max-width: 720px) {
+  .video-studio-workspace.canvas-first.filmcraft-editor.chat-open, .video-studio-workspace.canvas-first.filmcraft-editor.assets-open.chat-open { grid-template-columns: 0 0 minmax(0, 1fr) 0 0; }
+  .filmcraft-editor.canvas-first > .studio-chat-panel { position: fixed; right: 0; top: 46px; bottom: 0; width: min(340px, 92vw); z-index: 65; border-left: 1px solid #52617d; box-shadow: -10px 0 30px #0008; }
+  .filmcraft-editor .studio-sidebar-resize { display: none; }
+  .filmcraft-editor.canvas-first > .studio-center-column { grid-template-rows: minmax(130px, 1fr) 6px minmax(160px, min(var(--editor-timeline-height), 38dvh)); }
+  .filmcraft-editor .studio-monitor-transport { gap: 5px; }
+  .filmcraft-editor .studio-monitor-transport > span { display: none; }
+  .filmcraft-editor .studio-monitor-tabs button { padding: 0 10px; }
+}
+@media (max-width: 460px) {
+  .filmcraft-editor .studio-project-title { display: none; }
+  .filmcraft-editor .studio-workspace-modes button { padding: 0 6px; }
+  .filmcraft-editor .studio-monitor-tabs small { display: none; }
+}
+
+/* Keep the canvas primary; project management lives in one overflow menu. */
+.video-studio-workspace.filmcraft-editor { --studio-panel: #1c1c1c; --studio-panel-raised: #272727; --studio-canvas: #141414; --studio-border: #343434; --studio-muted: #999; }
+.video-studio-workspace.filmcraft-editor .studio-toolbar { background: #1e1e1e; border-bottom: 1px solid #333; gap: 12px; overflow: visible; }
+.video-studio-workspace.filmcraft-editor .studio-project-title { display: flex; flex: 0 1 260px; min-width: 60px; }
+.video-studio-workspace.filmcraft-editor .studio-project-title > .studio-icon-button { flex-shrink: 0; }
+.video-studio-workspace.filmcraft-editor .studio-toolbar-actions { flex: 0 0 auto; margin-left: auto; gap: 8px; overflow: visible; }
+.video-studio-workspace.filmcraft-editor .studio-toolbar-actions > button { height: 30px; box-sizing: border-box; border-color: #424242; background: #292929; border-radius: 5px; }
+.video-studio-workspace.filmcraft-editor .studio-toolbar-actions > button:hover { background: #363636; }
+.video-studio-workspace.filmcraft-editor .studio-autosave-status { color: #858585; font-size: 10px; white-space: nowrap; }
+.video-studio-workspace.filmcraft-editor .studio-toolbar-more > summary { display: grid; place-items: center; list-style: none; padding: 5px 7px; border-color: #424242; background: #292929; }
+.video-studio-workspace.filmcraft-editor .studio-toolbar-more > summary::-webkit-details-marker { display: none; }
+.video-studio-workspace.filmcraft-editor .studio-toolbar-more[open] > div { top: calc(100% + 4px); max-height: calc(100dvh - 80px); overflow-y: auto; background: #252525; border-color: #484848; gap: 2px; padding: 6px; }
+.video-studio-workspace.filmcraft-editor .studio-toolbar-more > div > button { display: flex; align-items: center; gap: 10px; border: 0; min-height: 34px; background: transparent; color: #ccc; padding: 7px 10px; border-radius: 4px; text-align: left; }
+.video-studio-workspace.filmcraft-editor .studio-toolbar-more > div > button:hover { background: #383838; }
+.video-studio-workspace.filmcraft-editor .studio-toolbar-more > div > button span { display: inline; }
+.video-studio-workspace.filmcraft-editor .studio-toolbar-more hr { width: 100%; border: 0; border-top: 1px solid #3d3d3d; margin: 4px 0; }
+.video-studio-workspace.filmcraft-editor .studio-canvas-shell { background: #141414; }
+.video-studio-workspace.filmcraft-editor .studio-chat-panel,.video-studio-workspace.filmcraft-editor .studio-chat-header,.video-studio-workspace.filmcraft-editor .studio-chat-composer { background: #1c1c1c; }
+@media (max-width:720px) {
+ .video-studio-workspace.filmcraft-editor .studio-toolbar { padding: 0 8px; gap: 6px; }
+ .video-studio-workspace.filmcraft-editor .studio-toolbar-actions { gap: 5px; }
+ .video-studio-workspace.filmcraft-editor .studio-project-title { flex: 1 1 auto; }
+ .video-studio-workspace.filmcraft-editor .studio-autosave-status { display: none; }
+ .video-studio-workspace.filmcraft-editor .studio-toolbar-actions > button { width: 30px; padding: 5px; }
+}
+.video-studio-workspace.filmcraft-editor .studio-toolbar-actions > button { color: #dedede; }
+.video-studio-workspace.filmcraft-editor .studio-project-title > .studio-icon-button { display: grid; place-items: center; width: 30px; height: 30px; padding: 0; color: #aaa; background: transparent; border: 1px solid #3b3b3b; border-radius: 5px; cursor: pointer; }

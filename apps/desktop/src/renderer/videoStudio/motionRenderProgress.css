@@ -1,0 +1,82 @@
+/* Match the canvas toolbar and node workbench; reserve accent for real progress. */
+.motion-render-status,
+.studio-motion-progress-dialog {
+  --motion-panel: var(--studio-panel, #1c1c1c);
+  --motion-raised: var(--studio-panel-raised, #272727);
+  --motion-border: var(--studio-border, #343434);
+  --motion-muted: var(--studio-muted, #999);
+  --motion-accent: #b8dfd2;
+  color: #e2e2e2;
+}
+.motion-render-status {
+  display: grid;
+  grid-template-columns: minmax(110px, 154px) auto;
+  align-items: center;
+  gap: 3px 8px;
+  min-width: 0;
+  padding: 4px 8px;
+  background: var(--motion-raised);
+  border: 1px solid #424242;
+  border-radius: 5px;
+}
+.motion-render-status .motion-render-status-details {
+  display: block; grid-column: 1; min-width: 0;
+  padding: 0; border: 0; background: none; color: inherit;
+  text-align: left; cursor: pointer;
+}
+.motion-render-status-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 11px; line-height: 16px; }
+.motion-render-status-heading strong { font-weight: 500; }
+.motion-render-status-heading > span { color: var(--motion-muted); font-variant-numeric: tabular-nums; }
+.motion-render-status-message { display: none; }
+.motion-render-status progress { grid-column: 1; width: 100%; height: 3px; }
+.motion-render-status > .motion-render-cancel { grid-column: 2; grid-row: 1 / 3; min-height: 26px; padding: 3px 8px; border-width: 0 0 0 1px; border-radius: 0; }
+.motion-render-status button:focus-visible,
+.studio-motion-progress-dialog button:focus-visible { outline: 2px solid var(--motion-accent); outline-offset: 3px; }
+.motion-render-cancel { border: 1px solid #424242; color: #bcbcbc; background: transparent; border-radius: 5px; padding: 7px 12px; min-height: 32px; cursor: pointer; font-size: 12px; white-space: nowrap; }
+.motion-render-cancel:hover:not(:disabled) { color: #efb4ac; background: #352826; }
+.motion-render-cancel:disabled { opacity: .55; cursor: wait; }
+.studio-motion-progress-dialog {
+  box-sizing: border-box; inset: 0 !important; margin: auto !important;
+  width: min(520px, calc(100vw - 24px)); height: fit-content; max-height: calc(100dvh - 24px);
+  padding: 22px !important; border-radius: 10px !important;
+  background: var(--motion-panel) !important; border-color: #454545 !important;
+  box-shadow: 0 16px 56px #0008;
+  font: 13px/1.5 system-ui, sans-serif;
+}
+.studio-motion-progress-dialog > .studio-node-dialog-close { display: block; margin-left: auto; padding: 5px 9px; font-size: 11px; color: var(--motion-muted); background: transparent; border: 1px solid var(--motion-border); border-radius: 5px; cursor: pointer; }
+.studio-motion-progress-dialog > .studio-node-dialog-close:hover { background: var(--motion-raised); color: #ddd; }
+.motion-render-eyebrow { color: var(--motion-muted); font-size: 11px; }
+.studio-motion-progress-dialog h2 { margin: 8px 0 6px; font-size: 20px; font-weight: 600; letter-spacing: -.3px; }
+.studio-motion-progress-dialog header p { margin: 0; color: var(--motion-muted); font-size: 12px; }
+.motion-render-progress-body { margin: 22px 0 16px; padding: 18px 0 0; border-top: 1px solid var(--motion-border); }
+.motion-render-progress-number { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.motion-render-progress-number strong { color: #eee; font-size: 32px; line-height: 1.2; font-weight: 500; font-variant-numeric: tabular-nums; }
+.motion-render-progress-number small { margin-left: 3px; font-size: 14px; color: var(--motion-muted); }
+.motion-render-progress-number > span { color: var(--motion-muted); font-size: 11px; }
+.motion-render-progress-body progress { display: block; width: 100%; height: 6px; margin: 14px 0 12px; }
+.motion-render-progress-body p { margin: 0; font-size: 12px; line-height: 1.7; overflow-wrap: anywhere; }
+.motion-render-progress-body .motion-render-error { margin-top: 10px; color: #efb4ac; }
+.motion-render-footnote { margin: 0 0 20px; color: var(--motion-muted); font-size: 11px; line-height: 1.8; }
+.motion-render-status progress,
+.motion-render-progress-body progress { appearance: none; overflow: hidden; border: 0; border-radius: 3px; background: #383838; accent-color: var(--motion-accent); }
+.motion-render-status progress::-webkit-progress-bar,
+.motion-render-progress-body progress::-webkit-progress-bar { background: #383838; }
+.motion-render-status progress::-webkit-progress-value,
+.motion-render-progress-body progress::-webkit-progress-value { background: var(--motion-accent); transition: width .15s ease-out; }
+.motion-render-status progress::-moz-progress-bar,
+.motion-render-progress-body progress::-moz-progress-bar { background: var(--motion-accent); }
+[data-motion-state="cancelled"], [data-motion-state="interrupted"], [data-motion-state="stale"] { --motion-accent: #777; }
+[data-motion-state="failed"] { --motion-accent: #c48e86; }
+.studio-motion-progress-dialog footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding-top: 16px; border-top: 1px solid var(--motion-border); }
+.studio-motion-progress-dialog footer button { min-height: 32px; padding: 6px 12px; border: 1px solid #424242; border-radius: 5px; background: var(--motion-raised); color: #ddd; font-size: 12px; cursor: pointer; }
+.studio-motion-progress-dialog footer button:hover:not(:disabled) { background: #333; }
+.studio-motion-progress-dialog footer .motion-render-cancel { background: transparent; color: var(--motion-muted); }
+.studio-motion-progress-dialog footer .motion-render-cancel:hover:not(:disabled) { color: #efb4ac; background: #352826; }
+.studio-motion-progress-dialog footer .motion-render-primary { background: var(--motion-accent); border-color: var(--motion-accent); color: #17221e; }
+.studio-motion-progress-dialog footer .motion-render-primary:hover { background: #cae9df; }
+@media (max-width: 720px) {
+  .video-studio-workspace.filmcraft-editor .studio-toolbar:has(.motion-render-status) { overflow-x: auto; }
+  .motion-render-status { flex-basis: auto; grid-template-columns: 110px auto; }
+}
+@media (max-width: 480px) { .studio-motion-progress-dialog { padding: 16px !important; } .motion-render-progress-number strong { font-size: 28px; } }
+@media (prefers-reduced-motion: reduce) { .motion-render-status progress::-webkit-progress-value, .motion-render-progress-body progress::-webkit-progress-value { transition: none; } }

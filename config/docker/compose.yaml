@@ -1,0 +1,26 @@
+services:
+  pi-manju:
+    build:
+      context: .
+      dockerfile: config/docker/Dockerfile
+    image: pi-manju:local
+    restart: unless-stopped
+    user: "${JARVIS_UID:-1000}:${JARVIS_GID:-1000}"
+    ports:
+      - "127.0.0.1:${HOST_PORT:-60219}:60219"
+    volumes:
+      - ./data:/data/pi-manju
+      - ./logs:/logs
+      - ./.secrets/master.key:/run/secrets/master.key:ro
+    environment:
+      JARVIS_SECRET_KEY_ALLOW_INSECURE_FILE: "${JARVIS_SECRET_KEY_ALLOW_INSECURE_FILE:-0}"
+      PUBLIC_PORT: "${HOST_PORT:-60219}"
+      JARVIS_PUBLIC_MEDIA_BASE_URL: "${JARVIS_PUBLIC_MEDIA_BASE_URL:-}"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    init: true

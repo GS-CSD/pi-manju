@@ -1,0 +1,43 @@
+.tool-activity,.tool-approvals {box-sizing:border-box;min-width:0;flex-shrink:0;color:#dce4e8;font-size:12px;line-height:1.5;border:1px solid #39424b;border-radius:10px;background:#1b2026}
+.tool-activity {margin:8px 0;padding:0 10px}
+.tool-activity summary,.tool-approvals h3 {display:flex;align-items:center;gap:8px;padding:9px 0;margin:0;font-size:12px}
+.tool-activity summary {cursor:pointer;list-style:none}
+.tool-activity summary::-webkit-details-marker {display:none}
+.tool-activity summary>svg:first-child {color:#9fc9b9}
+.tool-chevron {margin-left:auto}
+.tool-activity[open] .tool-chevron {transform:rotate(180deg)}
+.tool-events {list-style:none;margin:0;padding:0;max-height:min(32vh,290px);overflow:auto;border-top:1px solid #353e47}
+.tool-event {position:relative;display:flex;gap:9px;padding:8px 0;align-items:flex-start}
+.tool-event+.tool-event {border-top:1px solid #2c343c}
+.tool-marker {display:grid;place-items:center;flex:0 0 22px;height:22px;border-radius:50%;color:#afbac7;background:#2e363f}
+.tool-event.done .tool-marker {background:#20362e;color:#a6ddc3}
+.tool-event.working .tool-marker {background:#233440;color:#b1daf7}
+.tool-event.waiting .tool-marker,.tool-deadline {color:#e4c891}
+.tool-event.attention .tool-marker,.tool-fault,.tool-approvals [role=alert],.tool-activity [role=alert] {color:#f0ad9c}
+.tool-event-body {flex:1;min-width:0;overflow-wrap:anywhere}
+.tool-event-body strong,.tool-approval-card strong {display:block;font-weight:600;color:#e7edef}
+.tool-event-meta {display:flex;justify-content:space-between;gap:6px;font-size:11px;color:#bcc9ce}
+.tool-event-meta small,.tool-event-body code,.tool-approval-card>code {font-size:10px;color:#a6b3be}
+.tool-issues {margin:4px 0;padding-left:14px}
+.tool-note {display:block;font-size:10px;color:#a6b3be;padding:6px 0}
+.tool-approvals {border-color:#655638;padding:0 11px 10px;max-height:min(34vh,320px);overflow:auto}
+.tool-approvals h3 svg {color:#e4c891}
+.tool-approvals p {margin:3px 0 7px}
+.tool-approval-card {border-top:1px solid #484338;padding-top:7px;overflow-wrap:anywhere}
+.tool-approval-card>code {display:block}
+.tool-arguments {margin:6px 0;padding:6px 8px;background:#151a20;border-radius:5px;max-height:110px;overflow:auto}
+.tool-arguments:empty {display:none}
+.tool-arguments>div {display:grid;grid-template-columns:minmax(45px,27%) minmax(0,1fr);gap:6px}
+.tool-arguments dt {color:#a8b6c3}
+.tool-arguments dd {margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.tool-decisions {display:flex;flex-wrap:wrap;gap:7px}
+.tool-decisions button {min-height:34px;padding:4px 12px;border:1px solid #56616a;border-radius:6px;background:#262e36;color:#e1e7ed;cursor:pointer}
+.tool-decisions .tool-approve {background:#b3dfc9;color:#172b21;border-color:#b3dfc9}
+.tool-decisions button:disabled {opacity:.5;cursor:default}
+.studio-chat-message.planning button {white-space:nowrap;min-width:44px}
+.tool-activity summary:focus-visible,.tool-decisions button:focus-visible {outline:2px solid #adcdbc;outline-offset:2px}
+@media (prefers-reduced-motion:no-preference) {.tool-event.working .tool-marker svg {animation:studio-tool-spin 1.4s linear infinite}}
+@keyframes studio-tool-spin {to {transform:rotate(360deg)}}
+.tool-call-summary {display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 8px;margin:6px 0 0;padding:6px 8px;background:#151a20;border-radius:5px;line-height:1.5;font-size:11px}
+.tool-call-summary dt {color:#a1b0bc}
+.tool-call-summary dd {margin:0;color:#d9e2e7;overflow-wrap:anywhere}

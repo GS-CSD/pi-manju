@@ -1,0 +1,96 @@
+import React from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { StudioNode, WebModelingPlan } from '@jarvis/runtime/videoStudio/browser';
+import { ScenePlanEditor } from '../videoStudio/modeling/ScenePlanEditor';
+afterEach(cleanup);
+const node: StudioNode = { id: 'scene', title: 'scene', capabilityId: 'model.generate', capabilityVersion: '1', params: {}, inputs: {}, position: { x: 0, y: 0 }, status: 'draft', approval: 'required', outputAssetIds: [] };
+describe('motion editing in the scene workbench', () => {
+  it('edits and saves start and end independently with duration and easing', () => {
+    const save = vi.fn(), view = render(<ScenePlanEditor node={node} disabled={false} onSave={save} />);
+    fireEvent.click(screen.getByLabelText('启用镜头运动'));
+    fireEvent.click(screen.getByRole('button', { name: '正面' }));
+    fireEvent.change(screen.getByLabelText('机位视角 FOV'), { target: { value: '30' } });
+    fireEvent.click(screen.getByRole('button', { name: '编辑终点' }));
+    fireEvent.click(screen.getByRole('button', { name: '侧面' }));
+    fireEvent.change(screen.getByLabelText('机位视角 FOV'), { target: { value: '65' } });
+    fireEvent.change(screen.getByLabelText('运镜场景时长'), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText('运镜缓动'), { target: { value: 'linear' } });
+    fireEvent.click(screen.getByRole('button', { name: '添加中间关键帧' }));
+    expect(screen.getByText('中间关键帧 · 1 / 4')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '删除中间帧 1' }));
+    fireEvent.click(screen.getByRole('button', { name: '编辑起点' }));
+    expect((screen.getByLabelText('机位视角 FOV') as HTMLInputElement).value).toBe('30');
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '保存场景计划（不执行）' }));
+    const saved: WebModelingPlan = save.mock.calls[0][0];
+    expect(saved.camera).toEqual({ position: [0, -12, 2], target: [0, 0, 0], fov: 30 });
+    expect(saved.cameras?.[0].motion).toEqual({ end: { position: [12, 0, 2], target: [0, 0, 0], fov: 65 }, easing: 'linear', waypoints: [] });
+    expect(saved.durationSeconds).toBe(3);
+    view.unmount();
+    render(<ScenePlanEditor node={{ ...node, params: { modelingPlan: JSON.parse(JSON.stringify(saved)) } }} disabled={false} onSave={save} />);
+    fireEvent.click(screen.getByRole('button', { name: '编辑终点' }));
+    expect((screen.getByLabelText('机位视角 FOV') as HTMLInputElement).value).toBe('65');
+    fireEvent.change(screen.getByLabelText('运镜场景时长'), { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('button', { name: '放弃未保存调整' }));
+    expect((screen.getByLabelText('运镜场景时长') as HTMLInputElement).value).toBe('3');
+  });
+  it('disables motion setup under an execution lock and rejects a duration shorter than its events', () => {
+    const save = vi.fn(), savedNode = { ...node, params: { modelingPlan: { version: 1, objects: [{ name: 'ball', shape: 'sphere', bodyGroup: 'ball' }], events: [{ time: 3, type: 'impulse', objectGroup: 'ball', vector: [1, 0, 0] }] } } };
+    const view = render(<ScenePlanEditor node={savedNode} disabled={false} onSave={save} />);
+    fireEvent.click(screen.getByLabelText('启用镜头运动'));
+    fireEvent.change(screen.getByLabelText('运镜场景时长'), { target: { value: '1' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存场景计划（不执行）' }));
+    expect(save).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toContain('事件时间不能超过场景时长');
+    view.rerender(<ScenePlanEditor node={savedNode} disabled={true} onSave={save} />);
+    expect((screen.getByLabelText('启用镜头运动') as HTMLInputElement).closest('fieldset')?.disabled).toBe(true);
+  });
+  it('saves an intermediate pose and arrival time, restores it, and discards its removal', () => {
+    const save = vi.fn(), view = render(<ScenePlanEditor node={node} disabled={false} onSave={save} />);
+    fireEvent.click(screen.getByLabelText('启用镜头运动'));
+    fireEvent.click(screen.getByRole('button', { name: '添加中间关键帧' }));
+    fireEvent.click(screen.getByRole('button', { name: '俯视' }));
+    fireEvent.change(screen.getByLabelText('机位视角 FOV'), { target: { value: '55' } });
+    fireEvent.change(screen.getByLabelText('中间帧 1 到达时间'), { target: { value: '1' } });
+    fireEvent.click(screen.getByRole('button', { name: '编辑起点' }));
+    expect((screen.getByLabelText('机位视角 FOV') as HTMLInputElement).value).toBe('40');
+    fireEvent.click(screen.getByRole('button', { name: '编辑中间帧 1' }));
+    expect((screen.getByLabelText('机位视角 FOV') as HTMLInputElement).value).toBe('55');
+    expect(save).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: '保存场景计划（不执行）' }));
+    const saved: WebModelingPlan = save.mock.calls[0][0];
+    expect(saved.cameras?.[0].motion?.waypoints).toEqual([{ at: .25, camera: { position: [0, -.01, 12], target: [0, 0, 0], fov: 55 } }]);
+    view.unmount();
+    render(<ScenePlanEditor node={{ ...node, params: { modelingPlan: JSON.parse(JSON.stringify(saved)) } }} disabled={false} onSave={save} />);
+    fireEvent.click(screen.getByRole('button', { name: '编辑中间帧 1' }));
+    expect((screen.getByLabelText('机位视角 FOV') as HTMLInputElement).value).toBe('55');
+    fireEvent.click(screen.getByRole('button', { name: '删除中间帧 1' }));
+    expect(screen.queryByLabelText('中间帧 1 到达时间')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '放弃未保存调整' }));
+    expect(screen.getByLabelText('中间帧 1 到达时间')).toBeTruthy();
+  });
+  it('frames the selected subject, keeps actual object indices, and reopens the follow setting', () => {
+    const save = vi.fn();
+    const followNode: StudioNode = { ...node, params: { modelingPlan: { version: 1, objects: [
+      { name: '隐藏墙', shape: 'cube', hidden: true }, { name: '主角', shape: 'sphere', location: [2, 1, 3] },
+    ] } } };
+    const view = render(<ScenePlanEditor node={followNode} disabled={false} onSave={save} />);
+    fireEvent.click(screen.getByLabelText('启用镜头运动'));
+    expect(screen.queryByRole('option', { name: '隐藏墙' })).toBeTruthy(); // The object editor still lists it.
+    const select = screen.getByLabelText('运镜跟随主体') as HTMLSelectElement;
+    expect(Array.from(select.options).map(option => option.text)).toEqual(['不跟随（按路径运动）', '主角']);
+    fireEvent.change(select, { target: { value: '1' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存场景计划（不执行）' }));
+    const saved: WebModelingPlan = save.mock.calls[0][0];
+    expect(saved.cameras?.[0].motion?.follow).toEqual({ objectIndex: 1 });
+    expect(saved.camera?.target).toEqual([2, 1, 3]);
+    expect(saved.cameras?.[0].motion?.end.target).toEqual([2, 1, 3]);
+    view.unmount();
+    render(<ScenePlanEditor node={{ ...node, params: { modelingPlan: saved } }} disabled={false} onSave={save} />);
+    expect((screen.getByLabelText('运镜跟随主体') as HTMLSelectElement).value).toBe('1');
+    fireEvent.change(screen.getByLabelText('运镜跟随主体'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存场景计划（不执行）' }));
+    expect(save.mock.calls[1][0].cameras[0].motion.follow).toBeUndefined();
+  });
+});

@@ -1,0 +1,12 @@
+.studio-new-project-dialog { width: min(560px, calc(100vw - 32px)); padding: 24px; }
+.studio-new-project-dialog h2 { margin: 0 0 12px; }
+.studio-new-project-dialog p { color: var(--studio-muted, #9ba3af); line-height: 1.7; }
+.studio-new-project-dialog label { display: grid; gap: 8px; margin: 16px 0; }
+.studio-new-project-dialog input, .history-node-view input { min-width: 0; padding: 9px; border: 1px solid #383e48; border-radius: 6px; color: #f3f4f6; background: #171a1f; }
+.studio-new-project-dialog button, .history-node-view button { padding: 7px 10px; margin: 6px 8px 6px 0; border: 1px solid #383e48; border-radius: 6px; color: #f3f4f6; background: #20242a; }
+.studio-project-instance { flex: 0 0 auto; margin: 0; padding: 6px 14px; font-size: 10px; color: var(--studio-muted); border-top: 1px solid var(--studio-border); }
+.history-node-entry { padding: 12px; margin: 10px 0; border: 1px solid #383e48; border-radius: 7px; }
+.history-node-entry strong, .history-node-entry small { display: block; overflow-wrap: anywhere; }
+.history-node-entry small { margin-top: 7px; color: #9ba3af; }
+.history-node-entry p { overflow-wrap: anywhere; color: #bac2cf; }
+.history-node-view .history-controls form { display: flex; gap: 6px; min-width: 0; flex-wrap: wrap; }

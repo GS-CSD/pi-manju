@@ -1,0 +1,453 @@
+import { describe, expect, it, vi } from "vitest";
+import { applyProjectPatch, createVideoStudioCapabilityRegistry, formatShotTable, storyboardOperations, createEmptyVideoProject, planCanvasWorkflow, resolveCanvasAgentInputs, type StudioNode, type CanvasWorkflowRun } from "@jarvis/runtime/videoStudio/browser";
+import { VIDEO_STUDIO_JOB_SCHEMA_VERSION, type VideoStudioJob } from "@jarvis/runtime/videoStudio/jobs";
+import { createCanvasWorkflowService } from "../canvas/workflow/canvasWorkflowService";
+
+const NOW = "2026-09-08T00:00:00.000Z";
+function fixture() {
+  const project = createEmptyVideoProject({ id: "p", title: "Flow", prompt: "test", createdAt: NOW, initialRevisionId: "r" });
+  const node = (id: string): StudioNode => ({ id, capabilityId: "image.generate", capabilityVersion: "1", title: id,
+    position: { x: 0, y: 0 }, inputs: {}, params: { prompt: id }, status: "draft", approval: "required", outputAssetIds: [],
+    providerBinding: { connectionId: "relay", modelId: "image", operationId: "image.generate" } });
+  project.graph.nodes = [node("a"), node("b")];
+  project.graph.edges = [{ id: "a-b", sourceNodeId: "a", sourcePortId: "image", targetNodeId: "b", targetPortId: "reference" }];
+  return project;
+}
+function job(nodeId: string, status: VideoStudioJob["status"] = "succeeded"): VideoStudioJob {
+  return { schemaVersion: VIDEO_STUDIO_JOB_SCHEMA_VERSION, id: `job_${nodeId}`, projectId: "p", revisionId: "r", nodeId,
+    capabilityId: "image.generate", connectionId: "relay", manifestId: "m", manifestVersion: 1, connectionFingerprint: "c",
+    manifestFingerprint: "m", operationId: "image.generate", modelId: "image", status, inputHash: "h", idempotencyKey: nodeId,
+    requestSummary: { operationId: "image.generate", method: "POST", origin: "https://example.com", path: "/images", bodyFields: [] },
+    attempts: 1, retryCount: 0, outputs: status === "succeeded" ? [{ uri: `https://example.com/${nodeId}.png` }] : [], createdAt: NOW, updatedAt: NOW };
+}
+function setup(submit = vi.fn(async (_project, id: string) => job(id))) {
+  const execution = { submitNode: submit, pollJob: vi.fn(async () => job("a")), resumeNode: vi.fn(async () => job("a")) };
+  const validateNode = vi.fn(async () => {});
+  const service = createCanvasWorkflowService({ execution, validateNode, wait: async () => {} });
+  return { execution, validateNode, service };
+}
+async function finished(service: ReturnType<typeof setup>["service"], id: string) {
+  await vi.waitFor(async () => expect(["succeeded", "failed", "paused", "stopped"]).toContain((await service.getWorkflow(id))?.status));
+  return (await service.getWorkflow(id))!;
+}
+
+describe("canvas workflow coordinator", () => {
+  it('blocks a missing predecessor before billing, then reuses it when the next shot is approved', async () => {
+    const input = fixture();
+    input.graph.nodes.push({id:'board',title:'分镜表',capabilityId:'storyboard.plan',capabilityVersion:'1',position:{x:0,y:0},params:{prompt:'山峰\n河流'},inputs:{},outputAssetIds:[],approval:'required',status:'draft'});
+    let serial = 0;
+    const {operations} = storyboardOperations(input,'board',{image:{connectionId:'pic',modelId:'image',operationId:'image.generate'},
+      video:{connectionId:'vid',modelId:'seedance-2-0',operationId:'video.generate'},adapter:'seedance-video'},prefix=>`${prefix}_${++serial}`);
+    const project = applyProjectPatch(input,{baseRevision:'r',operations},createVideoStudioCapabilityRegistry().asValidationMap(),{revisionId:'images',now:NOW}).project;
+    const [first,second] = planCanvasWorkflow(project,'board','all').executeNodeIds;
+    const {service,execution} = setup();
+    const one = {project,storyboardId:'board',storyboardImages:2,approvedNodeIds:[second]};
+    for (const bad of [{approvedNodeIds:[first]},{approvedNodeIds:[first,second]},{storyboardImages:0},{storyboardImages:3},{storyboardId:undefined}]) {
+      await expect(service.startWorkflow({...one,...bad})).rejects.toThrow();
+    }
+    expect(execution.submitNode).not.toHaveBeenCalled();
+    await expect(service.startWorkflow(one)).rejects.toThrow('第 1 镜首帧');
+    expect(execution.submitNode).not.toHaveBeenCalled();
+    const single = await finished(service,(await service.startWorkflow({...one,storyboardImages:1,approvedNodeIds:[first]})).id);
+    expect(single.status).toBe('succeeded');
+    const batch = await finished(service,(await service.startWorkflow({project:single.project,storyboardId:'board',storyboardImages:'all',approvedNodeIds:[second]})).id);
+    expect(batch.status).toBe('succeeded');
+    expect(execution.submitNode.mock.calls.map(([,id])=>id)).toEqual([first,second]);
+    expect(resolveCanvasAgentInputs(batch.project,second).reference).toEqual([expect.objectContaining({id:'job_'+first+'_output_1'})]);
+    const videos = planCanvasWorkflow(batch.project,'board').executeNodeIds;
+    expect(videos).toHaveLength(2);
+    expect(videos.map(id=>resolveCanvasAgentInputs(batch.project,id).image[0])).toEqual([first,second].map(id=>expect.objectContaining({id:`job_${id}_output_1`})));
+  });
+  it('waits for previous output even when the same provider admits four simultaneous requests',async()=>{
+    const input=fixture();
+    input.graph.nodes.push({...input.graph.nodes[0],id:'board',capabilityId:'storyboard.plan',providerBinding:undefined,params:{prompt:'第一镜\n第二镜\n第三镜'}});
+    let serial=0;
+    const {operations}=storyboardOperations(input,'board',{image:{connectionId:'pic',modelId:'image',operationId:'image.generate'},imagesOnly:'all'},prefix=>prefix+'_'+(++serial));
+    const project=applyProjectPatch(input,{baseRevision:'r',operations},createVideoStudioCapabilityRegistry().asValidationMap(),{revisionId:'stills',now:NOW}).project;
+    const ids=planCanvasWorkflow(project,'board','all').executeNodeIds;
+    let resolve!:()=>void;
+    const gate=new Promise<void>(unlock=>{resolve=unlock;});
+    const refs:unknown[]=[];
+    const service=createCanvasWorkflowService({validateNode:async()=>{},scheduling:{maxPerConnection:4,maxPerWorkflow:4},
+      execution:{pollJob:vi.fn(),resumeNode:vi.fn(),submitNode:async (p,id)=>{
+        refs.push(resolveCanvasAgentInputs(p,id).reference?.[0]);
+        if(id===ids[0])await gate;
+        return job(id);
+      }}});
+    const run=await service.startWorkflow({project,storyboardId:'board',storyboardImages:'all',approvedNodeIds:ids});
+    await vi.waitFor(()=>expect(refs).toEqual([undefined]));
+    expect((await service.getWorkflow(run.id))?.activeNodeIds).toEqual([ids[0]]);
+    resolve();
+    expect((await finished(service,run.id)).status).toBe('succeeded');
+    expect(refs).toEqual([undefined,...ids.slice(0,2).map(id=>expect.objectContaining({id:'job_'+id+'_output_1'}))]);
+  });
+  it('submits exactly the approved storyboard, resolves its frame before all short video tasks and leaves unrelated branches alone', async () => {
+    const input = fixture();
+    const prompt = formatShotTable({shared:'冬季',rows:[{description:'湖面',motion:'推近',duration:12,source:'脚本'}]});
+    input.graph.nodes.push({id:'board',title:'表',capabilityId:'storyboard.plan',capabilityVersion:'1',position:{x:0,y:0},params:{prompt},inputs:{},outputAssetIds:[],approval:'required',status:'draft'});
+    let serial = 0;
+    const {operations} = storyboardOperations(input,'board',{image:{connectionId:'pic',modelId:'image',operationId:'image.generate'},
+      video:{connectionId:'vid',modelId:'seedance-2-0',operationId:'video.generate'},adapter:'seedance-video'},prefix=>`${prefix}_${++serial}`);
+    const project = applyProjectPatch(input,{baseRevision:'r',operations},createVideoStudioCapabilityRegistry().asValidationMap(),{revisionId:'auto',now:NOW}).project;
+    const plan = planCanvasWorkflow(project,'board');
+    expect(plan.blockers).toEqual([]);
+    expect(plan.executeNodeIds).toHaveLength(4);
+    expect(plan.executeNodeIds).not.toContain('a');
+    const seen: number[] = [];
+    const {service,execution} = setup(vi.fn(async (p,id) => {
+      const node = p.graph.nodes.find((item:StudioNode) => item.id === id)!;
+      if (node.capabilityId === 'video.generate') {
+        expect(resolveCanvasAgentInputs(p,id).image).toEqual([expect.objectContaining({id:`job_${plan.executeNodeIds[0]}_output_1`})]);
+        seen.push(node.params.duration);
+      }
+      return {...job(id),capabilityId:node.capabilityId};
+    }));
+    for (const ids of [plan.executeNodeIds.slice(1),[...plan.executeNodeIds,'a']]) {
+      await expect(service.startWorkflow({project,storyboardId:'board',approvedNodeIds:ids})).rejects.toThrow('明确批准');
+    }
+    await expect(service.startWorkflow({project,storyboardId:'a',approvedNodeIds:plan.executeNodeIds})).rejects.toThrow('分镜');
+    expect(execution.submitNode).not.toHaveBeenCalled();
+    const run = await service.startWorkflow({project,storyboardId:'board',approvedNodeIds:plan.executeNodeIds});
+    const result = await finished(service,run.id);
+    expect(result.status).toBe('succeeded');
+    expect(seen).toEqual([5,5,2]);
+    expect(result.project.graph.nodes.slice(0,2)).toEqual(input.graph.nodes.slice(0,2));
+    expect(planCanvasWorkflow(result.project,'board').executeNodeIds).toEqual([]);
+  });
+  it("plans and executes more than 64 nodes without a node-count cap", async () => {
+    const project = fixture();
+    const template = project.graph.nodes[0];
+    project.graph.nodes = Array.from({ length: 65 }, (_, i) => ({ ...structuredClone(template), id: `n${i}`, title: `n${i}` }));
+    project.graph.edges = [];
+    const plan = planCanvasWorkflow(project);
+    expect(plan.blockers).toEqual([]);
+    expect(plan.executeNodeIds).toHaveLength(65);
+    const { service, execution } = setup();
+    const run = await service.startWorkflow({ project, approvedNodeIds: plan.executeNodeIds });
+    expect((await finished(service, run.id)).status).toBe("succeeded");
+    expect(execution.submitNode).toHaveBeenCalledTimes(65);
+  });
+  it("runs independent ready nodes concurrently and waits for all fan-in outputs", async () => {
+    const project = fixture(); const c = structuredClone(project.graph.nodes[1]); c.id = "c"; c.title = "c";
+    project.graph.nodes.push(c); project.graph.nodes[1].providerBinding!.connectionId = "other";
+    project.graph.edges = ["a", "b"].map(id => ({ id: `${id}-c`, sourceNodeId: id, sourcePortId: "image", targetNodeId: "c", targetPortId: "reference" }));
+    const releases = new Map<string, (job: VideoStudioJob) => void>();
+    const { service, execution } = setup(vi.fn(async (p, id) => {
+      if (id === "c") { expect(resolveCanvasAgentInputs(p, id).reference).toHaveLength(2); return job(id); }
+      return new Promise<VideoStudioJob>(resolve => releases.set(id, resolve));
+    }));
+    const run = await service.startWorkflow({ project, approvedNodeIds: ["a", "b", "c"] });
+    try {
+      await vi.waitFor(() => expect(execution.submitNode).toHaveBeenCalledTimes(2));
+      expect((await service.getWorkflow(run.id))?.activeNodeIds).toEqual(["a", "b"]);
+      releases.get("b")!(job("b"));
+      await vi.waitFor(async () => expect((await service.getWorkflow(run.id))?.completedNodeIds).toContain("b"));
+      expect(execution.submitNode).toHaveBeenCalledTimes(2);
+      releases.get("a")!(job("a"));
+      const result = await finished(service, run.id); expect(result.status).toBe("succeeded");
+      expect(Object.keys(result.project.assetIndex).sort()).toEqual(["job_a_output_1", "job_b_output_1", "job_c_output_1"]);
+      expect(result.activeNodeIds).toEqual([]);
+    } finally { await service.stopWorkflow(run.id); for (const [id, release] of releases) release(job(id)); }
+  });
+
+  it("skips a connection-blocked ready node while another connection can proceed", async () => {
+    const project = fixture(); project.graph.edges = [];
+    const c = structuredClone(project.graph.nodes[0]); c.id = "c"; c.providerBinding!.connectionId = "other"; project.graph.nodes.push(c);
+    let release!: (job: VideoStudioJob) => void;
+    const { service, execution } = setup(vi.fn(async (_p, id) => id === "a" ? new Promise<VideoStudioJob>(resolve => { release = resolve; }) : job(id)));
+    const run = await service.startWorkflow({ project, approvedNodeIds: ["a", "b", "c"] });
+    try {
+      await vi.waitFor(() => expect(execution.submitNode.mock.calls.map(call => call[1])).toEqual(["a", "c"]));
+      release(job("a")); expect((await finished(service, run.id)).status).toBe("succeeded");
+      expect(execution.submitNode.mock.calls.map(call => call[1])).toEqual(["a", "c", "b"]);
+    } finally { await service.stopWorkflow(run.id); release?.(job("a")); }
+  });
+  it("publishes ordered, isolated notices and a terminal snapshot without leaking project content", async () => {
+    const { service } = setup();
+    const observer = vi.fn();
+    service.subscribeWorkflow(() => { throw new Error("broken observer"); });
+    const unsubscribe = service.subscribeWorkflow(observer);
+    const project = fixture();
+    project.graph.nodes[0].params.prompt = "private prompt must not be broadcast";
+    const run = await service.startWorkflow({ project, approvedNodeIds: ["a", "b"] });
+    const result = await finished(service, run.id);
+    const events = observer.mock.calls.map(call => call[0]);
+    expect(result.status).toBe("succeeded");
+    expect(events.length).toBeGreaterThan(5);
+    expect(events.map(event => event.sequence)).toEqual(events.map((_, index) => index + 1));
+    expect(events.at(-1)?.sequence).toBe(result.sequence);
+    expect(Object.keys(events[0]).sort()).toEqual(["projectId", "runId", "sequence", "type"]);
+    expect(JSON.stringify(events)).not.toContain("private prompt");
+    unsubscribe();
+    observer.mockClear();
+    await service.startWorkflow({ project: fixture(), approvedNodeIds: ["a", "b"] });
+    expect(observer).not.toHaveBeenCalled();
+  });
+
+  it("plans without granting approval and blocks incomplete configuration", () => {
+    const project = fixture();
+    expect(planCanvasWorkflow(project).executeNodeIds).toEqual(["a", "b"]);
+    expect(project.graph.nodes.every(node => node.approval === "required")).toBe(true);
+    delete project.graph.nodes[1].providerBinding;
+    expect(planCanvasWorkflow(project).blockers.join()).toContain("缺少");
+    project.graph.nodes[0].status = "paused";
+    expect(planCanvasWorkflow(project).blockers.join()).toContain("结果未知");
+  });
+
+  it("rejects partial approval and validates the whole batch before dispatch", async () => {
+    const { service, execution, validateNode } = setup();
+    await expect(service.startWorkflow({ project: fixture(), approvedNodeIds: ["a"] })).rejects.toThrow("明确批准");
+    validateNode.mockImplementationOnce(async () => {}).mockImplementationOnce(async () => { throw new Error("unverified model"); });
+    await expect(service.startWorkflow({ project: fixture(), approvedNodeIds: ["a", "b"] })).rejects.toThrow("unverified model");
+    expect(execution.submitNode).not.toHaveBeenCalled();
+    expect(service.isProjectActive("p")).toBe(false);
+  });
+
+  it("waits for asynchronous outputs before dispatching a downstream Agent", async () => {
+    const { service, execution } = setup(vi.fn(async (project, id: string) => {
+      if (id === "a") return job(id, "running");
+      expect(resolveCanvasAgentInputs(project, id).reference[0]).toMatchObject({ uri: "https://example.com/a.png" });
+      return job(id);
+    }));
+    const run = await service.startWorkflow({ project: fixture(), approvedNodeIds: ["a", "b"] });
+    const result = await finished(service, run.id);
+    expect(result.status).toBe("succeeded");
+    expect(result.completedNodeIds).toEqual(["a", "b"]);
+    expect(execution.pollJob).toHaveBeenCalledOnce();
+    expect(result.project.assetIndex.job_b_output_1.provenance.parentAssetIds).toEqual(["job_a_output_1"]);
+    expect(planCanvasWorkflow(result.project).reusedNodeIds).toEqual(["a", "b"]);
+  });
+
+  it("stops downstream execution on an unknown upstream result", async () => {
+    const { service, execution } = setup(vi.fn(async (_project, id) => job(id, "paused")));
+    const run = await service.startWorkflow({ project: fixture(), approvedNodeIds: ["a", "b"] });
+    expect((await finished(service, run.id)).status).toBe("paused");
+    expect(execution.submitNode).toHaveBeenCalledOnce();
+    expect(execution.resumeNode).not.toHaveBeenCalled();
+  });
+
+  it("exposes submission intent and stops future dispatch without claiming remote cancellation", async () => {
+    let settle!: (value: VideoStudioJob) => void;
+    const { service, execution } = setup(vi.fn(() => new Promise<VideoStudioJob>(resolve => { settle = resolve; })));
+    const run = await service.startWorkflow({ project: fixture(), approvedNodeIds: ["a", "b"] });
+    await vi.waitFor(() => expect(execution.submitNode).toHaveBeenCalledOnce());
+    service.observeJob(job("a", "submitting"));
+    expect((await service.getWorkflow(run.id))?.project.graph.nodes[0]).toMatchObject({ jobId: "job_a", status: "queued" });
+    await expect(service.startWorkflow({ project: fixture(), approvedNodeIds: ["a", "b"] })).rejects.toThrow("已有执行");
+    expect((await service.stopWorkflow(run.id)).status).toBe("stopping");
+    settle(job("a", "running"));
+    expect((await finished(service, run.id)).status).toBe("stopped");
+    expect(execution.submitNode).toHaveBeenCalledOnce();
+    expect(execution.pollJob).not.toHaveBeenCalled();
+  });
+
+  it("marks interrupted dispatch as paused so it cannot silently be rerun", async () => {
+    const { service } = setup(vi.fn(async () => { throw new Error("lost acknowledgement"); }));
+    const run = await service.startWorkflow({ project: fixture(), approvedNodeIds: ["a", "b"] });
+    const result = await finished(service, run.id);
+    expect(result.project.graph.nodes[0].status).toBe("paused");
+    expect(planCanvasWorkflow(result.project).blockers.join()).toContain("结果未知");
+  });
+});
+
+describe("durable workflow recovery", () => {
+  function snapshot(task?: VideoStudioJob): CanvasWorkflowRun {
+    return { id: "workflow_saved", projectId: "p", baseRevision: "r", sequence: 8, status: "running", project: fixture(),
+      plan: planCanvasWorkflow(fixture()), jobs: task ? { a: task } : {}, activeNodeId: "a", completedNodeIds: [] };
+  }
+  function stored(initial: CanvasWorkflowRun[] = []) {
+    let data = structuredClone(initial);
+    return { load: vi.fn(async () => structuredClone(data)), save: vi.fn(async (runs: CanvasWorkflowRun[]) => { data = structuredClone(runs); }), read: () => structuredClone(data) };
+  }
+  const idleExecution = () => ({ submitNode: vi.fn(async (_p, id: string) => job(id)), pollJob: vi.fn(async () => job("a")), resumeNode: vi.fn(async () => job("a")) });
+  it("recovers all parallel intents and does not silently reuse occupied connection capacity", async () => {
+    const saved = snapshot(); saved.activeNodeIds = ["a", "b"];
+    const execution = idleExecution(), store = stored([saved]);
+    const service = createCanvasWorkflowService({ execution, store, validateNode: async () => {} });
+    const recovered = (await service.getWorkflow(saved.id))!;
+    expect(recovered.activeNodeIds).toEqual(["a", "b"]);
+    expect(recovered.project.graph.nodes.map(node => node.status)).toEqual(["paused", "paused"]);
+    expect(service.hasUnresolvedProject("p")).toBe(true);
+    const other = fixture(); other.id = "other";
+    const waiting = await service.startWorkflow({ project: other, approvedNodeIds: ["a", "b"] });
+    await service.stopWorkflow(waiting.id); await finished(service, waiting.id);
+    expect(execution.submitNode).not.toHaveBeenCalled();
+  });
+  it("persists both parallel intents and submitting task associations before work", async () => {
+    const project = fixture(); project.graph.edges = []; project.graph.nodes[1].providerBinding!.connectionId = "other";
+    const store = stored(); const execution = idleExecution();
+    let service: ReturnType<typeof createCanvasWorkflowService>;
+    execution.submitNode.mockImplementation(async (_p, id) => {
+      expect(store.read()[0].activeNodeIds).toContain(id);
+      await service.observeJob(job(id, "submitting"));
+      expect(store.read()[0].jobs[id].id).toBe(`job_${id}`);
+      return job(id);
+    });
+    service = createCanvasWorkflowService({ execution, store, validateNode: async () => {} });
+    const run = await service.startWorkflow({ project, approvedNodeIds: ["a", "b"] });
+    expect((await finished(service, run.id)).status).toBe("succeeded");
+    expect(store.read()[0].completedNodeIds.sort()).toEqual(["a", "b"]);
+  });
+  it("persists intent before dispatch and terminal outputs before downstream dispatch", async () => {
+    const store = stored(); const execution = idleExecution();
+    execution.submitNode.mockImplementation(async (_p, id) => {
+      const record = store.read()[0]; expect(record.activeNodeId).toBe(id);
+      if (id === "b") { expect(record.completedNodeIds).toEqual(["a"]); expect(record.jobs.a.status).toBe("succeeded"); }
+      return job(id);
+    });
+    const service = createCanvasWorkflowService({ execution, store, validateNode: async () => {} });
+    const run = await service.startWorkflow({ project: fixture(), approvedNodeIds: ["a", "b"] });
+    expect((await finished(service, run.id)).status).toBe("succeeded");
+    expect(store.read()[0].status).toBe("succeeded"); expect(execution.submitNode).toHaveBeenCalledTimes(2);
+  });
+  it("fails closed before submission if the initial journal write fails", async () => {
+    const store = stored(); store.save.mockRejectedValue(new Error("disk full")); const execution = idleExecution();
+    const service = createCanvasWorkflowService({ execution, store, validateNode: async () => {} });
+    await expect(service.startWorkflow({ project: fixture(), approvedNodeIds: ["a", "b"] })).rejects.toThrow("存档写入失败");
+    expect(execution.submitNode).not.toHaveBeenCalled(); expect(service.isProjectActive("p")).toBe(false);
+    expect(service.hasUnresolvedProject("p")).toBe(true);
+  });
+  it("does not submit if recording dispatch intent fails", async () => {
+    const store = stored(); const save = store.save.getMockImplementation()!;
+    store.save.mockImplementation(async runs => { if (runs[0].activeNodeId) throw new Error("disk full"); await save(runs); });
+    const execution = idleExecution(); const service = createCanvasWorkflowService({ execution, store, validateNode: async () => {} });
+    const run = await service.startWorkflow({ project: fixture(), approvedNodeIds: ["a", "b"] });
+    expect((await finished(service, run.id)).error).toContain("存档写入失败"); expect(execution.submitNode).not.toHaveBeenCalled();
+  });
+  it.each([undefined, job("a", "submitting"), job("a", "retrying")])("recovers unknown intent as paused and blocks a stale fresh-canvas replay", async task => {
+    const store = stored([snapshot(task)]); const execution = idleExecution();
+    const service = createCanvasWorkflowService({ execution, store, validateNode: async () => {} });
+    const run = (await service.getWorkflow("workflow_saved"))!;
+    expect(run.status).toBe("paused"); expect(run.sequence).toBeGreaterThan(8);
+    expect(run.project.graph.nodes[0].status).toBe("paused"); expect(service.hasUnresolvedProject("p")).toBe(true);
+    await expect(service.startWorkflow({ project: fixture(), approvedNodeIds: ["a", "b"] })).rejects.toThrow("结果未知");
+    expect(execution.submitNode).not.toHaveBeenCalled(); expect(execution.pollJob).not.toHaveBeenCalled(); expect(execution.resumeNode).not.toHaveBeenCalled();
+    expect(store.read()[0].status).toBe("paused");
+  });
+  it("reconciles saved job results without polling or automatically starting downstream agents", async () => {
+    const running = { ...job("a", "running"), remoteTaskId: "remote_a" }; const store = stored([snapshot(running)]);
+    const execution = idleExecution(); const loadJob = vi.fn(async (_id: string) => running as VideoStudioJob);
+    const service = createCanvasWorkflowService({ execution, store, loadJob, validateNode: async () => {} });
+    const recovered = (await service.getWorkflow("workflow_saved"))!;
+    expect(recovered.jobs.a.remoteTaskId).toBe("remote_a"); expect(recovered.status).toBe("paused");
+    loadJob.mockImplementation(async id => job(id === "job_a" ? "a" : "b"));
+    const reconciled = (await service.getWorkflow(recovered.id))!;
+    expect(reconciled.project.assetIndex.job_a_output_1.uri).toBe("https://example.com/a.png");
+    expect(reconciled.completedNodeIds).toEqual(["a"]); expect(reconciled.status).toBe("paused");
+    expect(service.hasUnresolvedProject("p")).toBe(false); expect(execution.submitNode).not.toHaveBeenCalled(); expect(execution.pollJob).not.toHaveBeenCalled();
+    const next = await service.startWorkflow({ project: reconciled.project, approvedNodeIds: ["b"] });
+    await finished(service, next.id); expect(execution.submitNode).toHaveBeenCalledOnce(); expect(execution.submitNode.mock.calls[0][1]).toBe("b");
+  });
+  it("does not discard an unknown task because its separate job file is missing", async () => {
+    const service = createCanvasWorkflowService({ execution: idleExecution(), store: stored([snapshot(job("a", "submitting"))]), loadJob: async () => undefined, validateNode: async () => {} });
+    await service.ready(); expect(service.hasUnresolvedProject("p")).toBe(true);
+  });
+  it("rejects corrupt storage and mismatched persisted task ownership", async () => {
+    const execution = idleExecution(); const store = stored(); store.load.mockRejectedValue(new Error("corrupt journal"));
+    const service = createCanvasWorkflowService({ execution, store, validateNode: async () => {} });
+    await expect(service.startWorkflow({ project: fixture(), approvedNodeIds: ["a", "b"] })).rejects.toThrow("corrupt"); expect(execution.submitNode).not.toHaveBeenCalled();
+    const other = createCanvasWorkflowService({ execution, store: stored([snapshot(job("a", "running"))]), loadJob: async () => job("b"), validateNode: async () => {} });
+    await expect(other.ready()).rejects.toThrow("归属");
+  });
+  it("rechecks stop after asynchronous intent persistence, before calling the provider", async () => {
+    let release!: () => void; let blocked = false; const store = stored(); const save = store.save.getMockImplementation()!;
+    store.save.mockImplementation(async runs => { if (runs[0].activeNodeId && !blocked) { blocked = true; await new Promise<void>(resolve => { release = resolve; }); } await save(runs); });
+    const execution = idleExecution(); const service = createCanvasWorkflowService({ execution, store, validateNode: async () => {} });
+    const run = await service.startWorkflow({ project: fixture(), approvedNodeIds: ["a", "b"] });
+    await vi.waitFor(() => expect(blocked).toBe(true)); const stop = service.stopWorkflow(run.id); release(); await stop;
+    expect((await finished(service, run.id)).status).toBe("stopped"); expect(execution.submitNode).not.toHaveBeenCalled(); expect(service.hasUnresolvedProject("p")).toBe(false);
+  });
+  it("does not let polling an older task replace the current node's submitting-task association", async () => {
+    let release!: (job: VideoStudioJob) => void; const execution = idleExecution();
+    execution.submitNode.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const service = createCanvasWorkflowService({ execution, store: stored(), validateNode: async () => {} });
+    const run = await service.startWorkflow({ project: fixture(), approvedNodeIds: ["a", "b"] });
+    await vi.waitFor(() => expect(execution.submitNode).toHaveBeenCalledOnce());
+    await service.observeJob({ ...job("a"), id: "older_job" });
+    expect((await service.getWorkflow(run.id))?.jobs.a).toBeUndefined();
+    await service.observeJob(job("a", "submitting"));
+    await service.observeJob({ ...job("a"), id: "older_job" });
+    expect((await service.getWorkflow(run.id))?.jobs.a.id).toBe("job_a");
+    await service.stopWorkflow(run.id); release(job("a", "paused")); await finished(service, run.id);
+  });
+  it("does not mistake inherited object properties for known tasks", async () => {
+    const saved = snapshot(); saved.project.graph.nodes[0].id = "constructor"; saved.project.graph.edges[0].sourceNodeId = "constructor";
+    saved.plan.executeNodeIds[0] = "constructor"; saved.activeNodeId = "constructor";
+    const service = createCanvasWorkflowService({ execution: idleExecution(), store: stored([saved]), validateNode: async () => {} });
+    const recovered = await service.getWorkflow(saved.id);
+    expect(recovered?.project.graph.nodes[0].status).toBe("paused"); expect(service.hasUnresolvedProject("p")).toBe(true);
+  });
+});
+
+describe("bounded parallel generation", () => {
+  it("enforces a service-wide cap across projects, not only per workflow", async () => {
+    const releases = new Map<string, () => void>(); let active = 0, peak = 0;
+    const execution = { submitNode: vi.fn(async (p, id: string) => {
+      active++; peak = Math.max(peak, active);
+      return new Promise<VideoStudioJob>(resolve => releases.set(`${p.id}:${id}`, () => { active--; resolve({ ...job(id), projectId: p.id }); }));
+    }), pollJob: vi.fn(), resumeNode: vi.fn() };
+    const service = createCanvasWorkflowService({ execution, validateNode: async () => {}, scheduling: { maxActiveNodes: 2 } });
+    const make = (id: string) => { const p = fixture(); p.id = id; p.graph.edges = []; p.graph.nodes.forEach(n => { n.providerBinding!.connectionId = `${id}-${n.id}`; }); return p; };
+    const first = await service.startWorkflow({ project: make("first"), approvedNodeIds: ["a", "b"] });
+    await vi.waitFor(() => expect(execution.submitNode).toHaveBeenCalledTimes(2));
+    const second = await service.startWorkflow({ project: make("second"), approvedNodeIds: ["a", "b"] });
+    try {
+      expect(execution.submitNode).toHaveBeenCalledTimes(2);
+      releases.get("first:a")!(); releases.delete("first:a");
+      await vi.waitFor(() => expect(execution.submitNode).toHaveBeenCalledTimes(3));
+      expect(peak).toBe(2);
+    } finally {
+      await service.stopWorkflow(first.id); await service.stopWorkflow(second.id);
+      for (const release of releases.values()) release();
+      await finished(service, first.id); await finished(service, second.id);
+    }
+  });
+  it("halts all new admissions on failure but retains an already-submitted sibling", async () => {
+    const project = fixture(); project.graph.edges = [];
+    const c = structuredClone(project.graph.nodes[0]); c.id = "c"; project.graph.nodes.push(c);
+    project.graph.nodes.forEach(n => { n.providerBinding!.connectionId = n.id; });
+    const releases = new Map<string, (job: VideoStudioJob) => void>();
+    const execution = { submitNode: vi.fn(async (_p, id: string) => new Promise<VideoStudioJob>(resolve => releases.set(id, resolve))), pollJob: vi.fn(), resumeNode: vi.fn() };
+    const service = createCanvasWorkflowService({ execution, validateNode: async () => {} });
+    const run = await service.startWorkflow({ project, approvedNodeIds: ["a", "b", "c"] });
+    try {
+      await vi.waitFor(() => expect(execution.submitNode).toHaveBeenCalledTimes(2));
+      releases.get("a")!(job("a", "failed"));
+      await vi.waitFor(async () => expect((await service.getWorkflow(run.id))?.status).toBe("stopping"));
+      releases.get("b")!({ ...job("b", "running"), remoteTaskId: "original_remote" });
+      const result = await finished(service, run.id);
+      expect(result.status).toBe("failed"); expect(result.jobs.b.remoteTaskId).toBe("original_remote");
+      expect(result.activeNodeIds).toEqual(["b"]); expect(service.hasUnresolvedProject("p")).toBe(true);
+      expect(execution.submitNode.mock.calls.map(call => call[1])).toEqual(["a", "b"]);
+      expect(execution.pollJob).not.toHaveBeenCalled(); expect(execution.resumeNode).not.toHaveBeenCalled();
+    } finally { await service.stopWorkflow(run.id); for (const [id, release] of releases) release(job(id)); }
+  });
+  it("does not admit downstream generation when a success has no connected output", async () => {
+    const { service, execution } = setup(vi.fn(async (_p, id) => ({ ...job(id), outputs: [] })));
+    const run = await service.startWorkflow({ project: fixture(), approvedNodeIds: ["a", "b"] });
+    expect((await finished(service, run.id)).status).toBe("paused");
+    expect(execution.submitNode).toHaveBeenCalledOnce();
+  });
+  it("checks deadline again after retry backoff, before a potentially billable retry", async () => {
+    let time = 0;
+    const execution = { submitNode: vi.fn(async () => job("a", "retrying")), pollJob: vi.fn(), resumeNode: vi.fn() };
+    const service = createCanvasWorkflowService({ execution, validateNode: async () => {}, maxDurationMs: 10, nowMs: () => time, wait: async () => { time = 11; } });
+    const run = await service.startWorkflow({ project: fixture(), approvedNodeIds: ["a", "b"] });
+    expect((await finished(service, run.id)).status).toBe("paused");
+    expect(execution.resumeNode).not.toHaveBeenCalled(); expect(execution.submitNode).toHaveBeenCalledOnce();
+  });
+  it("keeps a terminal observer result when an older running poll response arrives", async () => {
+    const { service, execution } = setup(vi.fn(async (_p, id) => job(id, id === "a" ? "running" : "succeeded")));
+    let release!: (job: VideoStudioJob) => void;
+    execution.pollJob.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    const run = await service.startWorkflow({ project: fixture(), approvedNodeIds: ["a", "b"] });
+    await vi.waitFor(() => expect(execution.pollJob).toHaveBeenCalledOnce());
+    await service.observeJob(job("a")); release(job("a", "running"));
+    const result = await finished(service, run.id);
+    expect(result.status).toBe("succeeded"); expect(result.jobs.a.status).toBe("succeeded");
+    expect(execution.pollJob).toHaveBeenCalledOnce();
+  });
+  it("rejects invalid trusted scheduler limits", () => {
+    for (const maxActiveNodes of [0, 5, NaN, 1.5]) expect(() => createCanvasWorkflowService({ execution: setup().execution, validateNode: async () => {}, scheduling: { maxActiveNodes } })).toThrow("并发上限");
+  });
+});

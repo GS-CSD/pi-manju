@@ -1,0 +1,618 @@
+import {codexImagePrefix,codexImageProvider} from '@jarvis/runtime/videoStudio/browser';
+import {ProjectDeletionError} from './projects/projectDeletion';
+import { createHash, randomUUID } from "node:crypto";
+import { lstat, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  createVideoStudioJobRunner,
+  parseVideoStudioJob,
+  validateVideoStudioNodeProvider,
+  type PersistBinaryOutputInput,
+  type PersistInlineOutputsInput,
+  type ProviderExecutionContext,
+  type VideoStudioJob,
+  type VideoStudioJobOutput
+} from "@jarvis/runtime/videoStudio/jobs";
+import { assertProductionNodeAllowed, parseVideoProject, type StudioNode, type VideoProject } from "@jarvis/runtime/videoStudio/browser";
+import type { SecretStore } from "./videoStudioSecrets";
+import { executeWithCanvasNodeAgent, type NodeAgentExecutor } from "./canvas/execution/canvasNodeAgent";
+import { createCanvasWorkflowService, type CanvasWorkflowService } from "./canvas/workflow/canvasWorkflowService";
+import type { CanvasWorkflowStore } from "./canvas/workflow/canvasWorkflowStore";
+import { createAutonomousNodeService, createAutonomousRunStore, type AutonomousNodeService } from "./agent/autonomous/autonomousNodeService";
+import { createAutonomousController } from "./agent/autonomous/autonomousNodeController";
+import { createShotQualityAnalysisService, type ShotAnalysisRequest, type ShotAnalysisResult } from "./shotQualityAnalysisService";
+import { createShotContinuationService, getShotContinuationContext, type ShotContinuationContextInput, type ShotContinuationContext, type ShotContinuationRequest, type ShotContinuationReply } from "./shotContinuation";
+import { inlineGeneratedImage } from "./media/videoStudioLocalImages";
+import { createJimengSigner } from './jimengSigning';
+import type { AutonomousNodeRun, StartAutonomousNode } from "./agent/autonomous/autonomousNodeTypes";
+import {
+  providerConnectionForExecution,
+  type VideoStudioProviderCatalog,
+  type VideoStudioProviderStore
+} from "./videoStudioService";
+
+export type VideoStudioJobStore = {
+  list?(): Promise<VideoStudioJob[]>;
+  removeProject?(projectId: string): Promise<void>;
+  load(jobId: string): Promise<VideoStudioJob | undefined>;
+  save(job: VideoStudioJob): Promise<void>;
+};
+
+export type VideoStudioExecutionServiceDependencies = {
+  codexImage?:import('@jarvis/runtime/videoStudio/jobs').VideoStudioJobRunnerDependencies['codexImage'];
+  prepareVideoReferences?(variables: import('@jarvis/runtime/videoStudio/browser').JsonObject, adapter?: string): Promise<import('@jarvis/runtime/videoStudio/browser').JsonObject>;
+  prepareJimengImages?(variables: import('@jarvis/runtime/videoStudio/browser').JsonObject): Promise<import('@jarvis/runtime/videoStudio/browser').JsonObject>;
+  prepareCodeVideoInputs?(variables: import('@jarvis/runtime/videoStudio/browser').JsonObject): Promise<import('@jarvis/runtime/videoStudio/browser').JsonObject>;
+  fetchImpl: typeof fetch;
+  jobs: VideoStudioJobStore;
+  outputDirectory: string;
+  providerStore: VideoStudioProviderStore;
+  secrets: SecretStore;
+  createJobId?: () => string;
+  now?: () => string;
+  timeoutMs?: number;
+  maxResponseBytes?: number;
+  maxRetryAttempts?: number;
+  pollIntervalMs?: number;
+  nodeAgentExecutor?: NodeAgentExecutor;
+  workflows?: CanvasWorkflowStore;
+};
+
+export type VideoStudioExecutionService = Omit<CanvasWorkflowService, "isProjectActive" | "hasUnresolvedProject" | "ready" | "observeJob"> & {
+  assertProjectDeletable(projectId: string): Promise<void>;
+  analyzeShot(input: ShotAnalysisRequest, signal?: AbortSignal): Promise<ShotAnalysisResult>;
+  getShotContinuationContext(input: ShotContinuationContextInput): Promise<ShotContinuationContext>;
+  draftShotContinuation(input: ShotContinuationRequest): Promise<ShotContinuationReply>;
+  startAutonomousNode(input: StartAutonomousNode): Promise<AutonomousNodeRun>;
+  getAutonomousNode(id: string): Promise<AutonomousNodeRun | undefined>;
+  listAutonomousNodes(projectId: string): Promise<AutonomousNodeRun[]>;
+  stopAutonomousNode(id: string): Promise<AutonomousNodeRun>;
+  validateNodeForExecution(project: VideoProject, nodeId: string): Promise<void>;
+  submitNode(project: VideoProject, nodeId: string, acknowledgedUnknownJobId?: string, background?: boolean): Promise<VideoStudioJob>;
+  pollJob(jobId: string): Promise<VideoStudioJob>;
+  resumeNode(jobId: string, project: VideoProject, nodeId: string): Promise<VideoStudioJob>;
+  cancelJob(jobId: string): Promise<VideoStudioJob>;
+  getJob(jobId: string): Promise<VideoStudioJob | undefined>;
+  listJobs(projectId?: string): Promise<VideoStudioJob[]>;
+};
+
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+function safeId(value: string): string {
+  const id = value.trim();
+  if (!SAFE_ID.test(id)) throw new Error("Video Studio job identifier is not safe.");
+  return id;
+}
+
+function cloneJob(job: VideoStudioJob): VideoStudioJob {
+  return structuredClone(job);
+}
+
+function isMissing(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && "code" in error && error.code === "ENOENT");
+}
+
+async function exists(filePath: string): Promise<boolean> {
+  try {
+    await stat(filePath);
+    return true;
+  } catch (error) {
+    if (isMissing(error)) return false;
+    throw error;
+  }
+}
+
+async function atomicWrite(filePath: string, value: string | Uint8Array): Promise<void> {
+  await mkdir(path.dirname(filePath), { recursive: true });
+  const suffix = `${process.pid}-${Date.now()}-${randomUUID()}`;
+  const temporaryPath = `${filePath}.${suffix}.tmp`;
+  const backupPath = `${filePath}.bak`;
+  await writeFile(temporaryPath, value);
+  try {
+    await rm(backupPath, { force: true });
+    if (await exists(filePath)) await rename(filePath, backupPath);
+    await rename(temporaryPath, filePath);
+    await rm(backupPath, { force: true });
+  } catch (error) {
+    if (!(await exists(filePath)) && (await exists(backupPath))) await rename(backupPath, filePath);
+    throw error;
+  } finally {
+    await rm(temporaryPath, { force: true });
+  }
+}
+
+export function createMemoryVideoStudioJobStore(initial: VideoStudioJob[] = []): VideoStudioJobStore {
+  const jobs = new Map(initial.map(job => {
+    const parsed = parseVideoStudioJob(job);
+    return [parsed.id, cloneJob(parsed)] as const;
+  }));
+  return {
+    async list() { return [...jobs.values()].map(cloneJob); },
+    async removeProject(projectId) {
+      const selected = [...jobs.values()].filter(job => job.projectId === projectId);
+      if (selected.some(job => !["succeeded", "failed", "cancelled"].includes(job.status))) throw new Error("项目仍有未结束的任务。");
+      for (const job of selected) jobs.delete(job.id);
+    },
+    async load(jobId) {
+      const job = jobs.get(safeId(jobId));
+      return job ? cloneJob(job) : undefined;
+    },
+    async save(job) {
+      const parsed = parseVideoStudioJob(job);
+      jobs.set(parsed.id, cloneJob(parsed));
+    }
+  };
+}
+
+export function createJsonVideoStudioJobStore(directory: string): VideoStudioJobStore {
+  async function records() {
+    let names: string[];
+    try { if (!(await lstat(directory)).isDirectory()) throw new Error("执行日志目录不安全。"); names = await readdir(directory); } catch (error) { if (isMissing(error)) return []; throw error; }
+    const result: { file: string; job: VideoStudioJob }[] = [];
+    for (const name of names.filter(name => /^[A-Za-z0-9][A-Za-z0-9._-]*\.json(?:\.bak)?$/.test(name))) {
+      const file = path.join(directory, name);
+      const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+      try {
+        if (!(await handle.stat()).isFile()) throw new Error("执行日志不是普通文件。");
+        const job = parseVideoStudioJob(JSON.parse(await handle.readFile("utf8")));
+        if (name !== `${safeId(job.id)}.json` && name !== `${safeId(job.id)}.json.bak`) throw new Error("执行日志身份不匹配。");
+        result.push({ file, job });
+      } finally { await handle.close(); }
+    }
+    return result;
+  }
+  return {
+    async removeProject(projectId) {
+      safeId(projectId);
+      const selected = (await records()).filter(record => record.job.projectId === projectId);
+      if (selected.some(({ job }) => !["succeeded", "failed", "cancelled"].includes(job.status))) throw new Error("项目仍有未结束的任务。");
+      for (const { file } of selected) await rm(file);
+    },
+    async list() {
+      return (await records()).map(record => record.job);
+    },
+    async load(jobId) {
+      const filePath = path.join(directory, `${safeId(jobId)}.json`);
+      try {
+        return parseVideoStudioJob(JSON.parse(await readFile(filePath, "utf8")) as unknown);
+      } catch (error) {
+        if (isMissing(error)) return undefined;
+        throw error;
+      }
+    },
+    async save(job) {
+      const parsed = parseVideoStudioJob(job);
+      const filePath = path.join(directory, `${parsed.id}.json`);
+      await atomicWrite(filePath, `${JSON.stringify(parsed, null, 2)}\n`);
+    }
+  };
+}
+
+function extensionForMimeType(mimeType: string): string {
+  const extensions: Record<string, string> = {
+    "image/png": "png",
+    "image/jpeg": "jpg",
+    "image/webp": "webp",
+    "video/mp4": "mp4",
+    "video/webm": "webm",
+    "audio/mpeg": "mp3",
+    "audio/wav": "wav"
+  };
+  return extensions[mimeType] ?? "bin";
+}
+
+function safeMimeType(value: string | null | undefined): string {
+  const mimeType = (value ?? "application/octet-stream").split(";", 1)[0].trim().toLowerCase();
+  return /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(mimeType) ? mimeType : "application/octet-stream";
+}
+
+function checksum(bytes: Uint8Array): string {
+  return createHash("sha256").update(bytes).digest("hex");
+}
+
+async function persistBytes(
+  outputDirectory: string,
+  job: VideoStudioJob,
+  bytes: Uint8Array,
+  mimeType: string,
+  index: number
+): Promise<VideoStudioJobOutput> {
+  const fileName = `${job.id}_${String(index + 1).padStart(2, "0")}.${extensionForMimeType(mimeType)}`;
+  const filePath = path.join(outputDirectory, job.projectId, job.id, fileName);
+  await atomicWrite(filePath, bytes);
+  return {
+    uri: pathToFileURL(filePath).toString(),
+    mimeType,
+    checksum: checksum(bytes)
+  };
+}
+
+async function readBinaryResponse(input: PersistBinaryOutputInput): Promise<Uint8Array> {
+  const reader = input.response.body?.getReader();
+  if (!reader) throw new Error("Provider binary response body is missing.");
+  const chunks: Uint8Array[] = [];
+  let length = 0;
+  try {
+    while (true) {
+      if (input.signal.aborted) throw new Error("Provider binary output persistence was aborted.");
+      const { done, value } = await reader.read();
+      if (done) break;
+      length += value.byteLength;
+      if (length > input.maxResponseBytes) {
+        await reader.cancel();
+        throw new Error("Provider binary output is too large.");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+function nodeFromProject(project: VideoProject, nodeId: string): StudioNode {
+  const node = project.graph.nodes.find(item => item.id === nodeId);
+  if (!node) throw new Error(`Video Studio node ${nodeId} was not found.`);
+  return node;
+}
+
+function providerForNode(
+  catalog: VideoStudioProviderCatalog,
+  node: StudioNode
+): ProviderExecutionContext {
+  const binding = node.providerBinding;
+  if (!binding) throw new Error(`Video Studio node ${node.id} is not bound to a provider.`);
+  if(binding.connectionId.startsWith(codexImagePrefix))return codexImageProvider(binding.connectionId,binding.modelId??'');
+  const profile = catalog.connections.find(item => item.id === binding.connectionId);
+  if (!profile) throw new Error(`Provider connection ${binding.connectionId} was not found.`);
+  const connection = providerConnectionForExecution(profile);
+  const manifest = catalog.manifests.find(item => item.id === profile.manifestId);
+  if (!manifest) throw new Error(`Provider manifest ${profile.manifestId} was not found.`);
+  const model = binding.modelId
+    ? catalog.models.find(item => item.connectionId === connection.id && item.remoteId === binding.modelId)
+    : undefined;
+  if (binding.modelId && !model) throw new Error(`Provider model ${binding.modelId} was not found.`);
+  return { connection, manifest, ...(model ? { model } : {}) };
+}
+
+function providerForJob(catalog: VideoStudioProviderCatalog, job: VideoStudioJob): ProviderExecutionContext {
+  if(job.connectionId.startsWith(codexImagePrefix))return codexImageProvider(job.connectionId,job.modelId??'');
+  const profile = catalog.connections.find(item => item.id === job.connectionId);
+  if (!profile) throw new Error(`Provider connection ${job.connectionId} was not found.`);
+  const connection = providerConnectionForExecution(profile);
+  const manifest = catalog.manifests.find(item => item.id === job.manifestId);
+  if (!manifest) throw new Error(`Provider manifest ${job.manifestId} was not found.`);
+  const model = job.modelId
+    ? catalog.models.find(item => item.connectionId === connection.id && item.remoteId === job.modelId)
+    : undefined;
+  return { connection, manifest, ...(model ? { model } : {}) };
+}
+
+async function requiredJob(store: VideoStudioJobStore, jobId: string): Promise<VideoStudioJob> {
+  const job = await store.load(jobId);
+  if (!job) throw new Error(`Video Studio job ${jobId} was not found.`);
+  return job;
+}
+
+export function createVideoStudioExecutionService(
+  dependencies: VideoStudioExecutionServiceDependencies
+): VideoStudioExecutionService {
+  const executeAgent = dependencies.nodeAgentExecutor ?? executeWithCanvasNodeAgent;
+  const analyzeShot = createShotQualityAnalysisService({ providers: dependencies.providerStore, secrets: dependencies.secrets, fetchImpl: dependencies.fetchImpl });
+  const draftShotContinuation = createShotContinuationService({ providers: dependencies.providerStore, secrets: dependencies.secrets, fetchImpl: dependencies.fetchImpl, outputDirectory: dependencies.outputDirectory });
+  let workflow: CanvasWorkflowService;
+  let autonomy: AutonomousNodeService;
+    const pendingNodes = new Set<string>();
+  const submissionReceipts = new Map<string, (job: VideoStudioJob) => void>();
+  const latestNodeJobs = new Map<string, string>();
+  const pendingByJob = new Map<string, Promise<void>>();
+  const enqueueJob = <T>(jobId: string, operation: () => Promise<T>): Promise<T> => {
+    const previous = pendingByJob.get(jobId) ?? Promise.resolve();
+    const result = previous.then(operation, operation);
+    const completion = result.then(() => undefined, () => undefined);
+    pendingByJob.set(jobId, completion);
+    void completion.then(() => {
+      if (pendingByJob.get(jobId) === completion) pendingByJob.delete(jobId);
+    });
+    return result;
+  };
+  const runner = createVideoStudioJobRunner({
+    codexImage:dependencies.codexImage,
+    fetchImpl: dependencies.fetchImpl,
+    signRequest: createJimengSigner(dependencies.secrets),
+    async prepareInputVariables(variables, operation) {
+      const contentParams = variables.params;
+      if (operation.capability === "image.generate" && contentParams && typeof contentParams === "object" && !Array.isArray(contentParams)
+        && contentParams.endingFrameAssetId && !['seedream-image','jimeng-image','kling-image','vidu-image'].includes(operation.requestAdapter ?? '')) throw new Error("尾帧衔接的参考图需要支持图片输入的适配器；当前支持 Seedream、可灵、Vidu 与即梦官方图片接口，未提交，不能忽略尾帧只用文字生成。");
+      const raw = variables.inputs;
+      const videoInput = raw && typeof raw === "object" && !Array.isArray(raw) && Object.values(raw).some(values => (Array.isArray(values) ? values : [values]).some(asset => asset && typeof asset === "object" && !Array.isArray(asset) && asset.kind === "video"));
+      const params = variables.params;
+      const manualVideo = params && typeof params === "object" && !Array.isArray(params) && params.reference_video_url;
+      if (operation.capability === "video.generate" && (videoInput || manualVideo) && !['seedance-video','kling-video','kling-flash'].includes(operation.requestAdapter ?? '')) throw new Error("当前视频模型适配器不支持 MP4 参考输入，未提交；请选择已支持参考视频的适配器。");
+      if (operation.capability === 'chat.completions' && variables.capabilityId === 'code.video') {
+        const prepared = dependencies.prepareCodeVideoInputs ? await dependencies.prepareCodeVideoInputs(variables) : variables;
+        const inputs = prepared.inputs;
+        const localImage = inputs && typeof inputs === 'object' && !Array.isArray(inputs) && Object.values(inputs).flatMap(value => Array.isArray(value) ? value : [value]).some(value => value && typeof value === 'object' && !Array.isArray(value) && value.kind === 'image' && typeof value.uri === 'string' && !/^(?:https:\/\/|data:image\/)/i.test(value.uri));
+        if (localImage) throw new Error('代码视频的参考图片尚未转换为模型可访问地址，未提交；请重新选择本地图片或提供可访问的图片链接。');
+        return prepared;
+      }
+      if (operation.capability === 'video.generate' && dependencies.prepareVideoReferences) return dependencies.prepareVideoReferences(variables, operation.requestAdapter);
+      if (operation.requestAdapter === 'jimeng-image' && dependencies.prepareJimengImages) return dependencies.prepareJimengImages(variables);
+      if (operation.id!=="codex.image" && !["minimax-h3", "minimax-hailuo", "minimax-image", "seedream-image", "jimeng-image", "jimeng-video", "kling-image", "kling-video", "kling-flash", "vidu-image", "vidu-video"].includes(operation.requestAdapter ?? "")) return variables;
+      const prepared = structuredClone(variables);
+      const inputs = prepared.inputs;
+      if (inputs && typeof inputs === "object" && !Array.isArray(inputs)) {
+        for (const values of Object.values(inputs)) {
+          for (const asset of Array.isArray(values) ? values : [values]) {
+            if (asset && typeof asset === "object" && !Array.isArray(asset) && asset.kind === "image" && typeof asset.uri === "string") {
+              asset.uri = await inlineGeneratedImage(asset.uri, dependencies.outputDirectory, String(variables.projectId),typeof asset.checksum==="string"?asset.checksum:undefined);
+            }
+          }
+        }
+      }
+      return prepared;
+    },
+    saveJob: async job => {
+      await dependencies.jobs.save(job);
+      if (job.status === "submitting" && job.attempts > 0) {
+        submissionReceipts.get(JSON.stringify([job.projectId, job.nodeId]))?.(cloneJob(job));
+      }
+      latestNodeJobs.set(JSON.stringify([job.projectId, job.nodeId]), job.id);
+      await workflow?.observeJob(job);
+      await autonomy?.observeJob(job);
+    },
+    resolveSecret: reference => dependencies.secrets.get(reference),
+    ...(dependencies.createJobId ? { createJobId: dependencies.createJobId } : {}),
+    ...(dependencies.now ? { now: dependencies.now } : {}),
+    ...(dependencies.timeoutMs ? { timeoutMs: dependencies.timeoutMs } : {}),
+    ...(dependencies.maxResponseBytes ? { maxResponseBytes: dependencies.maxResponseBytes } : {}),
+    ...(dependencies.maxRetryAttempts !== undefined ? { maxRetryAttempts: dependencies.maxRetryAttempts } : {}),
+    ...(dependencies.pollIntervalMs ? { pollIntervalMs: dependencies.pollIntervalMs } : {}),
+    async persistInlineOutputs(input: PersistInlineOutputsInput) {
+      const results: VideoStudioJobOutput[] = [];
+      let totalBytes = 0;
+      for (const [index, output] of input.outputs.entries()) {
+        if (input.signal.aborted) throw new Error("Provider inline output persistence was aborted.");
+        const bytes = Buffer.from(output.base64, "base64");
+        totalBytes += bytes.byteLength;
+        if (totalBytes > input.maxResponseBytes) throw new Error("Provider inline output is too large.");
+        results.push(await persistBytes(
+          dependencies.outputDirectory,
+          input.job,
+          bytes,
+          safeMimeType(output.mimeType),
+          index
+        ));
+      }
+      return results;
+    },
+    async persistBinaryOutput(input: PersistBinaryOutputInput) {
+      const bytes = await readBinaryResponse(input);
+      return [await persistBytes(
+        dependencies.outputDirectory,
+        input.job,
+        bytes,
+        safeMimeType(input.response.headers.get("content-type")),
+        0
+      )];
+    }
+  });
+
+  const execution: Omit<VideoStudioExecutionService, "assertProjectDeletable" | "deleteProjectHistory" | "otherProjectReferences" | "getShotContinuationContext" | "draftShotContinuation" | "analyzeShot" | "startWorkflow" | "getWorkflow" | "stopWorkflow" | "subscribeWorkflow" | "startAutonomousNode" | "getAutonomousNode" | "listAutonomousNodes" | "stopAutonomousNode"> = {
+    async validateNodeForExecution(projectInput, nodeId) {
+      const project = parseVideoProject(projectInput), node = nodeFromProject(project, safeId(nodeId));
+      assertProductionNodeAllowed(project, node.id);
+      validateVideoStudioNodeProvider(node, providerForNode(await dependencies.providerStore.load(), node));
+    },
+    async submitNode(projectInput, nodeId, acknowledgedUnknownJobId, background) {
+      const project = parseVideoProject(projectInput);
+      const node = nodeFromProject(project, safeId(nodeId));
+      if (node.capabilityId === "image.generate" && typeof node.params.endingFrameAssetId === "string") {
+        const frame = project.assetIndex[node.params.endingFrameAssetId];
+        const source = project.graph.nodes.find(item => item.id === node.params.endingFrameSourceNodeId);
+        const sourceAssetId = node.params.endingFrameSourceAssetId;
+        if (typeof sourceAssetId !== "string" || !frame?.provenance.parentAssetIds.includes(sourceAssetId)
+          || !source?.outputAssetIds.includes(sourceAssetId) || !["succeeded", "cached"].includes(source.status)) throw new Error("尾帧来源视频已变化，请重新采样后再生成下一镜参考图。");
+      }
+      assertProductionNodeAllowed(project, node.id);
+      const key = JSON.stringify([project.id, node.id]);
+      if (pendingNodes.has(key)) throw new Error("该节点 Agent 正在处理执行请求，请勿重复提交。");
+      pendingNodes.add(key);
+      let dispatched = false;
+      try {
+        const persistedLatest = dependencies.jobs.list
+          ? (await dependencies.jobs.list()).filter(job => job.projectId === project.id && job.nodeId === node.id)
+            .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] : undefined;
+        const previousId = latestNodeJobs.get(key) ?? persistedLatest?.id ?? node.jobId;
+        const previous = previousId ? await dependencies.jobs.load(previousId) : undefined;
+        const acknowledged = Boolean(acknowledgedUnknownJobId && previous?.id === acknowledgedUnknownJobId
+          && previous.projectId === project.id && previous.nodeId === node.id
+          && previous.status === "paused" && previous.pauseReason === "submission_outcome_unknown" && !previous.remoteTaskId);
+        if (acknowledgedUnknownJobId && !acknowledged) throw new Error("重试确认已失效，请重新查询原任务。");
+        if (previous && !["succeeded", "failed", "cancelled"].includes(previous.status) && !acknowledged) {
+          throw new Error("该节点 Agent 已有未结束或结果未知的任务，请查询原任务，不要重复提交。");
+        }
+        const provider = providerForNode(await dependencies.providerStore.load(), node);
+        const receipt = new Promise<VideoStudioJob>(resolve => submissionReceipts.set(key, resolve));
+        const completion = (async () => {
+          try {
+            const job = await executeAgent(project, node.id, () => runner.submit(project, node, provider));
+            await dependencies.jobs.save(job);
+            latestNodeJobs.set(key, job.id);
+            return job;
+          } finally {
+            pendingNodes.delete(key);
+            submissionReceipts.delete(key);
+          }
+        })();
+        dispatched = true;
+        return await (background && ["image.generate", "image.edit"].includes(node.capabilityId)
+          ? Promise.race([completion, receipt]) : completion);
+      } finally { if (!dispatched) pendingNodes.delete(key); }
+    },
+
+    pollJob(jobId) {
+      const id = safeId(jobId);
+      return enqueueJob(id, async () => {
+        const job = await requiredJob(dependencies.jobs, id);
+        const provider = providerForJob(await dependencies.providerStore.load(), job);
+        return runner.poll(job, provider);
+      });
+    },
+
+    resumeNode(jobId, projectInput, nodeId) {
+      const id = safeId(jobId);
+      return enqueueJob(id, async () => {
+        const job = await requiredJob(dependencies.jobs, id);
+        const project = parseVideoProject(projectInput);
+        assertProductionNodeAllowed(project, nodeId);
+        const node = nodeFromProject(project, safeId(nodeId));
+        if (job.projectId !== project.id || job.nodeId !== node.id) {
+          throw new Error("Video Studio job does not match the requested project node.");
+        }
+        const provider = providerForNode(await dependencies.providerStore.load(), node);
+        if (job.status === "retrying" && !job.remoteTaskId) {
+          const resumed = await executeAgent(project, node.id, () => runner.resume(job, project, node, provider));
+          await dependencies.jobs.save(resumed);
+          return resumed;
+        }
+        return runner.resume(job, project, node, provider);
+      });
+    },
+
+    cancelJob(jobId) {
+      const id = safeId(jobId);
+      return enqueueJob(id, async () => {
+        const job = await requiredJob(dependencies.jobs, id);
+        const provider = providerForJob(await dependencies.providerStore.load(), job);
+        return runner.cancel(job, provider);
+      });
+    },
+
+    async listJobs(projectId?: string) {
+      if(!dependencies.jobs.list) throw new Error('当前任务存储不支持日志列表。');
+      return (await dependencies.jobs.list()).filter(job => !projectId || job.projectId === projectId).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)).slice(0,100);
+    },
+    getJob(jobId) {
+      const id = safeId(jobId);
+      return enqueueJob(id, async () => {
+        const job = await dependencies.jobs.load(id);
+        return job ? cloneJob(job) : undefined;
+      });
+    }
+  };
+  workflow = createCanvasWorkflowService({ execution, store: dependencies.workflows, loadJob: id => dependencies.jobs.load(id), async validateNode(project, nodeId) {
+    const node = nodeFromProject(project, safeId(nodeId));
+    if (pendingNodes.has(JSON.stringify([project.id, nodeId]))) throw new Error("节点仍在处理另一个提交请求。");
+    const previousId = latestNodeJobs.get(JSON.stringify([project.id, nodeId])) ?? node.jobId;
+    const previous = previousId ? await dependencies.jobs.load(previousId) : undefined;
+    if (previous && !["succeeded", "failed", "cancelled"].includes(previous.status)) throw new Error(`Agent ${nodeId} 存在未结束或结果未知的任务。`);
+    await execution.validateNodeForExecution(project, node.id);
+  } });
+  autonomy = createAutonomousNodeService({
+    store: createAutonomousRunStore(path.join(dependencies.outputDirectory, "autonomous-nodes.json")),
+    isProjectBusy: projectId => workflow.isProjectActive(projectId) || workflow.hasUnresolvedProject(projectId)
+      || [...pendingNodes].some(key => JSON.parse(key)[0] === projectId),
+    async prepare(input) {
+      const catalog = await dependencies.providerStore.load();
+      const node = nodeFromProject(input.project, input.nodeId);
+      const previousId = latestNodeJobs.get(JSON.stringify([input.project.id, node.id])) ?? node.jobId;
+      const previous = previousId ? await dependencies.jobs.load(previousId) : undefined;
+      if (previous && !["succeeded", "failed", "cancelled"].includes(previous.status)) throw new Error("节点存在未结束或未知任务，不能开始新的自主规划。");
+      const tools = [...new Set(input.modelIds)].map((modelId, index) => {
+        const model = catalog.models.find(item => item.connectionId === node.providerBinding!.connectionId && item.remoteId === modelId);
+        const capability = model?.capabilities.find(item => item.id === node.capabilityId && item.verified && item.status !== "rejected" && item.operationId);
+        if (!capability) throw new Error("自主工具必须与节点能力一致且经过验证。");
+        const candidate = { ...node, providerBinding: { ...node.providerBinding!, modelId, operationId: capability.operationId! } };
+        validateVideoStudioNodeProvider(candidate, providerForNode(catalog, candidate));
+        return { id: `tool_${index}`, modelId, capabilityId: node.capabilityId };
+      });
+      const controller = await createAutonomousController({ ...input.controller, evaluateImages: input.evaluateImages, outputDirectory: dependencies.outputDirectory,
+        providers: dependencies.providerStore, secrets: dependencies.secrets, fetchImpl: dependencies.fetchImpl });
+      return { tools, controller };
+    },
+    async execute(input, tool, prompt, signal) {
+      signal.throwIfAborted();
+      const project = structuredClone(input.project); const node = nodeFromProject(project, input.nodeId);
+      const catalog = await dependencies.providerStore.load();
+      const model = catalog.models.find(item => item.connectionId === node.providerBinding!.connectionId && item.remoteId === tool.modelId);
+      const capability = model?.capabilities.find(item => item.id === node.capabilityId && item.verified && item.status !== "rejected");
+      if (!capability?.operationId) throw new Error("工具能力已撤销。");
+      node.params = { ...node.params, prompt };
+      node.providerBinding = { ...node.providerBinding!, modelId: tool.modelId, operationId: capability.operationId };
+      let job = await execution.submitNode(project, node.id);
+      while (["queued", "running", "retrying"].includes(job.status) && job.remoteTaskId && !signal.aborted) {
+        const delay = Math.max(1000, (job.nextPollAt ? Date.parse(job.nextPollAt) - Date.now() : 0), dependencies.pollIntervalMs ?? 10000);
+        await new Promise<void>(resolve => {
+          const finish = () => { clearTimeout(timer); signal.removeEventListener("abort", finish); resolve(); };
+          const timer = setTimeout(finish, Math.min(delay, 60000)); signal.addEventListener("abort", finish, { once: true });
+          if (signal.aborted) finish();
+        });
+        if (signal.aborted) break;
+        job = await execution.pollJob(job.id);
+      }
+      return job; // Never use resume to resubmit an unknown or failed generation.
+    }
+  });
+  async function assertProjectDeletable(projectId: string) {
+    safeId(projectId);
+    await Promise.all([workflow.ready(), autonomy.ready()]);
+    if (!dependencies.jobs.list || !dependencies.jobs.removeProject) throw new Error("当前任务存储不支持安全删除。");
+    const jobs = (await dependencies.jobs.list()).filter(job => job.projectId === projectId);
+    const unresolvedJobs = jobs.filter(job => pendingByJob.has(job.id) || !["succeeded", "failed", "cancelled"].includes(job.status));
+    if (unresolvedJobs.length) throw new ProjectDeletionError(`项目仍有 ${unresolvedJobs.length} 条未结束或结果未知的任务，暂时无法删除。请先处理任务记录。`);
+    if (workflow.isProjectActive(projectId) || workflow.hasUnresolvedProject(projectId) || autonomy.isProjectBusy(projectId)
+      || [...pendingNodes].some(key => JSON.parse(key)[0] === projectId)) throw new ProjectDeletionError("项目仍有工作流正在执行或等待核对，暂时无法删除。");
+  }
+  return { ...execution, analyzeShot, draftShotContinuation,
+    assertProjectDeletable,
+    async otherProjectReferences(projectId) {
+      if (!dependencies.jobs.list) throw new Error("当前任务存储不支持日志列表。");
+      const references: string[] = [];
+      JSON.stringify((await dependencies.jobs.list()).filter(job => job.projectId !== projectId), (_key, value) => { if (typeof value === "string") references.push(value); return value; });
+      return [...references, ...await workflow.otherProjectReferences(projectId), ...await autonomy.otherProjectReferences(projectId)];
+    },
+    async deleteProjectHistory(projectId) {
+      await assertProjectDeletable(projectId);
+      await workflow.deleteProjectHistory(projectId);
+      await autonomy.deleteProjectHistory(projectId);
+      await dependencies.jobs.removeProject!(projectId);
+      for (const key of latestNodeJobs.keys()) if (JSON.parse(key)[0] === projectId) latestNodeJobs.delete(key);
+    },
+ async getShotContinuationContext(input) { return getShotContinuationContext(input); },
+    async startAutonomousNode(_input) { throw Error('NODE_AGENT_TASK_LEGACY_ENTRY_RETIRED'); },
+    getAutonomousNode: autonomy.get, listAutonomousNodes: autonomy.list, stopAutonomousNode: autonomy.stop,
+    subscribeWorkflow: workflow.subscribeWorkflow, async startWorkflow(input) {
+      await autonomy.ready();
+      if (autonomy.isProjectBusy(input.project.id)) throw new Error("项目有自主 Agent 正在运行或等待结果核对。");
+      if ([...pendingNodes].some(key => JSON.parse(key)[0] === input.project.id)) return Promise.reject(new Error("该项目仍有正在提交的节点任务。"));
+      return workflow.startWorkflow(input);
+    }, getWorkflow: workflow.getWorkflow, stopWorkflow: workflow.stopWorkflow,
+    async pollJob(id) { await workflow.ready(); return execution.pollJob(id); },
+    async cancelJob(id) { await workflow.ready(); return execution.cancelJob(id); },
+    async submitNode(project, nodeId, acknowledgedUnknownJobId, background) {
+      await autonomy.ready();
+      if (autonomy.isProjectBusy(project.id)) throw new Error("项目有自主 Agent 正在运行或等待结果核对。");
+      await workflow.ready();
+      if (workflow.isProjectActive(project.id)) return Promise.reject(new Error("整图执行期间不能另行提交该项目的节点。"));
+      if (workflow.hasUnresolvedProject(project.id)) throw new Error("该项目存在未结束或结果未知的流程任务，请先查询原任务，不要重复提交。");
+      return execution.submitNode(project, nodeId, acknowledgedUnknownJobId, background);
+    },
+    async resumeNode(id, project, nodeId) {
+      await autonomy.ready();
+      if (autonomy.isProjectBusy(project.id)) throw new Error("自主 Agent 任务请先停止并核对原任务；不能另行重提。");
+      await workflow.ready();
+      if (workflow.isProjectActive(project.id)) return Promise.reject(new Error("整图执行期间请通过流程面板查看任务。"));
+      if (workflow.hasUnresolvedProject(project.id) && !(await dependencies.jobs.load(safeId(id)))?.remoteTaskId) throw new Error("恢复流程中没有可查询的远程任务 ID，禁止自动重新提交，请先核对供应商记录。");
+      return execution.resumeNode(id, project, nodeId);
+    }
+  };
+}

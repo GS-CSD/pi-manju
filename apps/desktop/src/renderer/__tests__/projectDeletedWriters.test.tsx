@@ -1,0 +1,33 @@
+import {act, cleanup, renderHook, waitFor} from '@testing-library/react';
+import {afterEach, expect, it, vi} from 'vitest';
+import {createEmptyVideoProject} from '@jarvis/runtime/videoStudio/browser';
+import {useProjectDatabase, DATABASE_PENDING_KEY} from '../videoStudio/projects/useProjectDatabase';
+import {useProjectPersistence} from '../videoStudio/projects/useProjectPersistence';
+import {markBrowserProjectDeleted} from '../videoStudio/projects/projectDeletionMarker';
+import {saveTimelineHistory} from '../videoStudio/editing/timelineHistory';
+import {saveShotQualityPreference} from '../videoStudio/shotQualityPreferences';
+import type {VideoStudioBridge} from '../../videoStudioBridge';
+const project=()=>createEmptyVideoProject({id:'deleted',title:'Old page',prompt:'test',createdAt:'2026-01-01T00:00:00Z',initialRevisionId:'r'});
+afterEach(()=>{cleanup();localStorage.clear();});
+it('a stale database editor cannot recreate pending recovery data on hide or unload',async()=>{
+  const original=project(), record={project:original,version:1,savedAt:original.updatedAt};
+  const save=vi.fn();
+  const bridge={loadProjectLibrary:async()=>({projects:[record],warnings:[]}),saveStoredProject:save,getStoredProject:async()=>record,removeStoredProject:async()=>{}} as unknown as VideoStudioBridge;
+  const hook=renderHook(({value})=>useProjectDatabase(value,bridge,()=>{}, {suspended:true}),{initialProps:{value:original}});
+  await waitFor(()=>expect(hook.result.current.status).toBe('ready'));
+  hook.rerender({value:{...original,title:'Unsaved late edit'}});
+  markBrowserProjectDeleted(original.id);
+  await act(async()=>{window.dispatchEvent(new Event('pagehide'));expect(await hook.result.current.flush()).toBe(false);});
+  expect(save).not.toHaveBeenCalled();expect(localStorage.getItem(DATABASE_PENDING_KEY)).toBeNull();
+  hook.unmount();expect(localStorage.getItem(DATABASE_PENDING_KEY)).toBeNull();
+});
+it('legacy autosave and timeline/quality writers refuse deleted projects without changing other data',()=>{
+  localStorage.setItem('unrelated','keep');const original=project();markBrowserProjectDeleted(original.id);
+  const hook=renderHook(()=>useProjectPersistence(original));
+  act(()=>expect(hook.result.current.saveNow()).toBe(false));
+  expect(()=>saveTimelineHistory({projectId:original.id,revision:'r',clips:[],redo:[]})).toThrow('已删除');
+  expect(saveShotQualityPreference(localStorage,original.id,'node',{enabled:true})).toBe(false);
+  expect(localStorage.getItem('jarvis.videoStudio.project.v1')).toBeNull();
+  expect(localStorage.getItem('jarvis.videoStudio.projectHistory.v2')).toBeNull();
+  expect(localStorage.getItem('unrelated')).toBe('keep');
+});

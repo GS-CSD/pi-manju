@@ -1,0 +1,21 @@
+.studio-node-results { display: flex; flex-direction: column; gap: 13px; min-width: 0; }
+.studio-node-results > header,.studio-result-asset > header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.studio-node-results > header strong { color: #ddd; font-size: 13px; font-weight: 500; }
+.studio-node-results > header span,.studio-node-results > small { font-size: 10px; color: #909090; }
+.studio-result-asset { display: flex; flex-direction: column; gap: 9px; min-width: 0; padding: 13px; border: 1px solid #444; border-radius: 14px; background: #2b2b2b; }
+.studio-result-asset > header strong { overflow-wrap: anywhere; color: #ddd; font-size: 12px; }
+.studio-result-asset > header > div { display: flex; flex-shrink: 0; gap: 6px; }
+.studio-result-asset > header button { display: flex; align-items: center; gap: 4px; padding: 5px 8px; border: 1px solid #555; border-radius: 7px; color: #ccc; font-size: 11px; background: #333; cursor: pointer; }
+.studio-result-asset > header button:hover:not(:disabled) { border-color: #888; color: #fff; }
+.studio-result-asset button:disabled { opacity: .5; cursor: default; }
+.studio-result-metadata { display: flex; flex-wrap: wrap; gap: 5px; }
+.studio-result-metadata > span { padding: 3px 6px; border-radius: 5px; background: #363636; color: #a5a5a5; font-size: 10px; overflow-wrap: anywhere; }
+.studio-node-composer .studio-result-asset pre { max-height: 340px; margin: 0; padding: 12px; border-radius: 8px; background: #232323; color: #ddd; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; font-size: 12px; line-height: 1.9; scrollbar-width: thin; }
+.studio-result-asset :is(video,audio) { display: block; width: 100%; max-height: 320px; border-radius: 9px; }
+.studio-result-asset .studio-image-result { margin: 0; }
+.studio-result-asset .studio-image-result > header { display: none; }
+.studio-result-asset > small { color: #b8c7b8; font-size: 11px; }
+.studio-result-asset > p,.studio-node-results > p { margin: 0; color: #aaa; font-size: 12px; line-height: 1.6; }
+.studio-result-asset > [role=alert],.studio-node-results > [role=alert],.studio-node-results > .studio-results-stale { color: #dfb8a2; }
+.studio-result-file { display: flex; align-items: center; gap: 9px; padding: 12px 0; }
+@media (max-width: 600px) { .studio-result-asset { padding: 9px; } .studio-result-asset > header { align-items: flex-start; flex-wrap: wrap; } }

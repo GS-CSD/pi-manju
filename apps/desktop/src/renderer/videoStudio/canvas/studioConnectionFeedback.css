@@ -1,0 +1,128 @@
+/* Import after the existing canvas styles. Feedback is decorative: React Flow
+   retains Handle positions, hit testing and connection validation. */
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle,
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle:is(.is-connected,.has-direct-input) {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle::after {
+  transition: background-color 140ms ease, border-color 140ms ease,
+    box-shadow 140ms ease, opacity 140ms ease;
+}
+/* Keep the existing inner mark's inset and the SDK's top/transform untouched. */
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle.can-connect::after {
+  border-color: #ddd;
+  border-style: solid;
+  background: #858585;
+  box-shadow: 0 0 0 2px #ffffff24;
+  opacity: 1;
+}
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle.cannot-connect::after {
+  border-color: #999;
+  background: #484848;
+  box-shadow: none;
+  opacity: .55;
+}
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle.is-connection-origin::after {
+  border-color: #fff;
+  border-style: solid;
+  background: #eee;
+  box-shadow: 0 0 0 2px #202020, 0 0 0 4px #ddd;
+  opacity: 1;
+}
+/* Labels must beat the card hover/selected rules and inherited small span text. */
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle:is(.is-connection-origin,.can-connect) .studio-port-label {
+  opacity: 1;
+  color: #eee;
+  background: #252525;
+  border: 1px solid #858585;
+  font-size: 11px;
+  line-height: 16px;
+}
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle.is-connection-origin .studio-port-label {
+  border-color: #ddd;
+}
+/* The SDK's hovered target, not every compatible port, gets the strongest ring.
+   A dashed invalid target differs in shape as well as contrast; never disable it. */
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle.connectingto.valid::after {
+  border-color: #fff;
+  border-style: solid;
+  background: #eee;
+  box-shadow: 0 0 0 2px #202020, 0 0 0 4px #eee;
+  opacity: 1;
+}
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle.connectingto:not(.valid)::after {
+  border-color: #bbb;
+  border-style: dashed;
+  background: #484848;
+  box-shadow: 0 0 0 2px #ffffff18;
+  opacity: .8;
+}
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle.connectingto .studio-port-label {
+  opacity: 1;
+  font-size: 11px;
+  line-height: 16px;
+  color: #ddd;
+  background: #252525;
+  border: 1px dashed #999;
+}
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle.connectingto.valid .studio-port-label {
+  color: #fff;
+  border: 1px solid #eee;
+}
+.canvas-first.is-node-editing .studio-flow-node .studio-port-hint {
+  padding-left: 5px; border-left: 1px solid #777; color: #ddd;
+  font-size: 10px; font-style: normal; font-weight: 500; white-space: nowrap;
+}
+/* Put temporary labels inside their own cards: the raised origin node must not
+   cover the candidate's label in a narrow gap between nodes. */
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle-left:is(.is-connection-origin,.can-connect,.connectingto) .studio-port-label { left: 21px; right: auto; }
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle-right:is(.is-connection-origin,.can-connect,.connectingto) .studio-port-label { right: 21px; left: auto; }
+/* Announce instructions without adding another overlay over ports or tools.
+   Sighted users get the inline 起点/可连 badges and the existing tooltips. */
+.canvas-first.is-node-editing .studio-flow-node > span.studio-connection-help {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  border: 0; pointer-events: none;
+}
+.canvas-first.is-node-editing .studio-flow-edge .react-flow__edge-path {
+  transition: stroke 140ms ease, stroke-opacity 140ms ease, opacity 140ms ease;
+}
+.canvas-first.is-node-editing .studio-flow-edge:is(:hover,:focus-visible) .react-flow__edge-path {
+  stroke: #ddd;
+  stroke-width: 2.4;
+  stroke-opacity: 1;
+  opacity: 1;
+}
+.canvas-first.is-node-editing .studio-flow-edge.is-failed:is(:hover,:focus-visible) .react-flow__edge-path { stroke: #c18b74; }
+.canvas-first.is-node-editing .studio-flow-edge .react-flow__edge-textwrapper { opacity: 0; pointer-events: none; transition: opacity 140ms ease; }
+.canvas-first.is-node-editing .studio-flow-edge:is(:hover,:focus-visible,:focus-within) .react-flow__edge-textwrapper { opacity: 1; }
+.canvas-first.is-node-editing .studio-flow-edge .react-flow__edge-text {
+  fill: #ccc;
+  font-size: 11px;
+}
+.canvas-first.is-node-editing .studio-flow-edge .react-flow__edge-textbg {
+  fill: #252525;
+  fill-opacity: .96;
+}
+.canvas-first.is-node-editing .studio-flow-edge:is(:hover,:focus-visible) .react-flow__edge-text {
+  fill: #fff;
+}
+.canvas-first.is-node-editing .studio-flow-edge:is(:hover,:focus-visible) .react-flow__edge-textbg {
+  fill: #202020;
+  fill-opacity: 1;
+  stroke: #858585;
+  stroke-width: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .canvas-first.is-node-editing .studio-flow-node .react-flow__handle,
+  .canvas-first.is-node-editing .studio-flow-node .react-flow__handle::after,
+  .canvas-first.is-node-editing .studio-flow-node .studio-port-label,
+  .canvas-first.is-node-editing .studio-flow-edge .react-flow__edge-path,
+  .canvas-first.is-node-editing .studio-flow-edge .react-flow__edge-textwrapper {
+    transition: none !important;
+  }
+}

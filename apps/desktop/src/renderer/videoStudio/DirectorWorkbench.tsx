@@ -1,0 +1,41 @@
+import { useEffect, useRef, useState } from "react";
+import { buildDirectorProposal, directorMethods, directorShotSchema, type DirectorShot, type ProjectPatchProposal, type VideoProject } from "@jarvis/runtime/videoStudio/browser";
+import "./studioDelivery.css";
+const emptyShot = (): DirectorShot => ({title:"镜头 1",duration:5,framing:"中景",action:"",camera:"固定机位",sound:"",characters:"",scene:"",referenceAssetIds:[]});
+export function DirectorWorkbench({project,disabled,close,apply}: {project:VideoProject;disabled:boolean;close():void;apply(proposal:ProjectPatchProposal):void}) {
+  const panel=useRef<HTMLElement>(null);
+  useEffect(()=>{const previous=document.activeElement as HTMLElement|null;panel.current?.querySelector<HTMLButtonElement>('button')?.focus();return()=>previous?.focus()},[]);
+  const [method,setMethod]=useState<string>(directorMethods[0].guidance),[shots,setShots]=useState<DirectorShot[]>([emptyShot()]),[targets,setTargets]=useState<string[]|undefined>(),[proposal,setProposal]=useState<ProjectPatchProposal>(),[error,setError]=useState("");
+  const candidates=project.graph.nodes.filter(n=>n.capabilityId==="video.generate"),images=Object.values(project.assetIndex).filter(a=>a.kind==="image"),sources=Object.values(project.assetIndex).filter(a=>["video","audio"].includes(a.kind));
+  const [chosen,setChosen]=useState<string[]>([]);
+  const change=(index:number,patch:Partial<DirectorShot>)=>{setShots(current=>current.map((s,i)=>i===index?{...s,...patch}:s));setProposal(undefined);setError("")};
+  function loadSelected(){try{if(!chosen.length||chosen.length>24)throw Error("请选择1–24个视频节点。");const selected=chosen.map(id=>candidates.find(n=>n.id===id)!);if(selected.some(n=>n.jobId||["running","queued","submitting"].includes(n.status)))throw Error("选择中包含待核对任务，请先核对原任务。");
+    setShots(selected.map(n=>{const saved=directorShotSchema.safeParse(n.params.directorShot);return saved.success?saved.data:{...emptyShot(),title:n.title,duration:Number(n.params.duration??5),action:String(n.params.prompt??""),referenceAssetIds:(n.inputs.image??[]).filter(b=>b.kind==="asset").map(b=>b.assetId)} }));setTargets([...chosen]);setProposal(undefined);setError("");}catch(e){setError(e instanceof Error?e.message:"读取失败")}}
+  return <div className="studio-delivery-backdrop"><section ref={panel} className="studio-delivery-dialog" role="dialog" aria-modal="true" aria-label="导演工作台" onKeyDown={e=>{if(e.key==="Escape"){e.stopPropagation();close()}if(e.key==="Tab"){const items=[...panel.current!.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),summary')].filter(el=>el.getClientRects().length&&!el.closest('fieldset[disabled]'));const first=items[0],last=items[items.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus()}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus()}}}}>
+    <header><div><strong>导演工作台 · 镜头计划</strong><p>模板和规则整理，不是AI分析结果；应用草案不会生成素材。</p></div><button type="button" aria-label="关闭导演工作台" onClick={close}>×</button></header>
+    <fieldset disabled={disabled}>
+    <label>创作方法<select aria-label="导演方法模板" onChange={e=>{setMethod(directorMethods.find(m=>m.id===e.target.value)!.guidance);setProposal(undefined)}}>{directorMethods.map(m=><option key={m.id} value={m.id}>{m.title}</option>)}</select></label>
+    <label>方法说明<textarea aria-label="导演方法说明" maxLength={4000} value={method} onChange={e=>{setMethod(e.target.value);setProposal(undefined)}} style={{width:"100%",minHeight:80}} /></label>
+    <section><h3>整理已有视频节点（可选）</h3><p>仅修改明确选择的节点；已有任务的节点禁止整理，避免覆盖执行事实。下游仍按原链路失效。</p>
+      {candidates.map(n=><label key={n.id} style={{display:"block"}}><input type="checkbox" aria-label={`选择镜头 ${n.title}`} checked={chosen.includes(n.id)} onChange={e=>{setChosen(ids=>e.target.checked?[...ids,n.id]:ids.filter(id=>id!==n.id));setProposal(undefined)}} />{n.title}{n.jobId?"（先核对任务）":""}</label>)}
+      <button type="button" onClick={loadSelected}>载入选中镜头</button><button type="button" onClick={()=>{setTargets(undefined);setShots([emptyShot()]);setProposal(undefined)}}>改为新增镜头草案</button>
+    </section>
+    <p>{targets?`整理模式：${targets.length} 个已载入节点（更改选择后须重新载入）`:`新增模式：${shots.length} 镜`}。角色、声音和运镜字段是创作意图，不代表模型必然实现。</p>
+    {shots.map((s,index)=><section key={`${targets?.[index]??index}`} style={{borderTop:"1px solid #444",paddingTop:12}}><h3>镜头 {index+1}</h3>
+      <label>镜头名称<input aria-label={`镜头${index+1}名称`} value={s.title} maxLength={200} onChange={e=>change(index,{title:e.target.value})} /></label>
+      <label>时长（2–15秒）<input aria-label={`镜头${index+1}时长`} type="number" min={2} max={15} value={s.duration} onChange={e=>change(index,{duration:Number(e.target.value)})} /></label>
+      {([['framing','景别/构图'],['action','画面/动作'],['camera','运镜'],['characters','角色一致性'],['scene','场景一致性'],['sound','声音意图']] as const).map(([key,label])=><label key={key} style={{display:"block"}}>{label}<textarea aria-label={`镜头${index+1}${label}`} value={s[key]} maxLength={key==="action"?4000:2000} style={{width:"100%",minHeight:key==="action"?80:44}} onChange={e=>change(index,{[key]:e.target.value})} /></label>)}
+      <details><summary>本项目参考图与来源时间戳</summary><p>显式勾选图片将替换该节点直接绑定的image输入，不移除原连线；未勾选不改原输入。来源时间戳为人工标注，不是自动拉片/ASR。</p>
+        {images.map(a=><label key={a.id} style={{display:"block"}}><input type="checkbox" aria-label={`镜头${index+1}参考 ${a.name}`} checked={s.referenceAssetIds.includes(a.id)} onChange={e=>change(index,{referenceAssetIds:e.target.checked?[...s.referenceAssetIds,a.id]:s.referenceAssetIds.filter(id=>id!==a.id)})} />{a.name}</label>)}
+        <label>标注来源<select aria-label={`镜头${index+1}标注来源`} value={s.sourceAssetId??""} onChange={e=>change(index,e.target.value?{sourceAssetId:e.target.value,sourceIn:0,sourceOut:Math.min(1,project.assetIndex[e.target.value].durationSeconds??1)}:{sourceAssetId:undefined,sourceIn:undefined,sourceOut:undefined})}><option value="">无来源标注</option>{sources.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+        {s.sourceAssetId&&<><label>来源起点<input aria-label={`镜头${index+1}来源起点`} type="number" min={0} step="0.001" value={s.sourceIn??0} onChange={e=>change(index,{sourceIn:Number(e.target.value)})} /></label><label>来源终点<input aria-label={`镜头${index+1}来源终点`} type="number" min={0} step="0.001" value={s.sourceOut??1} onChange={e=>change(index,{sourceOut:Number(e.target.value)})} /></label></>}
+      </details>
+      {!targets&&shots.length>1&&<button type="button" aria-label={`删除镜头${index+1}`} onClick={()=>{setShots(v=>v.filter((_,i)=>i!==index));setProposal(undefined)}}>删除本镜</button>}
+    </section>)}
+    {!targets&&<button type="button" disabled={shots.length>=24} onClick={()=>{setShots(v=>[...v,{...emptyShot(),title:`镜头 ${v.length+1}`}]);setProposal(undefined)}}>添加镜头</button>}
+    <button type="button" onClick={()=>{try{if(targets&&JSON.stringify(chosen)!==JSON.stringify(targets))throw Error("选择范围已改变，请重新载入镜头。");setProposal(buildDirectorProposal(project,{method,shots,targetNodeIds:targets,prefix:`director_${crypto.randomUUID()}`}));setError("")}catch(e){setProposal(undefined);setError(e instanceof Error?e.message:"草案校验失败")}}}>生成差异预览（不调用模型）</button>
+    {proposal&&<section aria-label="导演草案差异"><h3>待审阅草案</h3><p>项目 {project.title} · 基线 {proposal.baseRevision} · {proposal.operations.length} 项操作。若画布变化请重新预览。</p>{proposal.operations.filter(op=>op.type==="setNodeParams"||op.type==="addNode").map((op,index)=>{const params=op.type==="addNode"?op.node.params:op.type==="setNodeParams"?op.params:{};return <details key={index}><summary>{shots[index].title} · {op.type==="addNode"?"新增待批准节点":"修改载入节点"}</summary>{targets&&<pre style={{whiteSpace:"pre-wrap"}}>原提示词：{String(project.graph.nodes.find(n=>n.id===targets[index])?.params.prompt??"")}</pre>}<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>新提示词：{String(params.prompt??"")}</pre></details>})}<p>这里只批准画布配置；执行范围仍由原节点/工作流审批决定，不授予批量付费执行权限。</p><button type="button" disabled={proposal.baseRevision!==project.headRevision} onClick={()=>apply(proposal)}>确认应用导演草案（不生成）</button></section>}
+    </fieldset>{error&&<p role="alert">{error}</p>}
+    <small>自动拉片、ASR、角色像素编辑、3D搭场景、深度参考和片段重拍尚未在此面板接入真实后端；不会输出伪造分析。</small>
+  </section></div>;
+}

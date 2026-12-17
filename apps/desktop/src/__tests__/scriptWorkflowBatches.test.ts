@@ -1,0 +1,19 @@
+import{describe,it,expect}from'vitest';import{createEmptyVideoProject}from'@jarvis/runtime/videoStudio/browser';import{scriptSource}from'../scriptAnalysis';import{buildScriptWorkflow}from'../scriptWorkflow';
+describe('script workflow batches',()=>{function setup(text:string){const p=createEmptyVideoProject({id:'qa',title:'QA',prompt:'QA',createdAt:'2026-11-01T00:00:00Z',initialRevisionId:'r'});p.graph.nodes=[{id:'s',title:'Script',capabilityId:'script.write',capabilityVersion:'1',position:{x:0,y:0},inputs:{},params:{prompt:text},status:'draft',approval:'required',outputAssetIds:[]}];return p}function analysis(p:any,start:number,end:number,scope='partial'){return{sourceHash:scriptSource(p,'s','s').hash,scope,coveredLineStart:start,coveredLineEnd:end,scenes:[],characters:[],dialogue:[],actions:[],continuityIssues:[],shotSuggestions:[],questions:[]}}it('accepts source over old size limit and compiles only selected range without embedding remainder',()=>{const p=setup('前文\n'+('正文内容'.repeat(40000))+'\n结尾');expect(scriptSource(p,'s','s').lines).toHaveLength(3);const plan={analysis:analysis(p,3,3),shots:[{title:'End',description:'结尾',dialogue:'',duration:3,lineStart:3,lineEnd:3,quote:'结尾'}],musicPrompt:''};const result=buildScriptWorkflow(p,'s','s',plan,'规划');expect(result.summary).toContain('非全剧完成');expect(JSON.stringify(result)).not.toContain('正文内容'.repeat(20));expect(result.missingInputs?.join('')).toContain('其余范围仍待规划');expect(()=>buildScriptWorkflow(p,'s','s',{...plan,shots:[{...plan.shots[0],lineStart:1,lineEnd:1,quote:'前文'}]},'规划')).toThrow()});it('requires explicit batching when one graph exceeds the tool response byte budget',()=>{const p=setup('原文');const shots=Array.from({length:13},(_,i)=>({title:'镜'+i,description:'原文',dialogue:'',duration:2,lineStart:1,lineEnd:1,quote:'原文'}));expect(()=>buildScriptWorkflow(p,'s','s',{analysis:analysis(p,1,1,'full'),shots,musicPrompt:''},'规划')).toThrow('整体草案超过当前工具返回上限')})});
+
+it('reuses the project editing node for later script batches and keeps preview inside that node', async()=>{
+ const {applyProjectPatch,createVideoStudioCapabilityRegistry}=await import('@jarvis/runtime/videoStudio/browser');
+ const p=createEmptyVideoProject({id:'batch_edit',title:'QA',prompt:'QA',createdAt:'2026-11-12T00:00:00Z',initialRevisionId:'r'});
+ p.graph.nodes=[{id:'source',title:'Script',capabilityId:'script.write',capabilityVersion:'1',position:{x:0,y:0},inputs:{},params:{prompt:'开场\n结束'},status:'draft',approval:'required',outputAssetIds:[]}];
+ const hash=scriptSource(p,'source','source').hash;
+ const plan=(line:number,quote:string)=>({analysis:{sourceHash:hash,scope:'partial',coveredLineStart:line,coveredLineEnd:line,scenes:[],characters:[],dialogue:[],actions:[],continuityIssues:[],shotSuggestions:[],questions:[]},shots:[{title:quote,description:quote,dialogue:'',duration:3,lineStart:line,lineEnd:line,quote}],musicPrompt:''});
+ const first=buildScriptWorkflow(p,'source','source',plan(1,'开场'),'规划');
+ const current=applyProjectPatch(p,first,createVideoStudioCapabilityRegistry().asValidationMap(),{revisionId:'batch1',now:p.updatedAt}).project;
+ const editing=current.graph.nodes.find(n=>n.capabilityId==='timeline.compose')!;
+ const second=buildScriptWorkflow(current,'source','source',plan(2,'结束'),'继续规划');
+ expect(second.operations.some(o=>o.type==='addNode'&&['timeline.compose','preview.local'].includes(o.node.capabilityId))).toBe(false);
+ expect(second.operations.some(o=>o.type==='connectPorts'&&o.edge.targetNodeId===editing.id)).toBe(true);
+ const next=applyProjectPatch(current,second,createVideoStudioCapabilityRegistry().asValidationMap(),{revisionId:'batch2',now:p.updatedAt}).project;
+ expect(next.graph.nodes.filter(n=>n.capabilityId==='timeline.compose')).toHaveLength(1);
+ expect(next.graph.edges.filter(e=>e.targetNodeId===editing.id)).toHaveLength(2);
+});

@@ -1,0 +1,155 @@
+/* Preview cards and a shared bottom composer follow the reference's two-level layout. */
+.canvas-first.is-node-editing { --node-composer-height: clamp(300px, 35vh, 370px); }
+.canvas-first.is-node-editing .studio-canvas-shell { background: radial-gradient(#ffffff12 .8px, transparent .8px) 0 0 / 20px 20px, #191919; }
+/* React Flow sets height:100% inline; reserve an actual stage above the composer. */
+.canvas-first.is-node-editing.has-node-composer .studio-canvas-shell > .react-flow { height: calc(100% - var(--node-composer-height) - 36px) !important; }
+.canvas-first.is-node-editing.has-node-composer .studio-canvas-bottom { bottom: calc(var(--node-composer-height) + 30px); gap: 5px; }
+.has-node-composer .studio-floating-dock { --dock-control-width:30px; --dock-control-height:30px; padding: 4px; border-color: #ffffff0c; background: #232323e8; box-shadow: none; }
+.has-node-composer .studio-canvas-statusbar { background: #191919d9; border-radius: 9px; }
+.canvas-first.is-node-editing .studio-flow-node { position: relative; padding: 0; overflow: visible; background: #202020; border: 1px solid #555; border-radius: 20px; box-shadow: 0 6px 24px #0002; }
+.canvas-first.is-node-editing .studio-flow-node.selected { border-color: #d0d0d0; box-shadow: 0 0 0 .5px #d0d0d0; }
+.canvas-first.is-node-editing .studio-flow-node > .studio-node-body { display: none; }
+.canvas-first.is-node-editing .studio-flow-node.node-kind-video { width: 360px; }
+.canvas-first.is-node-editing .studio-flow-node.node-kind-audio,.canvas-first.is-node-editing .studio-flow-node.node-kind-music { width: 340px; }
+.canvas-first.is-node-editing .studio-flow-node :is(.studio-note-sheet,.studio-script-sheet,.studio-storyboard-sheet,.studio-mini-edit,.studio-sound-sheet,.studio-media-sheet,.studio-scene-sheet) { margin: 0; border: 0; border-radius: 20px; background: #202020; overflow: hidden; }
+.canvas-first.is-node-editing .studio-flow-node :is(.studio-note-sheet,.studio-script-sheet,.studio-storyboard-sheet,.studio-mini-edit) { min-height: 240px; padding: 18px; }
+.canvas-first.is-node-editing .studio-flow-node .studio-media-stage { margin: 0; border: 0; border-radius: 20px; background: #202020; min-height: 235px; }
+.canvas-first.is-node-editing .studio-flow-node .studio-media-sheet.is-image .studio-media-stage { aspect-ratio: 1; }
+.canvas-first.is-node-editing .studio-flow-node .studio-media-sheet.is-video .studio-media-stage { aspect-ratio: 16 / 10; border-radius: 20px; }
+.canvas-first.is-node-editing .studio-flow-node .studio-media-empty { padding: 24px; gap: 16px; color: #484848; }
+.canvas-first.is-node-editing .studio-flow-node .studio-media-empty > svg { width: 34px; height: 34px; }
+.canvas-first.is-node-editing .studio-flow-node .studio-media-empty strong { font-size: 12px; font-weight: 400; color: #969696; }
+.canvas-first.is-node-editing .studio-flow-node .studio-media-empty small { font-size: 10px; color: #5e5e5e; }
+.canvas-first.is-node-editing .studio-flow-node .studio-sound-sheet { min-height: 330px; padding: 0 18px; display: flex; flex-direction: column; justify-content: center; }
+.canvas-first.is-node-editing .studio-flow-node .studio-sound-heading { display: none; }
+.canvas-first.is-node-editing .studio-flow-node .studio-sound-placeholder { min-height: 310px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 13px; padding: 20px 0; }
+.canvas-first.is-node-editing .studio-flow-node .studio-sound-placeholder > svg { color: #474747; }
+.canvas-first.is-node-editing .studio-flow-node .studio-sound-placeholder strong { font-size: 12px; font-weight: 400; color: #999; }
+.canvas-first.is-node-editing .studio-flow-node .studio-sound-placeholder :is(span,small) { color: #626262; font-size: 10px; }
+.canvas-first.is-node-editing .studio-flow-node :is(.studio-media-sheet,.studio-sound-sheet) > p,.canvas-first.is-node-editing .studio-flow-node .studio-node-chips { display: none; }
+.canvas-first.is-node-editing .studio-flow-node .studio-first-frame-caption { padding: 0 12px 8px; color: #a5a5a5; }
+.canvas-first.is-node-editing .studio-flow-node .studio-profile-sheet { min-height: 245px; padding-top: 14px; }
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle { width: 7px; height: 7px; border-width: 1px; background: #484848; border-color: #8b8b8b; }
+.canvas-first.is-node-editing .studio-flow-node .react-flow__handle.is-connected { background: #c8c8c8; border-color: #ddd; }
+.canvas-first.is-node-editing .studio-port-label { opacity: 0; transition: opacity .15s; font-size: 9px; }
+.canvas-first.is-node-editing .studio-flow-node:hover .studio-port-label,.canvas-first.is-node-editing .studio-flow-node:focus-within .studio-port-label { opacity: 1; }
+
+.canvas-first.is-node-editing .studio-flow-edge .react-flow__edge-path { stroke: #828282; }
+/* Bottom composer remains outside the canvas transform. */
+.canvas-first.is-node-editing .studio-node-inspector.studio-node-composer { position: absolute; inset: auto 16px 16px; margin: 0 auto; display: grid; grid-template-columns: 112px minmax(0,1fr); gap: 7px; width: min(1180px,calc(100% - 48px)); max-width: none; height: var(--node-composer-height); max-height: none; padding: 0; border: 0; border-radius: 0; background: transparent; overflow: visible; box-shadow: none; z-index: 7; }
+.canvas-first.is-node-editing .studio-node-inspector.studio-node-composer.is-expanded { height: calc(100% - 40px); }
+.studio-node-composer > .studio-composer-rail { display: flex; flex-direction: column; min-width: 0; border: 1px solid #ffffff04; border-radius: 20px; padding: 13px 10px; background: #252525; }
+/* Expanded editors own the stage; covered canvas controls must not show through or receive focus. */
+.studio-canvas-shell:has(> .studio-node-composer.is-expanded) > .studio-canvas-bottom { visibility: hidden; pointer-events: none; }
+.studio-node-composer .studio-inspector-tabs { flex: 1; display: flex; flex-direction: column; justify-content: flex-start; gap: 5px; padding: 0; border: 0; background: transparent; }
+.studio-node-composer .studio-inspector-tabs > button { flex: 0 0 auto; display: flex; justify-content: flex-start; align-items: center; gap: 9px; width: 100%; min-height: 42px; padding: 10px; border: 0; border-radius: 12px; color: #aaa; font-size: 12px; text-align: left; }
+.studio-node-composer .studio-inspector-tabs > button > span { color: inherit; font: inherit; }
+.studio-node-composer :is(button,summary,textarea,select,input):focus-visible { outline: 2px solid #d0d0d0; outline-offset: 2px; }
+.studio-node-composer .studio-inspector-tabs > button > :is(svg,.studio-node-icon) { flex-shrink: 0; }
+.studio-node-composer .studio-inspector-tabs > button[aria-selected=true] { background: #484848; border: 0; color: #f1f1f1; }
+.studio-node-composer .studio-inspector-tabs > button:hover { color: #eee; }
+.studio-node-composer .studio-composer-save { padding: 8px 0; color: #999; font-size: 11px; text-align: center; }
+.studio-node-composer > .studio-composer-main { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 12px 15px; border: 1px solid #ffffff12; border-radius: 20px; background: #262626; box-shadow: 0 10px 40px #0002; }
+.studio-node-composer .studio-composer-heading { display: flex; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 12px; min-height: 38px; }
+.studio-node-composer .studio-composer-heading .studio-composer-title { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.studio-node-composer .studio-composer-heading strong { display: block; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; font-weight: 600; color: #eee; }
+.studio-node-composer .studio-composer-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.studio-node-composer .studio-composer-meta > span { color: #aaa; font-size: 11px; }
+.studio-node-composer .studio-composer-model :is(label,small) { color: #aaa; font-size: 11px; }
+.studio-node-composer .studio-composer-heading .studio-node-status { padding: 0; background: transparent; font-size: 11px; color: #aaa; }
+.studio-node-composer .studio-inspector-tools { display: flex; flex-shrink: 0; gap: 3px; }
+.studio-node-composer .studio-inspector-tools button { display: inline-grid; place-items: center; width: 30px; height: 30px; min-height: 30px; padding: 0; border-radius: 8px; color: #aaa; }
+.studio-node-composer .studio-inspector-tools button:hover:not(:disabled) { background: #3c3c3c; color: #eee; }
+.studio-node-composer .studio-composer-content { display: flex; flex: 1; flex-direction: column; gap: 9px; min-height: 0; }
+.studio-node-composer .studio-composer-controls { display: grid; flex-shrink: 0; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 6px; }
+.studio-node-composer .studio-control-pill { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 60px; margin: 0; padding: 9px 12px; border: 0; border-radius: 20px; background: #393939; box-sizing: border-box; }
+.studio-node-composer .studio-control-pill .studio-control-icon { width: 35px; height: 35px; flex: 0 0 35px; display: grid; place-items: center; color: #f8f8f8; border: 1px solid #eee6; border-radius: 50%; background: radial-gradient(ellipse at 30% 20%,#f2f2f2 0%,#9e9e9e 40%,#747474 64%,#cecece 100%); box-shadow: inset 0 0 10px #fff3; }
+.studio-node-composer .studio-control-pill > span:last-child { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.studio-node-composer .studio-control-pill small { color: #969696; font-size: 10px; }
+.studio-node-composer .studio-control-pill :is(select,input,b) { width: 100%; max-width: 100%; min-width: 0; padding: 0; margin: 0; border: 0; border-radius: 0; outline-offset: 4px; background: transparent; color: #efefef; font-size: 14px; font-weight: 400; line-height: 1.5; height: 22px; }
+.studio-node-composer .studio-control-pill select { cursor: pointer; }
+.studio-node-composer .studio-control-pill select option { background: #303030; color: #eee; }
+.studio-node-composer .studio-control-pill input::placeholder { color: #c1c1c1; font-size: 12px; }
+.studio-node-composer .studio-control-number { display: flex; align-items: center; gap: 3px; }
+.studio-node-composer .studio-control-number input { width: 47px; }
+.studio-node-composer .studio-control-number i { color: #c3c3c3; font-size: 11px; font-style: normal; white-space: nowrap; }
+.studio-node-composer .studio-composer-writing-hint { grid-column: 1/-1; padding: 8px 0; color: #858585; font-size: 11px; }
+.studio-node-composer .studio-composer-references { position: relative; display: flex; flex-shrink: 0; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 26px; }
+.studio-node-composer .studio-composer-references :is(summary,.studio-composer-reference-link) { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 5px 9px; list-style: none; border: 0; border-radius: 9px; color: #aaa; background: #323232; cursor: pointer; font-size: 11px; }
+.studio-node-composer .studio-composer-reference-hint { display: flex; align-items: center; gap: 6px; color: #777; font-size: 10px; }
+.studio-node-composer .studio-composer-prompt { box-sizing: border-box; display: flex; flex: 1; min-height: 72px; padding: 10px 12px; border: 1px solid #ffffff14; border-radius: 12px; background: #222; overflow: auto; scrollbar-width: thin; }
+.studio-node-composer .studio-composer-prompt .studio-node-editor { display: flex; flex-direction: column; width: 100%; flex: 1; margin: 0; gap: 0; }
+.studio-node-composer .studio-composer-prompt .studio-node-editor > :is(span,small) { display: none; }
+.studio-node-composer .studio-composer-prompt .studio-node-editor textarea { box-sizing: border-box; width: 100%; min-height: 65px; height: 100%; flex: 1; margin: 0; padding: 5px 1px; border: 0; border-radius: 0; resize: none; background: transparent; box-shadow: none; color: #ddd; font-size: 14px; line-height: 1.8; scrollbar-width: thin; }
+.studio-node-composer .studio-composer-prompt .studio-node-editor textarea::placeholder { color: #626262; }
+.studio-node-composer .studio-composer-prompt .studio-shot-editor { width: 100%; margin: 0; overflow: auto; }
+.studio-node-composer .studio-composer-bottom { position: relative; display: flex; flex-shrink: 0; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; min-height: 40px; padding: 8px 10px; border: 1px solid #ffffff10; border-radius: 12px; background: #2e2e2e; overflow: visible; }
+.studio-node-composer .studio-composer-model { display: flex; flex: 1 1 150px; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-width: 0; }
+.studio-node-composer .studio-composer-model > * { min-width: 0; max-width: 100%; }
+.studio-node-composer .studio-composer-results { display: flex; align-items: center; gap: 4px; padding: 5px 7px; border: 1px solid #444; border-radius: 7px; color: #bbb; font-size: 11px; white-space: nowrap; }
+.studio-node-composer .studio-composer-execute { min-width: 0; max-width: 100%; margin-left: auto; }
+.studio-node-composer .studio-composer-execution { position: static; display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; padding: 0; margin: 0; border: 0; }
+.studio-node-composer .studio-composer-execution > strong { display: none; }
+.studio-node-composer .studio-composer-execution > .studio-composer-execution-hint { flex: 1 0 100%; min-width: 0; color: #aaa; font-size: 11px; line-height: 1.5; text-align: right; overflow-wrap: anywhere; }
+.studio-node-composer .studio-composer-execution > span { display: none; }
+.studio-node-composer .studio-composer-execution > div { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; padding: 0; margin: 0; }
+.studio-node-composer .studio-composer-execution > div > span { max-width: 100%; color: #bbb; font-size: 11px; overflow-wrap: anywhere; }
+.studio-node-composer .studio-composer-execution > p { max-width: 290px; max-height: 45px; margin: 0; overflow: auto; color: #dfab9e; font-size: 11px; }
+.studio-node-composer .studio-composer-execution .studio-composer-run { width: 40px; height: 40px; min-height: 40px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 14px; background: #d0d0d0; color: #202020; }
+.studio-node-composer .studio-composer-run:disabled { background: #777; color: #242424; opacity: .8; }
+.studio-node-composer .studio-composer-run > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.studio-node-composer .studio-composer-settings { position: absolute; bottom: calc(100% + 12px); left: 0; right: 0; z-index: 10; }
+.studio-node-composer .studio-composer-settings > summary { display: none; }
+.studio-node-composer .studio-composer-settings:not([open]) > div { display: none; }
+.studio-node-composer .studio-composer-settings-body { min-width: 0; max-height: min(58vh,510px); overflow: auto; padding: 18px; border: 1px solid #4c4c4c; border-radius: 18px; background: #242424; box-shadow: 0 12px 35px #0008; scrollbar-width: thin; }
+.studio-node-composer .studio-composer-settings-body > * { max-width: 100%; }
+.studio-node-composer .studio-composer-secondary { flex: 1; min-height: 0; overflow: auto; padding: 12px; border: 1px solid #ffffff14; border-radius: 12px; background: #222; scrollbar-width: thin; }
+.studio-node-composer .studio-composer-secondary .studio-node-connections { gap: 14px; }
+.studio-node-composer .studio-node-model-empty { font-size: 11px; }
+@media (max-width: 800px) {
+  .canvas-first.is-node-editing .studio-node-inspector.studio-node-composer { grid-template-columns: 112px minmax(0,1fr); }
+  .studio-node-composer .studio-control-pill { gap: 6px; padding-inline: 9px; }
+  .studio-node-composer .studio-control-pill .studio-control-icon { width: 28px; height: 28px; flex-basis: 28px; }
+  .studio-node-composer .studio-control-pill :is(select,input,b) { font-size: 12px; }
+  .has-node-composer .studio-canvas-statusbar { display: none; }
+}
+@media (max-width: 600px) {
+  .canvas-first.is-node-editing { --node-composer-height: clamp(340px, 52vh, 400px); }
+  .canvas-first.is-node-editing .studio-node-inspector.studio-node-composer { inset: auto 8px 8px; width: calc(100% - 16px); grid-template-columns: 56px minmax(0,1fr); gap: 6px; }
+  .studio-node-composer > .studio-composer-rail { padding: 12px 4px; border-radius: 20px; }
+  .studio-node-composer .studio-composer-save { display: none; }
+  .studio-node-composer .studio-inspector-tabs > button { flex-direction: column; justify-content: center; gap: 3px; min-height: 52px; padding: 6px 2px; font-size: 11px; }
+  .studio-node-composer > .studio-composer-main { padding: 10px; border-radius: 20px; gap: 8px; }
+  .studio-node-composer .studio-composer-heading { flex-wrap: wrap; gap: 5px; }
+  .studio-node-composer .studio-composer-heading .studio-composer-title { flex-basis: 100%; }
+  .studio-node-composer .studio-inspector-tools { margin-left: auto; }
+  .studio-node-composer .studio-composer-controls { grid-template-columns: repeat(auto-fit,minmax(90px,1fr)); }
+  .studio-node-composer .studio-composer-prompt { padding: 8px; }
+  .studio-node-composer .studio-composer-secondary { padding: 10px; }
+  .studio-node-composer .studio-composer-bottom { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 8px; padding: 6px 8px; }
+  .studio-node-composer .studio-composer-execute { max-width: 90px; }
+  .studio-node-composer .studio-composer-bottom:has(> .studio-composer-execute:empty),
+  .studio-node-composer .studio-composer-bottom:has(.studio-composer-execution .studio-secondary-button) { grid-template-columns: minmax(0,1fr); }
+  .studio-node-composer .studio-composer-bottom:has(.studio-composer-execution .studio-secondary-button) .studio-composer-execute { max-width: 100%; }
+  .studio-node-composer .studio-composer-execution > div > button { max-width: 100%; white-space: normal; }
+  .studio-node-composer .studio-control-pill { min-height: 55px; padding: 8px; border-radius: 14px; }
+  .studio-node-composer .studio-control-pill .studio-control-icon { display: none; }
+  .studio-node-composer .studio-control-number { gap: 0; }
+  .studio-node-composer .studio-control-number input { width: 35px; }
+  .studio-node-composer .studio-control-number i { font-size: 9px; }
+  /* 56px rail + 6px gap + 10px main padding; anchor 16px inside viewport. */
+  .has-node-composer .studio-floating-dock { --dock-control-width:26px; --dock-control-height:28px; max-width: calc(100vw - 30px); gap: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .canvas-first.is-node-editing .studio-port-label,.canvas-first.is-node-editing .studio-node-actions > button:first-child { transition: none; } }
+
+.studio-flow-node>header {grid-template-columns:26px minmax(0,1fr) auto 30px}
+.studio-flow-node .studio-card-delete {display:inline-grid;place-items:center;width:30px;height:30px;min-height:30px;padding:0;flex-shrink:0;border:1px solid transparent;border-radius:7px;background:transparent;color:#929795;cursor:pointer}
+.studio-flow-node .studio-card-delete:hover:not(:disabled),.studio-flow-node .studio-card-delete:focus-visible {border-color:#74494b;background:#39272a;color:#f1b3b8}
+.studio-flow-node .studio-card-delete:focus-visible {outline:2px solid #e1a5ab;outline-offset:2px}
+.studio-flow-node .studio-card-delete:disabled {opacity:.35;cursor:not-allowed}
+.studio-delete-notice {display:flex;align-items:center;gap:12px;pointer-events:auto}
+.studio-delete-notice button {background:transparent;border:0;color:#aae0d1;cursor:pointer;padding:5px;font-weight:600}
+
+.studio-node-composer .studio-inspector-tools .studio-inspector-delete {display:inline-grid;place-items:center;width:30px;height:30px;padding:0;border:1px solid transparent;border-radius:7px;color:#929795;background:transparent}
+.studio-node-composer .studio-inspector-tools .studio-inspector-delete:hover:not(:disabled),.studio-node-composer .studio-inspector-tools .studio-inspector-delete:focus-visible {border-color:#74494b;background:#39272a;color:#f1b3b8}
+.studio-node-composer .studio-inspector-tools .studio-inspector-delete:focus-visible {outline:2px solid #e1a5ab;outline-offset:2px}

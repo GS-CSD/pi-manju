@@ -1,0 +1,32 @@
+import React from 'react';
+import {act,cleanup,fireEvent,render,screen} from '@testing-library/react';
+import {afterEach,expect,it,vi} from 'vitest';
+import {createEmptyVideoProject} from '@jarvis/runtime/videoStudio/browser';
+import type {VideoStudioBridge} from '../../videoStudioBridge';
+import type {FullSceneAutomationTask} from '../../canvas/scene/fullSceneAutomationTypes';
+import type {StoredStudioProject} from '../../projectDatabase';
+import {VideoStudio} from '../videoStudio/VideoStudio';
+const flow=vi.hoisted(()=>({autoFitAtMount:false,moveEnd:undefined as undefined|((event:unknown,viewport:{x:number;y:number;zoom:number})=>void)}));
+vi.mock('@xyflow/react',()=>({Background:()=>null,BackgroundVariant:{Dots:'dots'},Handle:()=>null,MarkerType:{ArrowClosed:'arrowclosed'},MiniMap:()=>null,Position:{Left:'left',Right:'right'},ReactFlow:({nodes,onNodeClick,onMoveEnd,children}:any)=>{flow.moveEnd=onMoveEnd;React.useEffect(()=>{if(flow.autoFitAtMount)onMoveEnd(null,{x:-14.5,y:126,zoom:1});},[]);return <div>{nodes.map((node:any)=><button key={node.id} onClick={event=>onNodeClick(event,node)}>{node.data.title}</button>)}{children}</div>;}}));
+afterEach(()=>{cleanup();localStorage.clear();flow.moveEnd=undefined;flow.autoFitAtMount=false;});
+
+it.each([false,true])('does not cancel the first program for a viewport-only change (automatic fit at mount=%s)',async autoFit=>{
+ flow.autoFitAtMount=autoFit;
+ const original=createEmptyVideoProject({id:'p',title:'Viewport adoption',prompt:'Drive from ground to orbit',createdAt:'2026-01-01T00:00:00Z',initialRevisionId:'r1'});
+ original.graph.nodes.push({id:'scene',title:'观察空白场景',capabilityId:'model.generate',capabilityVersion:'1',position:{x:80,y:120},inputs:{},params:{sourceRequest:original.brief.prompt},status:'draft',approval:'required',outputAssetIds:[]});
+ let stored:StoredStudioProject={project:original,version:1,savedAt:'now'};
+ let task:FullSceneAutomationTask={kind:'blender',id:'task',projectId:'p',nodeId:'scene',baseRevision:'r1',currentRevision:'r1',status:'running',settling:true,phase:'creating',creationMode:'blank',programCreated:false,settingsMode:'agent',toolCalls:1,modelCalls:4,repairs:0,history:[],policy:{maxToolCalls:32,maxRepairs:3,maxDurationMs:2400000},createdAt:'now',updatedAt:'now'};
+ const cancel=vi.fn(async()=>{task={...task,status:'cancelled',settling:false,phase:'finished'};return task;}),get=vi.fn(async()=>structuredClone(stored)),save=vi.fn();
+ const bridge={loadProjectLibrary:vi.fn(async()=>({projects:[stored],activeProjectId:'p',warnings:[]})),saveStoredProject:save,getStoredProject:get,removeStoredProject:vi.fn(),listProviders:vi.fn().mockResolvedValue([]),listModels:vi.fn().mockResolvedValue([]),listJobs:vi.fn().mockResolvedValue([]),getNodeAgentTask:vi.fn(async()=>structuredClone(task)),startFullSceneAutomation:vi.fn(),getFullSceneAutomation:vi.fn(),cancelNodeAgentTask:cancel,cancelFullSceneAutomation:vi.fn()} as unknown as VideoStudioBridge;
+ render(<VideoStudio askAi={vi.fn()} providerBridge={bridge}/>);
+ await screen.findByRole('button',{name:'停止自动任务'});
+ fireEvent.click(await screen.findByRole('button',{name:'查看 Agent 执行进度'}));
+ await screen.findByRole('dialog',{name:'节点 Agent 任务'});
+ if(!autoFit)act(()=>flow.moveEnd?.(null,{x:-14.5,y:126,zoom:1}));
+ const next=structuredClone(original);next.headRevision='r2';next.updatedAt='2026-01-01T00:01:00Z';next.graph.nodes[0].params.modelingPlan={version:2,kind:'blender-program',title:'First Agent program',script:'import bpy\n# first source from the same Agent',durationSeconds:8,fps:24,output:{aspectRatio:'16:9',resolution:'720p'}};
+ stored={project:next,version:2,savedAt:next.updatedAt};task={...task,currentRevision:'r2',programCreated:true,toolCalls:2,modelCalls:5,history:[{at:'2026-01-01T00:01:00Z',phase:'creating',code:'FULL_SCENE_AUTOMATION_PROGRAM_CREATED'}]};
+ await screen.findByText('完整 Blender Python 首稿已保存为新版本',{}, {timeout:4000});
+ expect(cancel).not.toHaveBeenCalled();expect(screen.queryByText(/本地有未保存编辑或版本已改变/)).toBeNull();expect(get).toHaveBeenCalled();
+ fireEvent.click(screen.getByRole('button',{name:'关闭任务窗口'}));fireEvent.click(screen.getByRole('button',{name:'观察空白场景'}));
+ await screen.findByRole('region',{name:'完整 Blender 场景'});expect(save).not.toHaveBeenCalled();
+});

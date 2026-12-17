@@ -1,0 +1,73 @@
+.studio-node-agent-panel {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 680px;
+  min-width: 0;
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: #e5e5e5;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.studio-node-agent-panel .studio-node-agent-panel__header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+.studio-node-agent-panel .studio-node-agent-panel__header h3 { margin: 0; color: #ededed; font-size: 15px; font-weight: 600; }
+.studio-node-agent-panel .studio-node-agent-panel__badge { color: #aaa; font-size: 11px; }
+.studio-node-agent-panel .studio-node-agent-panel__actions,
+.studio-node-agent-panel .studio-node-agent-panel__detail-body { display: grid; min-width: 0; gap: 10px; }
+.studio-node-agent-panel .studio-node-agent-panel__secondary { display: flex; flex-wrap: wrap; gap: 8px; }
+.studio-node-agent-panel .studio-node-agent-panel__action { min-width: 0; max-width: 100%; }
+.studio-node-agent-panel .studio-node-agent-panel__secondary > * { flex: 1 1 100px; }
+.studio-node-agent-panel .studio-node-agent-panel__button {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 9px 12px;
+  border: 1px solid #4a4a4a;
+  border-radius: 10px;
+  background: #303030;
+  color: #ddd;
+  font: inherit;
+  line-height: 1.5;
+  white-space: normal;
+  text-align: center;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.studio-node-agent-panel .studio-node-agent-panel__button > span { min-width: 0; max-width: none; color: inherit; font: inherit; line-height: inherit; }
+.studio-node-agent-panel .studio-node-agent-panel__button > svg { flex-shrink: 0; }
+.studio-node-agent-panel .studio-node-agent-panel__button--primary { min-height: 44px; border-color: #d0d0d0; background: #d0d0d0; color: #202020; font-weight: 600; }
+.studio-node-agent-panel .studio-node-agent-panel__button:hover:not(:disabled) { background: #3c3c3c; border-color: #777; }
+.studio-node-agent-panel .studio-node-agent-panel__button--primary:hover:not(:disabled) { background: #e3e3e3; border-color: #e3e3e3; }
+.studio-node-agent-panel .studio-node-agent-panel__button:disabled { opacity: .45; cursor: not-allowed; }
+.studio-node-agent-panel .studio-node-agent-panel__button:focus-visible,
+.studio-node-agent-panel .studio-node-agent-panel__details > summary:focus-visible { outline: 2px solid #e1e1e1; outline-offset: 3px; }
+.studio-node-agent-panel .studio-node-agent-panel__description { margin: 5px 0 0; color: #aaa; font-size: 12px; }
+.studio-node-agent-panel .studio-node-agent-panel__execution { min-width: 0; border-top: 1px solid #ffffff14; padding-top: 12px; }
+.studio-node-agent-panel .studio-node-agent-panel__hint { margin: 0; color: #aaa; font-size: 12px; }
+.studio-node-agent-panel .studio-node-agent-panel__notice { margin: 0; padding: 9px 11px; border-left: 2px solid #999; border-radius: 4px; background: #333; color: #ddd; }
+.studio-node-agent-panel .studio-node-agent-panel__details { min-width: 0; border-top: 1px solid #ffffff14; }
+.studio-node-agent-panel .studio-node-agent-panel__details > summary { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 36px; padding: 4px 2px; color: #b5b5b5; cursor: pointer; list-style: none; }
+.studio-node-agent-panel .studio-node-agent-panel__details > summary::-webkit-details-marker { display: none; }
+.studio-node-agent-panel .studio-node-agent-panel__details > summary > svg { flex-shrink: 0; }
+.studio-node-agent-panel .studio-node-agent-panel__details[open] > summary > svg { transform: rotate(180deg); }
+.studio-node-agent-panel .studio-node-agent-panel__details:not([open]) > .studio-node-agent-panel__detail-body { display: none; }
+.studio-node-agent-panel .studio-node-agent-panel__detail-body { padding: 6px 2px 10px; }
+.studio-node-agent-panel .studio-node-agent-panel__technical { display: grid; gap: 3px; color: #aaa; font-size: 11px; }
+.studio-node-agent-panel .studio-node-agent-panel__technical code { white-space: pre-wrap; overflow-wrap: anywhere; color: #bdbdbd; }
+.studio-node-agent-panel .studio-node-agent-panel__trace { min-width: 0; max-width: 100%; overflow-x: auto; }
+@media (prefers-reduced-motion: reduce) {
+  .studio-node-agent-panel .studio-node-agent-panel__button { transition: none; }
+}

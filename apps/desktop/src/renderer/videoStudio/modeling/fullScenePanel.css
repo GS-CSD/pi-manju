@@ -1,0 +1,27 @@
+.full-scene-panel { color: #d9dde5; background: #1b1d22; border: 1px solid #363a41; border-radius: 10px; padding: 14px; display: grid; gap: 12px; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.full-scene-panel h3, .full-scene-panel h4, .full-scene-panel p { margin: 0; }
+.full-scene-panel p, .full-scene-panel figcaption { line-height: 1.6; color: #aeb7c7; }
+.full-scene-panel details { min-width: 0; }
+.full-scene-panel summary { cursor: pointer; }
+.full-scene-panel pre { max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; background: #111318; border-radius: 6px; font-size: 12px; }
+.full-scene-panel code { font-family: ui-monospace, SFMono-Regular, monospace; }
+.full-scene-panel .full-scene-check { display: flex; align-items: flex-start; gap: 9px; line-height: 1.6; }
+.full-scene-panel input[type=checkbox] { flex: 0 0 16px; width: 16px; height: 16px; margin-top: 3px; }
+.full-scene-panel button { min-height: 40px; white-space: normal; border: 1px solid #485267; border-radius: 6px; background: #293346; color: #e8eef9; padding: 8px 12px; cursor: pointer; }
+.full-scene-panel button:disabled { opacity: .45; cursor: not-allowed; }
+.full-scene-panel a { color: #a8c9ff; }
+.full-scene-panel [role=alert] { color: #f1b6ac; }
+.full-scene-frames { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.full-scene-frames figure { margin: 0; min-width: 0; }
+.full-scene-frames img { display: block; width: 100%; height: auto; border-radius: 5px; background: #101216; }
+.full-scene-frames figcaption { font-size: 11px; margin-top: 5px; }
+@media (max-width: 600px) { .full-scene-frames { grid-template-columns: minmax(0, 1fr); } .full-scene-panel { padding: 10px; } }
+.full-scene-panel .blender-compare { border:1px solid #37494d; border-radius:10px; padding:12px; background:#152125; }
+.blender-compare-toolbar,.blender-compare label { display:flex; align-items:center; gap:8px; margin-top:10px; flex-wrap:wrap; font-size:12px; color:#bdd4d1; }
+.full-scene-panel .blender-compare-toolbar button { min-height:32px; padding:5px 12px; background:#26363c; border-color:#3b5055; }
+.blender-compare-toolbar button[aria-pressed=true] { background:#285147; border-color:#79b5a6; color:#c9fae8; }
+.blender-compare-view { position:relative; margin:10px auto; max-width:100%; overflow:hidden; }
+.blender-compare-view img { display:block; width:100%; height:auto; max-height:55vh; object-fit:contain; }
+.blender-compare-view img+img { position:absolute; inset:0; height:100%; }
+.blender-compare-view i { position:absolute; top:0; bottom:0; width:1px; background:#f3fffa; box-shadow:0 0 4px #091215; }
+.blender-compare label input[type=range] { flex:1; width:auto; min-width:80px; accent-color:#93d7c0; }

@@ -1,0 +1,6 @@
+.three-scene-panel {display:grid;justify-items:center;align-content:center;height:100%;gap:14px;padding:20px;box-sizing:border-box}
+.three-scene-panel p{color:#a9b9bc;max-width:540px;max-height:40vh;overflow:auto;white-space:pre-wrap}
+.three-scene-panel button{padding:10px 16px;border:0;border-radius:8px;background:#a4e5cd;color:#102b24;cursor:pointer}
+.scene-player-empty .scene-loading {animation:scene-spin 1s linear infinite}
+@keyframes scene-spin {to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.scene-player-empty .scene-loading{animation:none}}

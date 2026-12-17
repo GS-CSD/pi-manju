@@ -1,0 +1,233 @@
+/* The inspector is anchored to the canvas, independent of the zoom transform. */
+.canvas-first.is-node-editing .studio-canvas-shell .studio-node-inspector.studio-node-composer {
+  display:flex; width:min(1120px,calc(100% - 32px)); padding:0; margin:auto;
+  border-radius:18px; box-sizing:border-box; background:#151f23; box-shadow:0 14px 45px #050c1040;
+  border:1px solid #3b5056; color:#e6eeee; container-type:inline-size;
+}
+.canvas-first.is-node-editing .studio-canvas-shell .studio-node-composer > .studio-composer-main {
+  flex:1; width:100%; min-height:0; padding:0; gap:0; border:none; border-radius:inherit;
+  background:transparent; box-shadow:none; box-sizing:border-box;
+}
+.studio-node-composer .studio-composer-main .studio-composer-heading {
+  display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); align-items:center;
+  gap:10px; padding:0 16px; min-height:56px; border-bottom:1px solid #2a393e;
+}
+.studio-composer-identity { display:flex; align-items:center; gap:10px; min-width:0; }
+.studio-composer-identity > span { flex:none; display:grid; place-items:center; background:#2a4140; color:var(--mint); border-radius:8px; width:34px; height:34px; }
+.studio-node-composer .studio-composer-identity .studio-composer-title { min-width:0; }
+.studio-node-composer .studio-composer-identity strong { font-size:14px; line-height:1.4; }
+.studio-node-composer .studio-composer-identity .studio-composer-meta span { font-size:11px; color:#9eb0b7; }
+.studio-node-composer .studio-composer-heading .studio-composer-rail { min-width:0; padding:0; border:0; }
+.studio-node-composer .studio-composer-rail .studio-inspector-tabs {
+  display:flex; flex-direction:row; align-items:center; justify-content:center; gap:3px;
+  background:none; border:0; padding:0;
+}
+.canvas-first .studio-canvas-shell .studio-node-composer .studio-composer-rail .studio-inspector-tabs > button {
+  display:inline-flex; flex-direction:row; justify-content:center; align-items:center; gap:6px;
+  width:auto; min-height:56px; border-radius:0; padding:5px 15px; color:#a6b8be; font:500 13px/1.4 system-ui;
+}
+.canvas-first .studio-canvas-shell .studio-node-composer .studio-inspector-tabs > button[aria-selected=true] {
+  color:#c4f4e4; background:linear-gradient(transparent,#77e7c311); box-shadow:inset 0 -2px #97e0c9;
+}
+.canvas-first .studio-canvas-shell .studio-node-composer .studio-inspector-tabs > button[aria-selected=false]:hover { background:#213037; color:#e1e9eb; }
+.studio-node-composer .studio-composer-heading .studio-inspector-tools { justify-self:end; align-items:center; gap:5px; }
+.studio-node-composer .studio-composer-heading .studio-inspector-tools button { color:#adc0c7; width:31px; height:31px; border-radius:7px; }
+.studio-node-composer .studio-composer-heading .studio-inspector-tools button[aria-expanded] { display:inline-flex; gap:6px; width:auto; padding:0 8px; border:1px solid #394e55; }
+.studio-node-composer .studio-inspector-tools button[aria-expanded] span { font-size:12px; color:inherit; }
+.studio-node-composer .studio-inspector-tools button[aria-expanded=true] { background:#29473f; color:var(--mint); }
+.studio-node-composer .studio-composer-heading .studio-inspector-tools button:hover:enabled { color:#fff; background:#314149; }
+.studio-node-composer .studio-composer-heading button.studio-inspector-delete:hover:enabled { background:#442e2c; color:#ffbdaa; }
+.studio-node-composer .studio-composer-main .studio-composer-content { flex:1; min-height:0; gap:0; }
+.studio-node-composer .studio-composer-main [hidden] { display:none !important; }
+.studio-composer-fields {
+  flex:1; min-height:0; display:flex; overflow:auto; overscroll-behavior:contain; scrollbar-width:thin;
+}
+.studio-composer-workspace {
+  display:flex; flex:1; min-width:0; flex-direction:column; gap:10px; padding:14px 18px;
+}
+.studio-node-composer .studio-composer-fields .studio-composer-controls {
+  display:flex; flex-direction:column; flex:none; width:clamp(225px,26cqw,280px); box-sizing:border-box;
+  padding:16px 18px; gap:10px; border-left:1px solid #2c3c41; background:#182428; overflow:auto; scrollbar-width:thin;
+}
+.studio-node-composer .studio-composer-fields .studio-composer-controls:empty,
+.studio-node-composer .studio-composer-fields .studio-composer-references:empty { display:none; }
+.studio-node-composer .studio-composer-fields .studio-control-pill {
+  flex:none; padding:0; gap:7px; min-height:35px; background:none; border:none;
+}
+.studio-node-composer .studio-composer-fields .studio-control-pill .studio-control-icon {
+  display:grid; width:16px; height:16px; flex:none; place-items:center; color:#9ab6b5; background:none; box-shadow:none; border:0;
+}
+.studio-control-icon svg { width:16px; height:16px; }
+.studio-node-composer .studio-composer-fields .studio-control-pill > span:last-child { flex-flow:row wrap; justify-content:space-between; align-items:center; gap:5px; }
+.studio-node-composer .studio-composer-fields .studio-control-pill small { font-size:12px; color:#b6c7cc; }
+.studio-node-composer .studio-composer-fields .studio-control-pill :is(select,input,b,.studio-control-number) {
+  box-sizing:border-box; font-size:12px; width:105px; min-width:0; color:#e1e9ed; height:32px; padding:0 7px;
+  background:#223137; border:1px solid #34474f; border-radius:7px;
+}
+.studio-node-composer .studio-composer-fields .studio-control-pill b { background:none; border:0; line-height:32px; }
+.studio-node-composer .studio-composer-fields .studio-control-pill .studio-control-number input { width:100%; background:none; border:0; padding:0; }
+.studio-composer-controls .studio-image-sizes { min-width:0; border:0; margin:0; padding:0; }
+.studio-image-sizes legend { display:flex; align-items:center; gap:7px; padding:0; font:500 12px/20px system-ui; color:#c1d4d8; }
+.studio-image-sizes legend svg { color:#8bbdaf; }
+.studio-image-sizes > div { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; margin-top:12px; }
+.studio-image-sizes div label { position:relative; min-width:0; display:block; margin:0; }
+.studio-image-sizes label input[type=radio] { position:absolute; inset:0; margin:0; width:100%; height:100%; cursor:pointer; opacity:0; }
+.studio-image-sizes label span {
+  display:grid; place-items:center; min-height:33px; border:1px solid #35464c; background:#223035;
+  border-radius:7px; font:500 12px system-ui; color:#b9cbd0; overflow-wrap:anywhere;
+}
+.studio-image-sizes input:enabled:hover + span { border-color:#679389; }
+.studio-image-sizes input:checked + span { color:#bff5e3; background:#24453f; border-color:#588e80; }
+.studio-image-sizes input:focus-visible + span { outline:2px solid #aff5db; outline-offset:2px; }
+.studio-image-sizes:disabled { opacity:.55; }
+.studio-image-sizes input:disabled { cursor:not-allowed; }
+.studio-image-sizes small { display:block; margin-top:6px; color:#f9bc9c; }
+.studio-node-composer .studio-composer-fields .studio-composer-references { gap:7px; }
+.studio-composer-fields .studio-composer-references :is(.studio-image-reference,.studio-first-frame-reference) { width:auto; flex:0 1 auto; min-width:0; }
+.studio-node-composer .studio-composer-fields :is(.studio-image-reference-upload,.studio-image-reference-source,.studio-first-frame-source,.studio-first-frame-local,.studio-composer-reference-link,.studio-writing-actions button) {
+  display:inline-flex; align-items:center; gap:6px; padding:5px 10px; border-radius:7px; border:1px solid #34474d;
+  color:#c3d3d9; background:#202e34; font-size:12px; min-height:31px; box-sizing:border-box;
+}
+.studio-node-composer .studio-composer-fields button > span { color:inherit; font:inherit; }
+.studio-node-composer .studio-composer-fields .studio-composer-references :is(.studio-image-reference-upload,.studio-first-frame-local) { color:#afe0d0; border-style:dashed; border-color:#52756c; background:#1a302e; }
+.studio-node-composer .studio-composer-fields :is(.studio-image-reference-source,.studio-first-frame-source):has(select:only-of-type:disabled option:only-child) { display:none; }
+.studio-node-composer .studio-composer-fields .studio-composer-prompt {
+  min-height:95px; padding:11px 14px; border-radius:11px; border:1px solid #304148; background:#10191d;
+}
+.studio-node-composer .studio-composer-fields .studio-composer-prompt:focus-within { border-color:#67978c; box-shadow:0 0 0 2px #7fe1b110; }
+.studio-node-composer .studio-composer-fields .studio-node-editor > span {
+  display:flex; max-width:none; justify-content:space-between; align-items:center; color:#acd4ca; font:500 12px/18px system-ui; margin-bottom:5px;
+}
+.studio-node-composer .studio-node-editor > span i { font:400 11px system-ui; color:#86a0a7; }
+.studio-node-composer .studio-composer-fields .studio-composer-prompt textarea { color:#e3eaea; font-size:15px; line-height:1.75; min-height:44px; }
+.studio-node-composer .studio-composer-fields .studio-composer-prompt textarea:focus-visible { outline:0; }
+.studio-node-composer .studio-composer-fields .studio-composer-prompt textarea::placeholder { color:#82979e; }
+.studio-node-composer .studio-composer-fields .studio-writing-editor { display:grid; grid-template-columns:minmax(0,1fr) auto; grid-template-rows:auto minmax(75px,1fr); gap:8px; }
+.studio-node-composer .studio-writing-editor > header { gap:10px; justify-content:flex-start; }
+.studio-node-composer .studio-composer-fields .studio-writing-editor textarea { grid-column:1/-1; border:0; background:none; padding:4px; min-height:72px; border-radius:4px; }
+.studio-node-composer .studio-writing-editor > p { grid-column:1/-1; }
+.canvas-first .studio-node-composer .studio-composer-content .studio-composer-bottom {
+  flex:none; padding:10px 18px; border:0; border-top:1px solid #304047; border-radius:0 0 18px 18px;
+  background:#182428; display:flex; flex-wrap:wrap; min-height:0; gap:8px; align-items:center;
+}
+.studio-node-composer .studio-composer-bottom .studio-composer-execution { flex-flow:row wrap; gap:8px; align-items:center; }
+.studio-node-composer .studio-composer-bottom .studio-composer-execution > .studio-composer-execution-hint { flex:0 1 auto; color:#9eb0b7; order:-1; }
+.studio-node-composer .studio-composer-execution button.studio-composer-run {
+  display:inline-flex; align-items:center; justify-content:center; gap:6px; width:auto; height:36px; min-height:36px;
+  border-radius:9px; padding:0 16px; color:#112922; background:#b8ebda; white-space:nowrap;
+}
+.studio-node-composer .studio-composer-execution button.studio-composer-run:disabled { color:#99a9ae; background:#2a393f; }
+.studio-node-composer .studio-composer-execution button.studio-composer-run > span { position:static; width:auto; height:auto; clip-path:none; font-size:12px; color:inherit; }
+.studio-node-composer .studio-composer-main .studio-composer-secondary { margin:12px; padding:14px; border-radius:9px; scrollbar-width:thin; }
+.studio-node-composer .studio-composer-content .studio-composer-settings:not([open]) { display:none; }
+.studio-node-composer .studio-composer-content .studio-composer-settings[open] { position:static; flex:1; min-height:0; overflow:auto; }
+.studio-node-composer .studio-composer-settings .studio-composer-settings-body { max-height:none; overflow:visible; padding:14px 16px; background:#142026; border:none; border-radius:0; box-shadow:none; }
+.inspector-settings-heading { display:flex; justify-content:space-between; align-items:center; gap:12px; margin-bottom:12px; }
+.inspector-settings-heading button { background:#263b3b; color:var(--mint); border-radius:6px; padding:7px 12px; }
+.studio-node-composer .studio-composer-error { margin:4px 14px; max-height:52px; overflow:auto; flex-shrink:0; }
+@container (max-width:785px) {
+  .studio-node-composer .studio-composer-main .studio-composer-heading { grid-template-columns:minmax(0,1fr) auto; padding:6px 10px 0; gap:3px; }
+  .studio-composer-heading .studio-composer-rail { grid-column:1/-1; grid-row:2; }
+  .studio-node-composer .studio-composer-heading .studio-inspector-tools { grid-column:2; grid-row:1; }
+  .canvas-first .studio-canvas-shell .studio-node-composer .studio-composer-rail .studio-inspector-tabs > button { flex:1; min-height:33px; padding:5px; font-size:12px; }
+  .studio-node-composer .studio-composer-identity .studio-composer-meta { display:none; }
+  .studio-node-composer .studio-composer-identity > span { width:26px; height:26px; }
+  .studio-node-composer .studio-composer-fields .studio-writing-editor { display:flex; flex-direction:column; }
+  .studio-composer-workspace { padding:10px; gap:7px; }
+}
+@container (max-width:660px) {
+  .studio-composer-fields { flex-direction:column; }
+  .studio-composer-workspace { flex:1 0 auto; gap:6px; padding:8px; }
+  .studio-node-composer .studio-composer-fields .studio-composer-controls {
+    flex-flow:row wrap; width:100%; padding:5px 10px 10px; background:none; border:0; overflow:visible; gap:5px 12px;
+  }
+  .studio-composer-controls .studio-image-sizes { width:100%; }
+  .studio-image-sizes > div { grid-template-columns:repeat(auto-fit,minmax(38px,1fr)); gap:4px; margin-top:4px; }
+  .studio-image-sizes label span { min-height:28px; }
+  .studio-node-composer .studio-composer-fields .studio-composer-controls:has(.studio-control-pill) {
+    display:grid; align-items:start; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; padding:2px 8px 8px;
+  }
+  .studio-node-composer .studio-composer-fields .studio-control-pill .studio-control-icon { display:none; }
+  .studio-node-composer .studio-composer-fields .studio-control-pill > span:last-child { flex-direction:column; align-items:stretch; }
+  .studio-node-composer .studio-composer-fields .studio-control-pill :is(select,input,b,.studio-control-number) { width:100%; padding:0 3px; }
+  .studio-node-composer .studio-composer-fields .studio-control-pill small { font-size:11px; }
+  .studio-node-composer .studio-composer-fields .studio-control-pill .studio-control-number input { width:0; flex:1; }
+  .studio-node-composer:not(.is-expanded) .studio-composer-fields .studio-composer-prompt:has(.studio-node-editor) { flex:1 0 84px; min-height:84px; padding:6px 9px; }
+  .studio-node-composer:not(.is-expanded) .studio-composer-fields .studio-node-editor textarea { padding:0; font-size:14px; line-height:1.55; }
+  .studio-node-composer .studio-composer-fields .studio-composer-prompt { min-height:102px; max-height:38dvh; padding:9px; }
+  .studio-node-composer .studio-composer-workspace:has(.studio-shot-editor) { flex-basis:0; min-height:140px; }
+  .studio-node-composer .studio-composer-fields .studio-composer-prompt:has(.studio-writing-editor) { min-height:172px; }
+  .studio-node-composer .studio-composer-bottom .studio-composer-execution > .studio-composer-execution-hint { display:none; }
+}
+@container (max-width:490px) {
+  .studio-node-composer .studio-inspector-tools button[aria-expanded] span,
+  .studio-node-composer .studio-composer-identity > span { display:none; }
+  .canvas-first .studio-node-composer .studio-composer-content .studio-composer-bottom { padding:8px; gap:5px; }
+  .studio-node-composer .studio-composer-bottom .studio-composer-execute { max-width:100%; flex:none; }
+  .studio-node-composer .studio-composer-bottom .studio-composer-model { flex:1 1 88px; gap:4px; }
+  .studio-node-composer .studio-composer-model button.node-model-trigger,.studio-node-composer .studio-composer-execution button.studio-composer-run { gap:5px; padding:0 8px; font-size:12px; }
+  .studio-node-composer .studio-composer-model .node-model-trigger svg { flex:none; }
+  .studio-node-composer .studio-composer-main .studio-composer-secondary { margin:8px; padding:10px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .studio-node-composer :is(button,summary),.studio-flow-node :is(button,summary),.studio-floating-dock button {
+    transition:background-color .14s ease,color .14s ease,border-color .14s ease,transform .12s ease;
+  }
+  .studio-node-composer button:enabled:active,.studio-flow-node button:enabled:active,.studio-floating-dock button:enabled:active { transform:scale(.97); }
+  .studio-node-composer .studio-composer-main > [role=tabpanel]:not([hidden]) { animation:studio-tab-in .15s ease-out; }
+}
+@keyframes studio-tab-in { from {opacity:.6;translate:0 3px} to {opacity:1;translate:0 0} }
+
+/* Leave room for both the canvas toolbar and the editor on a phone. */
+@media(max-width:1080px) {
+  .canvas-first.is-node-editing.has-node-composer { --node-composer-height:min(59dvh,clamp(338px,46dvh,376px)); }
+}
+@container (max-width:660px) {
+  .studio-node-composer.is-expanded .studio-composer-fields .studio-composer-prompt { max-height:none; flex:1 0 140px; }
+  .studio-node-composer.is-expanded .studio-composer-workspace { flex-basis:180px; }
+}
+.studio-node-composer .studio-composer-fields .studio-shot-editor { gap:6px; }
+.studio-node-composer .studio-composer-fields .studio-composer-prompt:has(.studio-shot-editor) { padding:6px 12px; }
+.studio-node-composer .studio-composer-fields .studio-shot-editor-heading strong { margin:0; color:#acd4ca; }
+.studio-node-composer .studio-composer-fields .studio-shot-editor-heading { position:sticky; top:0; background:#10191d; z-index:1; }
+.studio-node-composer .studio-shot-editor-heading { flex-wrap:wrap; gap:6px; }
+.studio-node-composer .studio-shot-editor-heading small { margin-right:auto; font-size:11px; }
+.studio-node-composer .studio-shot-editor-heading button { display:flex; align-items:center; gap:4px; padding:4px 8px; min-height:28px; color:#b4ead8; border-radius:7px; background:#213c37; border:1px solid #3c6158; font-size:12px; }
+.studio-node-composer .studio-shot-edit-row { align-items:center; }
+.studio-node-composer .studio-composer-fields .studio-shot-edit-row textarea {
+  field-sizing:content; min-height:36px; max-height:25vh; border-radius:7px; padding:5px 10px;
+  background:#1b292e; border:1px solid #314349; font:14px/1.6 system-ui; resize:vertical;
+}
+.studio-node-composer .studio-composer-fields .studio-shot-edit-row textarea:focus { border-color:#77af9e; }
+.studio-node-composer .studio-shot-row-actions button { color:#bfd0d5; border-color:transparent; background:#213036; }
+.studio-node-composer .studio-shot-row-actions button:enabled:hover { background:#32504b; color:#cbffef; }
+.studio-node-composer .studio-shot-row-actions button:last-child:enabled:hover { background:#492f33; color:#ffb7ad; }
+@container (min-width:540px) {
+  .studio-node-composer .studio-shot-editor .studio-shot-edit-row { grid-template-columns:24px minmax(0,1fr) auto; }
+  .studio-node-composer .studio-shot-row-actions { display:flex; gap:4px; }
+}
+.studio-node-composer .studio-composer-main .studio-composer-secondary {
+  margin:0; padding:15px 18px; border:0; border-radius:0 0 18px 18px; background:#141e22;
+}
+.studio-node-composer .studio-io .studio-io-heading { gap:4px 12px; }
+.studio-node-composer .studio-io .studio-io-heading strong { flex:none; margin:0; }
+.studio-node-composer .studio-io .studio-io-heading p { flex:auto; color:#99adb5; }
+.studio-node-composer .studio-io .studio-io-direction header strong { margin:0; max-width:none; }
+.studio-node-composer .studio-io .studio-io-direction .studio-io-port { padding:10px 12px; border-radius:9px; }
+.studio-node-composer .studio-node-agent-panel { max-width:none; gap:10px; }
+.studio-node-composer .studio-node-agent-panel__button { border-radius:8px; border:1px solid #394d53; background:#223238; color:#d9e8ed; min-height:37px; }
+.studio-node-composer .studio-node-agent-panel__button:hover:enabled { color:#e2fff4; background:#305149; border-color:#517d73; }
+.studio-node-composer .studio-node-agent-panel__button--primary { background:#b8ebda; color:#102e27; border-color:#b8ebda; }
+.studio-node-composer .studio-node-agent-panel__button--primary:hover:enabled { background:#cbfaec; color:#102e27; }
+.studio-node-composer .studio-node-agent-panel__execution { border:0; padding:0; }
+.studio-node-composer .studio-node-agent-panel__execution button { color:#b9ebda; background:#213b36; border-color:#45665f; }
+.studio-node-composer .studio-node-agent-panel :is(p,summary) { color:#a7babe; }
+@container (min-width:680px) {
+  .studio-node-composer .studio-node-agent-panel { display:grid; grid-template-columns:1fr; column-gap:25px; }
+  .studio-node-composer .studio-node-agent-panel:has(.studio-node-agent-panel__execution) { grid-template-columns:minmax(0,1fr) minmax(240px,32%); }
+  .studio-node-composer .studio-node-agent-panel > * { grid-column:1/-1; }
+  .studio-node-composer .studio-node-agent-panel :is(.studio-node-agent-panel__header,.studio-node-agent-panel__actions,.studio-node-agent-panel__hint) { grid-column:1; }
+  .studio-node-composer .studio-node-agent-panel .studio-node-agent-panel__execution { grid-column:2; grid-row:1/4; align-self:center; padding-left:22px; border-left:1px solid #35464c; }
+  .studio-node-composer .studio-node-agent-panel__actions { display:flex; align-items:start; flex-wrap:wrap; }
+  .studio-node-composer .studio-node-agent-panel__secondary > * { flex:0 0 auto; }
+}

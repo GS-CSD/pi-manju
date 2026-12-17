@@ -1,0 +1,28 @@
+.studio-writing-editor { display: flex; flex: 1; flex-direction: column; gap: 9px; width: 100%; min-width: 0; min-height: 0; }
+.studio-writing-editor > header,.studio-shot-editor-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.studio-writing-editor > header strong,.studio-shot-editor-heading strong { color: #c2c2c2; font-size: 12px; font-weight: 500; }
+.studio-writing-editor > header span,.studio-shot-editor-heading small { color: #aaa; font-size: 11px; white-space: nowrap; }
+.studio-writing-actions { display: flex; flex-shrink: 0; flex-wrap: wrap; gap: 6px; }
+.studio-writing-actions button { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; max-width: 100%; padding: 4px 8px; border: 1px solid #484848; border-radius: 7px; background: #2d2d2d; color: #ccc; font-size: 11px; line-height: 1.5; cursor: pointer; }
+.studio-writing-actions button > svg { flex-shrink: 0; }
+.studio-writing-actions button:focus-visible,.studio-writing-editor textarea:focus-visible { outline: 2px solid #d0d0d0; outline-offset: 2px; }
+.studio-writing-actions button:hover:not(:disabled) { color: #fff; border-color: #777; }
+.studio-writing-file { display: none; }
+.studio-node-composer .studio-writing-editor textarea { box-sizing: border-box; flex: 1; width: 100%; min-height: 88px; margin: 0; padding: 8px 6px; border: 1px solid #ffffff0c; border-radius: 8px; background: #242424; color: #dedede; font: inherit; font-size: 14px; line-height: 1.8; resize: none; scrollbar-width: thin; }
+.studio-writing-editor textarea::placeholder { color: #737373; }
+.studio-writing-editor > p { margin: 0; color: #e4b5a7; font-size: 11px; }
+.studio-writing-editor :disabled,.studio-shot-editor :disabled { cursor: not-allowed; opacity: .45; }
+.studio-node-composer .studio-shot-editor { display: flex; flex-direction: column; gap: 10px; }
+.studio-node-composer .studio-shot-edit-row { display: grid; grid-template-columns: 20px minmax(0,1fr) 58px; gap: 6px; }
+.studio-node-composer .studio-shot-edit-row textarea { min-height: 68px; background: #303030; border-color: #464646; color: #ddd; }
+.studio-shot-row-actions { display: grid; grid-template-columns: repeat(2,1fr); gap: 3px; }
+.studio-node-composer .studio-shot-row-actions button { display: grid; place-items: center; width: 27px; height: 29px; padding: 0; border: 1px solid #484848; border-radius: 6px; background: #303030; color: #aaa; }
+.studio-node-composer .studio-shot-row-actions button:hover:not(:disabled) { color: #fff; border-color: #777; }
+.studio-node-composer .studio-composer-controls:empty { display: none; }
+.studio-composer-draft { display: flex; flex-direction: column; flex: 1; gap: 9px; min-width: 0; min-height: 0; }
+.studio-import-details { display: flex; flex-direction: column; gap: 10px; }
+.studio-import-details > div { display: flex; flex-direction: column; gap: 7px; }
+.studio-import-details strong { color: #ccc; font-size: 12px; font-weight: 500; overflow-wrap: anywhere; }
+.studio-node-composer .studio-composer-error { flex-shrink: 0; max-height: 52px; overflow: auto; margin: 3px 0; padding: 6px 9px; border-radius: 7px; background: #49352e; color: #e7bdad; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; scrollbar-width: thin; }
+.studio-asset-text-preview { max-height: 230px; width: 100%; margin: 0; padding: 15px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; color: #ccc; font-size: 12px; line-height: 1.8; }
+@media (max-width: 600px) { .studio-writing-editor > header { flex-wrap: wrap; gap: 4px; } .studio-writing-actions button { padding: 4px 6px; font-size: 11px; } }

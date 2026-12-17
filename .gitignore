@@ -1,0 +1,67 @@
+node_modules/
+dist/
+out/
+coverage/
+.vite/
+.turbo/
+.superpowers/
+.worktrees/
+worktrees/
+.corepack/
+.pnpm-home/
+.pnpm-store/
+.electron-cache/
+.package-cache/
+*.log
+/logs/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+.jarvis-model-config.json
+apps/desktop/.jarvis-model-config.json
+# Local project databases, private media, task state and generated tooling.
+/apps/desktop/.jarvis-video-studio-preview/
+/apps/desktop/.tmp/
+# Local recovered footage: never commit or ship personal episode media.
+/apps/desktop/public/recovered-media/
+
+# Editor/OS noise and generated local artifacts.
+.DS_Store
+**/.DS_Store
+.tmp/
+output/
+**/.tmp/
+**/.tmp-*/
+/apps/desktop/dist/
+/apps/desktop/run-preview*.cmd
+
+# Local JARVIS configuration, credentials metadata, and session statistics.
+/apps/desktop/.jarvis-*.json
+
+# Third-party source snapshots are reference material, not workspace packages.
+/codex-main/
+/claude-code-sourcemap-main/
+/apps/gpt-image-playground/
+
+# Personal Agent skills stay local. Keep Markdown task specs; exclude generated QA state.
+/.agents/*
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/install-project/
+!/.agents/skills/install-project/**
+!/.agents/skills/studio-modeling/
+!/.agents/skills/studio-modeling/**
+/.secrets/
+/data/
+/.scratch/**/*
+!/.scratch/**/
+!/.scratch/**/*.md
+
+/apps/desktop/public/runtime/three-sandbox.js
+
+# Keep local work notes, personal skill links and test artifacts out of public commits.
+/.scratch/
+/.claude/
+/.tmp-tests/
+/.jarvis-universe-reference.png

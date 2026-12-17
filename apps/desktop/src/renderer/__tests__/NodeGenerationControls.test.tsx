@@ -1,0 +1,40 @@
+import '@testing-library/jest-dom/vitest';
+import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import type { StudioNode } from '@jarvis/runtime/videoStudio/browser';
+import { NodeGenerationControls } from '../videoStudio/NodeGenerationControls';
+const node = (capabilityId: string): StudioNode => ({ id: 'node', title: 'node', capabilityId, capabilityVersion: '1', inputs: {}, params: { prompt: 'keep' }, position: { x: 0, y: 0 }, status: 'draft', approval: 'required', outputAssetIds: [] });
+afterEach(cleanup);
+describe('node composer quick controls', () => {
+  it('edits actual voice and speed parameters while preserving the prompt', () => {
+    const onChange = vi.fn(); render(<NodeGenerationControls node={node('audio.tts')} providers={[]} disabled={false} onChange={onChange}/>);
+    fireEvent.change(screen.getByLabelText('音色 ID'), { target: { value: 'voice-123' } }); fireEvent.blur(screen.getByLabelText('音色 ID'));
+    expect(onChange).toHaveBeenLastCalledWith({ prompt: 'keep', voice_id: 'voice-123' });
+    fireEvent.change(screen.getByLabelText('配音语速'), { target: { value: '1.2' } }); expect(onChange).toHaveBeenLastCalledWith({ prompt: 'keep', speed: 1.2 });
+    expect(screen.queryByLabelText('表现力')).toBeNull(); expect(screen.getByText('跟随接口')).toBeVisible();
+  });
+  it('keeps Jimeng duration and resolution restrictions in the compact UI', () => {
+    const video = { ...node('video.generate'), providerBinding: { connectionId: 'jimeng', modelId: 'jimeng_ti2v_v30_pro', operationId: 'video.generate' } };
+    render(<NodeGenerationControls node={video} providers={[]} disabled={false} onChange={vi.fn()}/>);
+    expect(screen.getByLabelText('视频时长')).toHaveAttribute('step', '5'); expect(screen.getByLabelText('视频时长')).toHaveAttribute('max', '10');
+    expect(screen.getByLabelText('视频分辨率').querySelectorAll('option')).toHaveLength(1);
+    expect(screen.queryByRole('option', { name: 'adaptive' })).toBeNull();
+  });
+  it('uses the chosen Seedream version dimensions and locks controls during tasks', () => {
+    const image = { ...node('image.generate'), providerBinding: { connectionId: 'ark', modelId: 'doubao-seedream-4-5', operationId: 'image.generate' } };
+    render(<NodeGenerationControls node={image} providers={[]} disabled onChange={vi.fn()}/>);
+    expect(screen.getByRole('group', { name: '图片尺寸' })).toBeDisabled();
+    expect(screen.getByRole('radio', { name: '4K' })).toBeDisabled();
+    expect(screen.queryByRole('radio', { name: '1K' })).toBeNull();
+  });
+});
+
+it('sets an image size and restores the model default without losing the prompt', () => {
+  const image = node('image.generate'), onChange = vi.fn();
+  const view = render(<NodeGenerationControls node={image} providers={[]} disabled={false} onChange={onChange}/>);
+  fireEvent.click(screen.getByRole('radio', {name:'2K'}));
+  expect(onChange).toHaveBeenCalledWith({prompt:'keep',size:'2K'});
+  view.rerender(<NodeGenerationControls node={{...image,params:{...image.params,size:'2K'}}} providers={[]} disabled={false} onChange={onChange}/>);
+  fireEvent.click(screen.getByRole('radio', {name:'默认'}));
+  expect(onChange).toHaveBeenLastCalledWith({prompt:'keep'});
+});

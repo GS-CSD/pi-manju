@@ -1,0 +1,51 @@
+/* The table scrolls independently of the React Flow viewport. */
+.canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node.node-kind-storyboard {
+  width:var(--board-width,740px); max-width:none; --node-accent:#ebcd9e;
+}
+.canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node > .studio-storyboard-sheet.board-card {
+  display:block; padding:0; min-height:0; color:#d9e6e8; font-size:12px; border-color:#34454b;
+}
+.board-card .board-caption,.board-card .board-shared { display:flex; align-items:center; gap:10px; padding:10px 13px; }
+.board-card .board-caption strong { color:var(--node-accent); font-size:13px; font-weight:600; }
+.board-card .board-caption b { margin-left:auto; font-size:12px; font-weight:500; font-variant-numeric:tabular-nums; color:#b6dcd2; }
+.board-card .board-shared { padding-top:0; color:#aebfc4; }
+.board-card .board-shared b { flex:none; font-weight:500; color:#e0ccb0; }
+.board-card .board-shared span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.board-card .board-scroll { max-height:228px; overflow:auto; scrollbar-width:thin; overscroll-behavior:contain; }
+.board-card .board-scroll:focus-visible { outline:2px solid #87cdb8; outline-offset:-2px; }
+.board-card table { width:100%; min-width:680px; border-spacing:0; border-collapse:separate; table-layout:fixed; font:12px/1.55 system-ui,sans-serif; text-align:left; }
+.board-card col:nth-child(1) { width:49px; }
+.board-card col:nth-child(2) { width:78px; }
+.board-card col:nth-child(3) { width:68px; }
+.board-card col:nth-child(4) { width:16%; }
+.board-card col:nth-child(5) { width:21%; }
+.board-card col:nth-child(6) { width:19%; }
+.board-card table :is(th,td) { padding:9px 10px; border-top:1px solid #2c3c42; vertical-align:top; overflow-wrap:anywhere; }
+.board-card tr > * + * { border-left:1px solid #2a393e; }
+.board-card thead th { position:sticky; top:0; z-index:2; background:#203034; color:#afc4c9; font-weight:500; padding-block:7px; }
+.board-card tr > th:first-child { position:sticky; left:0; text-align:center; }
+.board-card thead th:first-child { z-index:3; }
+.board-card tbody th { background:#162328; color:var(--node-accent); font:600 13px/1.55 ui-monospace,monospace; }
+.board-card tbody tr:hover { background:#1c2a2f; }
+.board-card td div { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; white-space:pre-line; }
+.board-card td b { font-weight:500; font-variant-numeric:tabular-nums; }
+.board-card td small { display:block; color:#91abae; font-size:10px; margin-top:3px; }
+.board-card td:last-child { color:#b1c4ca; }
+.board-card .board-scroll > p { margin:0; padding:26px 12px; text-align:center; color:#a7bbbf; }
+.board-card table td.board-visual { padding:6px 8px; vertical-align:middle; }
+.board-visual .studio-image-result.is-shot { margin:0; padding:0; border:0; background:none; }
+.board-visual .studio-image-result-thumb,.board-visual .board-pending {
+  box-sizing:border-box; width:100%; height:84px; border-radius:6px; background:#0c1418;
+}
+.board-visual .studio-image-result-thumb img { display:block; width:100%; height:100%; object-fit:contain; }
+.board-visual .studio-image-result-thumb:hover { outline:1px solid #94ccba; }
+.board-visual .board-pending { display:flex; align-items:center; justify-content:center; gap:7px; color:#a2b9bd; border:1px dashed #3b5057; font-size:12px; }
+.board-visual [role=alert] { color:#e1a698; margin:0; }
+.board-visual dialog header { display:flex; align-items:center; justify-content:space-between; }
+.board-visual dialog header button { background:#2b393f; color:#dceceb; border-radius:6px; padding:6px 12px; }
+.board-card .board-caption { flex-wrap:wrap; gap:5px 10px; }
+.board-card .board-caption .board-frames-count { display:inline-flex; gap:5px; align-items:center; font-size:11px; color:#a6c2c4; }
+.board-card .board-time { display:block; position:relative; height:3px; background:#304347; border-radius:2px; margin-top:7px; overflow:hidden; }
+.board-card .board-time i { position:absolute; min-width:2px; top:0; height:100%; background:#91d8c2; border-radius:2px; }
+.board-card td[data-field=framing] { color:#f4dbad; }
+.board-card tbody tr:hover th { color:#aceedc; }

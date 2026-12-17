@@ -1,0 +1,18 @@
+packages:
+  - "apps/desktop"
+  - "packages/*"
+storeDir: .pnpm-home/store
+virtualStoreDirMaxLength: 60
+allowBuilds:
+  '@ffmpeg-installer/win32-x64': false
+  '@ffmpeg-installer/win32-ia32': false
+  '@ffmpeg-installer/linux-x64': false
+  '@ffmpeg-installer/linux-ia32': false
+  '@ffmpeg-installer/linux-arm64': false
+  '@ffmpeg-installer/linux-arm': false
+  '@ffmpeg-installer/darwin-x64': false
+  '@ffmpeg-installer/darwin-arm64': false
+  esbuild: true
+  koffi: true
+  protobufjs: false
+  tos-crc64-js: false
