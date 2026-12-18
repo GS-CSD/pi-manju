@@ -16,7 +16,7 @@ export function simpleVideoInput(node: StudioNode, project?: VideoProject) {
     !project?.graph.edges.some(e => e.targetNodeId === node.id && !['prompt','image'].includes(e.targetPortId));
 }
 function settingsSignature(project: VideoProject, node: StudioNode) {
-  const {prompt, duration, timedShot, storyboardFrame, ...settings} = node.params;
+  const {prompt, duration, timedShot, storyboardFrame, tailFrameId, shotUploadId, ...settings} = node.params;
   const links = project.graph.edges.filter(e => e.targetNodeId === node.id && e.targetPortId !== 'prompt' && !(storyboardFrame && e.targetPortId==='image'))
     .map(e => [e.sourceNodeId,e.sourcePortId,e.targetPortId]);
   return JSON.stringify([node.providerBinding,settings,node.inputs,links]);
@@ -24,7 +24,7 @@ function settingsSignature(project: VideoProject, node: StudioNode) {
 
 /** A video input can be a linked table, a pasted table, or one long shot. Keep the original node as
  * part one. Extra parts have independent approvals/jobs, never a hidden HTTP loop. */
-export function directVideoShots(project: VideoProject, node: StudioNode, durations: number[], id: (prefix:string) => string) {
+export function directVideoShots(project: VideoProject, node: StudioNode, durations: number[], id: (prefix:string) => string, chainFromTail?:boolean) {
   if (node.capabilityId !== 'video.generate') return;
   const tag = readTimedShot(node);
   if (tag && (!tag.direct || tag.order !== 1)) return;
@@ -39,7 +39,7 @@ export function directVideoShots(project: VideoProject, node: StudioNode, durati
   const model=node.providerBinding?.modelId??'';
   // Standalone Vidu requests have a hard duration limit in the editor. An out-of-range
   // input must fail validation, not turn into several billable requests.
-  const nativeClip = Object.hasOwn(VIDU_VIDEO_MODELS,model) ||
+  const nativeClip = Object.hasOwn(VIDU_VIDEO_MODELS,model) || model==='kling-4.5-preview' ||
     (['kling-4.0','kling-4.0-flash','jimeng_ti2v_v30_pro'].includes(model) &&
       typeof seconds==='number' && durations.includes(seconds));
   const needsTiming = !nativeClip && typeof seconds === 'number' && seconds > 0 && !!short.length && !short.includes(seconds);
@@ -109,6 +109,8 @@ export function directVideoShots(project: VideoProject, node: StudioNode, durati
     const fullPrompt = [note,prompt].filter(Boolean).join('\n');
     const frame=frames[shot.sequence-1];
     const params:StudioNode['params'] = {...(previous ?? node).params,prompt:fullPrompt,duration:shot.request,timedShot:shot,...(note && {shotNote:note})};
+    if(chainFromTail!==undefined && !previous?.outputAssetIds.length)params.chainFromTail=chainFromTail;
+    if(!previous || !params.chainFromTail){delete params.tailFrameId;delete params.shotUploadId;}
     if(managed) {
       const edge=previous && project.graph.edges.find(e=>e.targetNodeId===previous.id && e.targetPortId==='image');
       if(previous && ((tag && previous.params.storyboardInput!==boardId) || previous.params.firstFrameAssetId!==undefined || previous.params.first_frame_url ||

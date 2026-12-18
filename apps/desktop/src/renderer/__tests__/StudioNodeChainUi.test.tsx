@@ -131,3 +131,23 @@ it('continues an image node into the storyboard reference input without generati
  await waitFor(()=>expect(JSON.parse(localStorage.getItem('jarvis.videoStudio.project.v1')!).graph.edges[0]).toMatchObject({sourcePortId:'image',targetPortId:'reference'}));
  expect(askAi).not.toHaveBeenCalled();
 });
+
+it('opens a stored cycle without crashing and only disconnects the proposed edge on confirmation',async()=>{
+  const p=twoNodes();
+  for(const n of p.graph.nodes)n.capabilityId='image.generate';
+  const wire={id:'forward',sourceNodeId:'brief',sourcePortId:'image',targetNodeId:'script',targetPortId:'reference'};
+  p.graph.edges=[wire,{...wire,id:'back',sourceNodeId:'script',targetNodeId:'brief'}];
+  localStorage.setItem('jarvis.videoStudio.project.v1',JSON.stringify(p));
+  const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  try{
+    render(<VideoStudio askAi={vi.fn()}/>);
+    const button=screen.getByRole('button',{name:'检查并修复环路'});
+    expect(screen.getByText(/创意起点 → 目标剧本 → 创意起点/)).toBeInTheDocument();
+    expect(nativeFlow.props.edges.every((edge:any)=>edge.className.includes('is-cyclic'))).toBe(true);
+    fireEvent.click(button);expect(nativeFlow.props.edges).toHaveLength(2);
+    fireEvent.click(button);
+    await waitFor(()=>expect(screen.queryByRole('button',{name:'检查并修复环路'})).toBeNull());
+    expect(nativeFlow.props.edges.map((e:any)=>e.id)).toEqual(['forward']);
+    expect(nativeFlow.props.nodes).toHaveLength(2);
+  }finally{confirm.mockRestore();}
+});

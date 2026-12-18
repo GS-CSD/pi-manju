@@ -46,6 +46,7 @@ export function StoryboardCard({ frames, text, generated, status, awaitingResult
             <td><div title={row.motion}>{row.motion || '—'}</div></td>
             <td data-field="description"><div title={row.description}>{row.description||'—'}</div></td>
             <td className="board-visual">
+              {frame.asset?.provenance.source==='derived' && <small>上段尾帧</small>}
               {frame.asset?.provenance.source==='upload' && <small>建模参考图</small>}
               {frame.asset ? <NodeImagePreview compact key={frame.asset.id+frame.asset.uri} uri={frame.asset.uri} title={`画布第 ${index+1} 镜首帧`}/>
                 : <span className="board-pending"><Picture size={16}/>{frame.issue}</span>}

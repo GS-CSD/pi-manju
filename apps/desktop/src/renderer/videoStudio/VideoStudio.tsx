@@ -6,7 +6,7 @@ import {storyboardImages} from './modeling/storyboardImages';
 import {agentLayoutId,useProviderLayout,orderedForDisplay} from './providers/cindy/useProviderLayout';
 import {preferenceKey,usePreferences,savePreference} from './providers/cindy/modelPreferences';
 import {useHiddenModels,useVisibilityHost} from './providers/cindy/modelVisibility';
-import {storyboardScenes,storyboardVideo} from '@jarvis/runtime/videoStudio/browser';
+import {acceptsEndFrame,shotVideoAdapter,storyboardScenes,storyboardVideo} from '@jarvis/runtime/videoStudio/browser';
 import {codexImageCatalog} from './providers/codexImageCatalog';
 import {MotionRenderProgress} from './MotionRenderProgress';
 import {useCodeMotionTask} from './useCodeMotionTask';
@@ -95,7 +95,7 @@ import {
   isCanvasWorkflowActive,
   type CanvasWorkflowRun,
   type CanvasWorkflowConnection,
-  buildStudioProductionFlow,
+  buildStudioProductionFlow, findCanvasCycle, planCycleRepair,
   canConnectCanvasAgents, createCanvasConnectionCheck,
   resolveCanvasAgentInputs,
   createEmptyVideoProject,
@@ -869,7 +869,9 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
     },
     onContinue:continueFromNode
   }), [project, selectedNodeId, groupSelection, historySwitchLocked, deletionLocked,isValidCanvasConnection]);
-  const edges = useMemo(() => flowEdges(project, selectedNodeId ? [selectedNodeId] : groupSelection), [project, selectedNodeId, groupSelection]);
+  const cycle = useMemo(()=>findCanvasCycle(project.graph),[project.graph.nodes,project.graph.edges]);
+  const edges = useMemo(() => flowEdges(project, selectedNodeId ? [selectedNodeId] : groupSelection,
+    new Set(cycle?.edgeIds)), [project, selectedNodeId, groupSelection,cycle]);
   const assets = useMemo(() => Object.values(project.assetIndex).sort((left, right) =>
     right.createdAt.localeCompare(left.createdAt)
   ), [project.assetIndex]);
@@ -1050,7 +1052,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
     }
   }
 
-  const productionFlow = useMemo(() => buildStudioProductionFlow(project), [project]);
+  const productionFlow = useMemo(() => cycle ? {nodes:[]} : buildStudioProductionFlow(project), [project,cycle]);
   const productionPhases = useMemo(() => [...new Set(productionFlow.nodes.map(node => node.phase))], [productionFlow]);
   const executionModels = useMemo<ExecutionModelOption[]>(() => {
     if (!selectedNode) return [];
@@ -1211,10 +1213,10 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
     }catch(e){setPlannerError((e as Error).message);}
   }
 
-  async function submitWorkflow({staged,storyboardId,storyboardImages}: ReturnType<typeof prepareShotSubmission>,after?:AfterFrames): Promise<void> {
+  async function submitWorkflow({staged,storyboardId,storyboardImages,targetNodeId}: ReturnType<typeof prepareShotSubmission>,after?:AfterFrames): Promise<void> {
     const report=after?setPlannerError:setExecutionError;
     if (!providerBridge?.startWorkflow || (after&&(!providerBridge.getWorkflow||!providerBridge.stopWorkflow))) {report('当前服务不支持首帧流程，请更新服务。');return;}
-    const workflowPlan = planCanvasWorkflow(staged, storyboardId, storyboardImages);
+    const workflowPlan = planCanvasWorkflow(staged, storyboardId, storyboardImages,targetNodeId);
     const workflowBlockers = [...workflowPlan.blockers];
     const nodesById = new Map(staged.graph.nodes.map(node => [node.id,node]));
     const byRoute = new Map(models.map(model => [JSON.stringify([model.connectionId,model.remoteId]),model]));
@@ -1231,7 +1233,15 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
       JSON.stringify(storyboardImages)!==JSON.stringify(after.order.needed)))workflowBlockers.push('实际补图范围与授权不符，请重新核对。');
     if (workflowBlockers.length) { report(workflowBlockers.join("\n")); return; }
     if (!workflowPlan.executeNodeIds.length) { report("当前节点已具备输出，没有需要执行的步骤。"); return; }
-    if (!after && !confirmTimedGeneration(staged, workflowPlan.executeNodeIds.map(id => nodesById.get(id)!), providers, setExecutionError)) return;
+    const planned=workflowPlan.executeNodeIds.map(id => nodesById.get(id)!);
+    const reused=workflowPlan.reusedNodeIds.length;
+    const branchSummary=targetNodeId ? [
+      '运行到「'+nodesById.get(targetNodeId)!.title+'」',
+      '执行 '+planned.length+' 个，复用 '+reused+' 个，跳过 '+(nodesById.size-planned.length-reused)+' 个。',
+      ...planned.slice(0,8).map(n=>'· '+n.title+'（'+n.providerBinding!.modelId+'）'),
+      ...(planned.length>8?['…另有 '+(planned.length-8)+' 个节点']:[]),''
+    ].join('\n') : '';
+    if (!after && !confirmTimedGeneration(staged, planned, providers, setExecutionError,branchSummary)) return;
     if(submittingWorkflow.current)return;
     submittingWorkflow.current=true;
     setWorkflowStarting(true);
@@ -1245,7 +1255,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
       if(after && ('request' in after?after.agentKey!==currentThreeKey.current:JSON.stringify(liveSceneRoute.current)!==JSON.stringify(after.route)))
         throw Error('所选模型已变化，请重新授权。');
       if (staged !== project) { latestProject.current = staged; setProject(staged); }
-      const run = await providerBridge.startWorkflow({ project: prepared, approvedNodeIds: workflowPlan.executeNodeIds, ...(storyboardId && {storyboardId}), ...(storyboardImages !== undefined && {storyboardImages}) });
+      const run = await providerBridge.startWorkflow({ project: prepared, approvedNodeIds: workflowPlan.executeNodeIds, ...(targetNodeId && {targetNodeId}), ...(storyboardId && {storyboardId}), ...(storyboardImages !== undefined && {storyboardImages}) });
       if(!mounted.current || latestProject.current.id!==staged.id || latestProject.current.headRevision!==staged.headRevision)
         throw Error('项目已变化，未回填旧任务，请检查原任务状态。');
       if(run.projectId!==staged.id || run.project.id!==staged.id || run.baseRevision!==staged.headRevision || !run.id)
@@ -1571,10 +1581,38 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
     });
   }
 
+  function repairCycles() {
+    if(!cycle || deletionLocked || pendingPatch)return;
+    try {
+      const cuts=planCycleRepair(project.graph);
+      if(!cuts.length)return;
+      const titles=new Map(project.graph.nodes.map(n=>[n.id,n.title]));
+      const wires=cuts.map(e=>titles.get(e.sourceNodeId)+' / '+portLabel(e.sourcePortId)+' → '+titles.get(e.targetNodeId)+' / '+portLabel(e.targetPortId));
+      const operations=cuts.map(edge=>({type:'disconnectPorts' as const,edgeId:edge.id}));
+      const result=applyProjectPatch(project,{baseRevision:project.headRevision,summary:'修复画布循环依赖',operations},
+        validationCapabilities,{revisionId:revisionId(),now:nowIso()});
+      const stale=result.project.graph.nodes.filter((n,i)=>n.status==='stale' && project.graph.nodes[i].status!=='stale').length;
+      if(!window.confirm(['断开以下 '+cuts.length+' 条连线？',...wires,
+          '保留所有节点和素材。'+stale+' 个结果会标记为过期，本次不执行生成。'].join('\n')))return;
+      if(latestProject.current.headRevision!==project.headRevision || latestProject.current.id!==project.id)return;
+      latestProject.current=result.project;
+      setProject(result.project);
+      setExecutionError('');setPlannerError('');
+      setLayoutNotice('已解除循环依赖，断开 '+cuts.length+' 条连线。');
+    }catch(error){setLayoutNotice(error instanceof Error?error.message:'无法安全修复，请核对节点输入。');}
+  }
+
+  function explainInvalidLink(source:string,target:string){
+    const candidate={id:'candidate_connection',sourceNodeId:source,targetNodeId:target,sourcePortId:'',targetPortId:''};
+    const loop=findCanvasCycle({...project.graph,edges:[...project.graph.edges,candidate]});
+    if(loop)setLayoutNotice('已阻止连线。'+loop.message);
+    return loop?.message;
+  }
+
   function connectNodes(connection: Connection): void {
     if (historySwitchLocked || workbenchExpanded || !connection.sourceHandle || !connection.targetHandle) return;
     if (!isValidCanvasConnection(connection)) {
-      setExecutionError("不能连接这些端口：请检查素材类型、重复连接、输入数量或循环依赖。");
+      setExecutionError(explainInvalidLink(connection.source,connection.target) ?? "不能连接这些端口，请检查素材类型、重复连接或输入数量。");
       return;
     }
     editCanvas([{ type: "connectPorts", edge: {
@@ -2676,7 +2714,11 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
                 <button aria-label="新建项目" className="studio-history-button" type="button" disabled={!database.enabled || databaseBlocked || historySwitchLocked} onClick={() => { dismissProjectPanels(); setNewProjectError(""); setNewProjectTitle(""); setNewProjectOpen(true); }}><Plus size={17} /><span>新建项目</span></button>
                 <button aria-label="保存项目" className="studio-history-button" disabled={backgroundActive} onClick={saveProject} type="button"><Save size={17} /><span>保存项目</span></button>
                 <hr />
-                <button className="studio-agent-toggle" aria-label="运行流程" disabled={workflowBusy || localAssetsBusy || Boolean(activeNodeJob) || planning || !providerBridge?.startWorkflow} onClick={() => void startWorkflow()} type="button"><Play size={15} /><span>运行流程</span></button>
+                <button className="studio-agent-toggle" type="button" aria-label="运行到选中节点"
+                  title={selectedNode?'只运行「'+selectedNode.title+'」及必要上游':'请先选中目标节点'}
+                  disabled={!selectedNode || !!cycle || historySwitchLocked || !!pendingPatch || !providerBridge?.startWorkflow}
+                  onClick={()=>selectedNode && startWorkflow({targetNodeId:selectedNode.id})}><Play size={15}/><span>运行到选中节点</span></button>
+                <button className="studio-agent-toggle" aria-label="运行流程" disabled={!!cycle || workflowBusy || localAssetsBusy || Boolean(activeNodeJob) || planning || !providerBridge?.startWorkflow} onClick={() => void startWorkflow()} type="button"><Play size={15} /><span>运行流程</span></button>
                 <button className="studio-agent-toggle" aria-label="让 Agent 检查当前画布" type="button" disabled={workflowBusy || planning || databaseBlocked} onClick={() => { setChatOpen(true); setPrompt("请先调用工具检查当前画布的节点、输入、模型适配和原任务状态，列出真实阻塞与建议。不要应用修改或执行生成；没有分析工具的能力请明确说明。"); }}><Sparkles size={15} /><span>Agent 检查画布</span></button>
                 <hr />
                 <button aria-label="模型与中转配置" className="studio-history-button" onClick={() => setSettingsOpen(true)} type="button"><Server size={17} /><span>模型与中转配置</span></button>
@@ -2686,6 +2728,10 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
         </header>, toolbarTarget)}
 
         <section aria-label="Studio canvas workspace" className="studio-canvas-shell">
+          {cycle && <div className="studio-cycle-warning" role="alert">
+            <span>{cycle.message}</span>
+            <button type="button" disabled={deletionLocked || !!pendingPatch} onClick={repairCycles}>检查并修复环路</button>
+          </div>}
           <div className="canvas-view-bar">
           <details aria-label="Dynamic production flow" className="studio-production-flow">
             <summary><span className="studio-live-dot" />生产过程 <span>{nodes.length} 节点</span><span className="canvas-link-count">{project.graph.edges.length} 连线</span><ChevronDown size={12} /></summary>
@@ -2698,7 +2744,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
                 ? productionPhases.map(phase => <i key={phase}>{productionPhaseLabels[phase]}</i>)
                 : <i>等待方案</i>}
             </div>
-            <small>{productionFlow.nodes.some(node => node.phase === "evaluation") ? "质检失败仅返工问题分支" : "方案需包含质检回路"}</small>
+            <small>{cycle ? '请先处理循环依赖' : productionFlow.nodes.some(node => node.phase === "evaluation") ? "质检失败仅返工问题分支" : "方案需包含质检回路"}</small>
           </details>
             <div className="studio-canvas-statusbar">
               <button aria-label="资产管理" aria-expanded={mobileAssetsOpen} onClick={() => setMobileAssetsOpen(value => !value)} type="button"><FolderOpen size={16} /><span>资产管理</span></button>
@@ -2718,7 +2764,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
             deleteKeyCode={null}
             colorMode="dark"
             defaultViewport={project.graph.viewport}
-            edges={edgesVisible ? edges : []}
+            edges={edgesVisible ? edges : cycle ? edges.filter(edge=>edge.className?.includes('is-cyclic')) : []}
             fitView={nodes.length > 0 && project.graph.viewport.x === 0 && project.graph.viewport.y === 0 && project.graph.viewport.zoom === 1}
             fitViewOptions={{ maxZoom: 1 }}
             maxZoom={2.2}
@@ -2729,6 +2775,11 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
             onInit={instance => { flowInstance.current = instance; }}
             onConnect={connectNodes}
             onConnectEnd={(event, state) => {
+              if (!historySwitchLocked && !workbenchExpanded && !state.isValid && state.fromNode && state.toNode && state.toHandle) {
+                if(state.fromHandle?.type==='source')explainInvalidLink(state.fromNode.id,state.toNode.id);
+                else explainInvalidLink(state.toNode.id,state.fromNode.id);
+                return;
+              }
               if (historySwitchLocked || workbenchExpanded || state.isValid || !state.fromNode || state.fromHandle?.type !== "source" || !state.fromHandle.id
                 || !(event.target instanceof Element) || !event.target.closest(".react-flow__pane")) return;
               const point = "changedTouches" in event ? event.changedTouches[0] : event;
@@ -2982,13 +3033,29 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
                   {continuity ? <><label>镜头编号<input aria-label="镜头编号" type="number" min={1} value={continuity.sequence} onChange={event => editCanvas([{ type: "setNodeParams", nodeId: selectedNode.id, params: continuityParams(selectedNode, { sequence: Number(event.target.value) }) }], "设置镜头编号")} /></label><label>关系<select aria-label="镜头关系" value={continuity.relation} onChange={event => editCanvas([{ type: "setNodeParams", nodeId: selectedNode.id, params: continuityParams(selectedNode, { relation: event.target.value as "opening" | "continuation" | "cut" | "match" }) }], "设置镜头关系")}><option value="opening">开场</option><option value="continuation">接续上一镜</option><option value="match">匹配剪辑</option><option value="cut">直接切换</option></select></label><label>连续性要求<textarea aria-label="连续性要求" defaultValue={continuity.continuityPrompt ?? ""} onBlur={event => editCanvas([{ type: "setNodeParams", nodeId: selectedNode.id, params: continuityParams(selectedNode, { continuityPrompt: event.target.value.trim() }) }], "设置连续性要求")} placeholder="动作、视线、光线和主体位置如何承接上一镜…" /></label><label>上一镜尾帧地址<input aria-label="上一镜尾帧地址" type="url" defaultValue={continuity.previousShotOutFrame ?? ""} placeholder="https://…/shot-01-out.jpg（可选）" onBlur={event => editCanvas([{ type: "setNodeParams", nodeId: selectedNode.id, params: continuityParams(selectedNode, { previousShotOutFrame: event.target.value.trim() }) }], "设置上一镜尾帧")} /></label><label>当前镜首帧地址<input aria-label="当前镜首帧地址" type="url" defaultValue={continuity.currentShotFirstFrame ?? ""} placeholder="https://…/shot-02-first.jpg（可选）" onBlur={event => editCanvas([{ type: "setNodeParams", nodeId: selectedNode.id, params: continuityParams(selectedNode, { currentShotFirstFrame: event.target.value.trim() }) }], "设置当前镜首帧")} /></label></> : null}
                   {continuity?.prevShotId ? <small>上一镜：{continuity.prevShotId} · {previous ? "已找到视频节点" : "等待上一镜节点"}</small> : null}
                 </section>; })()}
-                {(() => { const vidu=providers.some(provider=>provider.id===selectedNode.providerBinding?.connectionId && provider.manifestId==='vidu');
-                const noReferences=vidu && selectedNode.providerBinding?.modelId==='viduq3-pro';
-                const kling = providers.some(provider=>provider.id===selectedNode.providerBinding?.connectionId && provider.manifestId==='kling'); const officialSeedance = providers.some(provider => provider.id === selectedNode.providerBinding?.connectionId && provider.manifestId === "volcengine-seedance"); const jimeng = selectedNode.providerBinding?.modelId === "jimeng_ti2v_v30_pro"; const seedance25 = officialSeedance && /seedance[-_.]?2[-_.]?5/i.test(selectedNode.providerBinding?.modelId ?? ""); return <>
+                {(() => {
+                const manifest=providers.find(provider=>provider.id===selectedNode.providerBinding?.connectionId)?.manifestId;
+                const model=selectedNode.providerBinding?.modelId ?? '';
+                const adapter=shotVideoAdapter(manifest ?? '',model);
+                const vidu=manifest==='vidu', kling=manifest==='kling', officialSeedance=manifest==='volcengine-seedance';
+                const wan=manifest==='dashscope-wan27-i2v' || manifest==='dashscope-wan27-t2v';
+                const jimeng=model==='jimeng_ti2v_v30_pro';
+                const noReferences=wan || adapter==='kling-preview' || (vidu && model==='viduq3-pro');
+                const seedance25=officialSeedance && /seedance[-_.]?2[-_.]?5/i.test(model);
+                const endLabel=!selectedNode.params.timedShot && !selectedNode.params.storyboardInput && acceptsEndFrame(adapter) ? (wan?'万相':vidu?'Vidu':kling?'可灵':'Seedance') : undefined;
+                return <>
                 <label>图片用途<select aria-label="视频图片用途" value={String(selectedNode.params.image_mode ?? "first_frame")} onChange={event => setVideoReferenceMode(event.target.value)}><option value="first_frame">首帧图片</option>{((!jimeng && !noReferences) || selectedNode.params.image_mode==="reference_image")&&<option disabled={jimeng || noReferences} value="reference_image">多图参考（需模型支持）</option>}</select></label>
-                {((!vidu && !jimeng) || !!selectedNode.params.reference_video_url) && <label>{kling?'参考视频地址':'参考视频地址 / Ark 素材 ID'}<input key={`${selectedNode.id}:mp4`} aria-label="视频参考 MP4 地址" type="url" defaultValue={String(selectedNode.params.reference_video_url ?? "")} placeholder={kling?"https://…/reference.mp4":"https://…/reference.mp4 或 asset://…"} onBlur={event => editCanvas([{ type: "setNodeParams", nodeId: selectedNode.id, params: { ...selectedNode.params, reference_video_url: event.target.value.trim() } }], "设置 MP4 视频参考")} /></label>}
-                {(officialSeedance || vidu || kling && selectedNode.providerBinding?.modelId==='kling-4.0' || (jimeng || kling) && !!selectedNode.params.last_frame_url) &&
-                  <label>尾帧图片地址<input key={`${selectedNode.id}:last`} aria-label={vidu?'Vidu 尾帧图片地址':jimeng?'清除不支持的尾帧':kling?'可灵尾帧图片地址':'Seedance 尾帧图片地址'} type="url" defaultValue={String(selectedNode.params.last_frame_url ?? "")} placeholder="https://…/last.png（可选）" onBlur={event => editCanvas([{ type: "setNodeParams", nodeId: selectedNode.id, params: { ...selectedNode.params, last_frame_url: event.target.value.trim() } }], vidu?'设置 Vidu 尾帧':jimeng?'清除尾帧':kling?'设置可灵尾帧':'设置 Seedance 尾帧')}/></label>}
+                {((!vidu && !jimeng && !wan && adapter!=='kling-preview') || !!selectedNode.params.reference_video_url) && <label>{kling?'参考视频地址':'参考视频地址 / Ark 素材 ID'}<input key={`${selectedNode.id}:mp4`} aria-label="视频参考 MP4 地址" type="url" defaultValue={String(selectedNode.params.reference_video_url ?? "")} placeholder={kling?"https://…/reference.mp4":"https://…/reference.mp4 或 asset://…"} onBlur={event => editCanvas([{ type: "setNodeParams", nodeId: selectedNode.id, params: { ...selectedNode.params, reference_video_url: event.target.value.trim() } }], "设置 MP4 视频参考")} /></label>}
+                {(endLabel || !!selectedNode.params.last_frame_url) &&
+                  <label>{endLabel?'尾帧图片地址':'请清除不支持的尾帧'}
+                    <input key={`${selectedNode.id}:last`} aria-label={endLabel?endLabel+' 尾帧图片地址':'清除不支持的尾帧'} type="url"
+                      defaultValue={String(selectedNode.params.last_frame_url ?? "")} placeholder="https://…/last.png（可选）"
+                      onBlur={event => {
+                        const url=event.target.value.trim();
+                        if(url!==(selectedNode.params.last_frame_url??''))editCanvas([{type:"setNodeParams",nodeId:selectedNode.id,
+                          params:{...selectedNode.params,last_frame_url:url}}],url?'设置尾帧':'清除尾帧');
+                      }}/>
+                  </label>}
                 {officialSeedance && <>
                   <label>参考音频地址<input key={`${selectedNode.id}:audio`} aria-label="Seedance 参考音频地址" type="url" defaultValue={String(selectedNode.params.reference_audio_url ?? "")} placeholder="https://…/voice.wav 或连接音频节点" onBlur={event => editCanvas([{ type: "setNodeParams", nodeId: selectedNode.id, params: { ...selectedNode.params, reference_audio_url: event.target.value.trim() } }], "设置 Seedance 参考音频")}/></label>
                   <label>任务类型<select aria-label="Seedance 任务类型" value={String(selectedNode.params.omni_reference_task_type ?? "auto")} onChange={event => editCanvas([{ type: "setNodeParams", nodeId: selectedNode.id, params: { ...selectedNode.params, omni_reference_task_type: event.target.value } }], "设置 Seedance 任务类型")}><option value="auto">自动判断</option><option value="reference">参考素材生成</option><option value="edit">编辑参考视频</option><option value="extend">延长参考视频</option></select></label>

@@ -1,7 +1,23 @@
 import { viduDurations } from './vidu';
 import type { ProviderOperation } from './providerModel';
 
-export type ShotVideoAdapter = 'vidu-video' | 'kling-video' | 'kling-flash' | 'seedance-video' | 'jimeng-video' | 'minimax-hailuo' | 'minimax-h3' | 'wan27-i2v';
+// Adapters that can consume a decoded JPEG as the actual start of a clip.
+// A separately specified end image is a different, optional capability.
+const frameAdapters = [
+  'vidu-video', 'kling-video', 'kling-flash', 'kling-preview', 'seedance-video', 'jimeng-video',
+  'minimax-hailuo', 'minimax-h3', 'wan27-i2v'
+] as const satisfies readonly ProviderOperation['requestAdapter'][];
+export type ShotVideoAdapter = typeof frameAdapters[number];
+
+export function acceptsShotFrame(adapter?: string): adapter is ShotVideoAdapter {
+  return frameAdapters.some(value => value === adapter);
+}
+
+export function acceptsEndFrame(adapter?: string) {
+  return adapter === 'seedance-video' || adapter === 'kling-video' || adapter === 'kling-preview' ||
+    adapter === 'vidu-video' || adapter === 'wan27-i2v';
+}
+
 export function isSeedance25(model: string) { return /seedance[-_.]?2[-_.]?5/i.test(model); }
 
 /** Durations accepted by the existing generation adapters, not an account entitlement. */
@@ -10,6 +26,7 @@ export function videoDurations(adapter: ProviderOperation['requestAdapter'], mod
   switch (adapter) {
     case 'vidu-video': return viduDurations(model);
     case 'kling-video': return range(3,30);
+    case 'kling-preview': return range(3,45);
     case 'kling-flash': return range(3,20);
     case 'seedance-video': return range(2, isSeedance25(model) ? 30 : 15);
     case 'jimeng-video': return [5, 10];
@@ -27,7 +44,7 @@ export function videoSubmissionDurations(manifestId: string, model: string, dire
 export function shotVideoAdapter(manifestId: string, model: string): ShotVideoAdapter | undefined {
   switch (manifestId) {
     case 'vidu': return viduDurations(model).length?'vidu-video':undefined;
-    case 'kling': return model==='kling-4.0-flash'?'kling-flash':model==='kling-4.0'?'kling-video':undefined;
+    case 'kling': return model==='kling-4.5-preview'?'kling-preview':model==='kling-4.0-flash'?'kling-flash':model==='kling-4.0'?'kling-video':undefined;
     case 'volcengine-seedance': return 'seedance-video';
     case 'volcengine-jimeng': return model==='jimeng_ti2v_v30_pro'?'jimeng-video':undefined;
     case 'volcengine-jimeng-video': return 'jimeng-video';

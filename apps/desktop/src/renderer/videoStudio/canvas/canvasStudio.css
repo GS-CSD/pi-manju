@@ -193,3 +193,19 @@
 @media(max-width:600px) and (min-height:631px) {
   .canvas-first.is-node-editing.has-node-composer { --node-composer-height:clamp(298px,43dvh,350px); }
 }
+
+.studio-cycle-warning {
+  display:flex; align-items:center; justify-content:space-between; gap:10px;
+  padding:8px 14px; background:#30291f; border-bottom:1px solid #624b30;
+  color:#ffdcaa; font-size:13px; flex:none;
+}
+.studio-cycle-warning span { overflow-wrap:anywhere; max-height:5em; overflow:auto; }
+.studio-cycle-warning button {
+  padding:6px 10px; border:1px solid #906e48; border-radius:7px;
+  flex:none; color:inherit; background:#423420; cursor:pointer;
+}
+.studio-cycle-warning button:disabled { opacity:.5; cursor:default; }
+
+.canvas-first.is-node-editing .studio-canvas-shell .studio-flow-edge.is-cyclic .react-flow__edge-path {
+  stroke:#ffb960; stroke-width:3; stroke-dasharray:7 4;
+}

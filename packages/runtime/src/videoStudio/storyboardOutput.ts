@@ -76,9 +76,10 @@ export function storyboardScenes(project:VideoProject,boardId:string,selection:n
 }
 
 /** An unbound node is a real graph input. Splitting waits for a known provider duration contract. */
-export function storyboardVideo(project:VideoProject,boardId:string,route:VideoRoute|undefined,id:Id) {
+export function storyboardVideo(project:VideoProject,boardId:string,route:VideoRoute|undefined,id:Id,chainFromTail=true) {
   const {board,table}=source(project,boardId);
   const rows=timeShotTable(table);
+  if(route?.manifestId==='dashscope-wan27-t2v')chainFromTail=false;
   const previous=project.graph.nodes.find(n=>{
     if(n.capabilityId!=='video.generate')return false;
     const tag=readTimedShot(n);
@@ -88,27 +89,28 @@ export function storyboardVideo(project:VideoProject,boardId:string,route:VideoR
     return {operations:[] as ProjectOperation[],nodeId:previous.id};
   }
   if(route && ['dashscope-wan27-i2v','minimax-hailuo'].includes(route.manifestId)){
-    const missing=rows.find(row=>!readyShotFrame(project,board,table,row.sequence));
+    const missing=rows.find(row=>(!chainFromTail || row.sequence===1) && !(chainFromTail && uploadedModelFrame(board,row,row.sequence,table.shared,project)) && !readyShotFrame(project,board,table,row.sequence));
     if(missing)throw Error(`第 ${missing.sequence} 镜缺少首帧，请补图或选择支持文生视频的模型。`);
   }
-  if(route && route.manifestId==='dashscope-wan27-t2v' && rows.some(row=>readyShotFrame(project,board,table,row.sequence)))
+  if(route && route.manifestId==='dashscope-wan27-t2v' && rows.some(row=>
+      uploadedModelFrame(board,row,row.sequence,table.shared,project) || readyShotFrame(project,board,table,row.sequence)))
     throw Error('当前模型仅支持文生视频，已有首帧请改选支持图片的模型。');
   if(previous && route){
       const bound={...previous,providerBinding:route.binding};
-      const split=directVideoShots(project,bound,videoSubmissionDurations(route.manifestId,route.binding.modelId,true),id);
+      const split=directVideoShots(project,bound,videoSubmissionDurations(route.manifestId,route.binding.modelId,true),id,chainFromTail);
       if(!split)throw Error('请先核对分镜与视频模型。');
       const operations:ProjectOperation[]=[{type:'bindProvider',nodeId:previous.id,binding:route.binding},...split.operations];
       return {operations,nodeId:previous.id};
   }
   const node:StudioNode={id:id('node'),title:route?'镜 01 · 视频 1':'分镜视频 · '+board.title.slice(0,80),capabilityId:'video.generate',capabilityVersion:'1',
-    position:nextPosition(project,board),inputs:{},params:{storyboardInput:boardId},
+    position:nextPosition(project,board),inputs:{},params:{storyboardInput:boardId,chainFromTail},
     ...(route && {providerBinding:route.binding}),status:'draft',approval:'required',outputAssetIds:[]};
   const edge={id:id('edge'),sourceNodeId:boardId,sourcePortId:'storyboard',targetNodeId:node.id,targetPortId:'prompt'};
   const operations:ProjectOperation[]=[{type:'addNode',node},{type:'connectPorts',edge}];
   if(route){
     const staged={...project,graph:{...project.graph,nodes:[...project.graph.nodes,node],edges:[...project.graph.edges,edge]}};
     const durations=videoSubmissionDurations(route.manifestId,route.binding.modelId,true);
-    const split=directVideoShots(staged,node,durations,id);
+    const split=directVideoShots(staged,node,durations,id,chainFromTail);
     if(!split)throw Error('无法按所选视频模型拆分，请先核对分镜。');
     operations.push(...split.operations);
   }

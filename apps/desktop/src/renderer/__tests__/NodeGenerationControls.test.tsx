@@ -38,3 +38,22 @@ it('sets an image size and restores the model default without losing the prompt'
   fireEvent.click(screen.getByRole('radio', {name:'默认'}));
   expect(onChange).toHaveBeenLastCalledWith({prompt:'keep'});
 });
+
+it('shows only Preview settings and keeps the frame ratio locked with an image',()=>{
+  const video={...node('video.generate'),providerBinding:{connectionId:'k',modelId:'kling-4.5-preview',operationId:'video.preview'}};
+  const onChange=vi.fn();
+  const props={providers:[{id:'k',manifestId:'kling'}] as Parameters<typeof NodeGenerationControls>[0]['providers'],disabled:false,onChange};
+  const {rerender}=render(<NodeGenerationControls node={video} {...props}/>);
+  expect(screen.getByLabelText('视频时长')).toHaveAttribute('min','3');
+  expect(screen.getByLabelText('视频时长')).toHaveAttribute('max','45');
+  expect(screen.getByLabelText('视频时长')).toHaveAttribute('step','1');
+  expect(screen.getByLabelText('视频分辨率').querySelectorAll('option')).toHaveLength(3);
+  expect(screen.getByRole('option',{name:'480p 样片'})).toHaveValue('480p');
+  expect(screen.getByRole('option',{name:'1080p'})).toBeEnabled();
+  expect(screen.queryByLabelText('可灵动态范围')).toBeNull();
+  fireEvent.change(screen.getByLabelText('可灵提示词模式'),{target:{value:'precision'}});
+  expect(onChange).toHaveBeenCalledWith({prompt:'keep',prompt_mode:'precision'});
+  rerender(<NodeGenerationControls node={{...video,params:{first_frame_url:'https://cdn.example.org/first.png'}}} {...props}/>);
+  expect(screen.queryByLabelText('视频画幅')).toBeNull();
+  expect(screen.getByText('画面比例跟随首帧')).toBeVisible();
+});

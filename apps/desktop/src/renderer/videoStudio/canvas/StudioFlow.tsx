@@ -179,7 +179,7 @@ export function flowNodes(project: VideoProject, registry: ReturnType<typeof cre
   });
 }
 
-export function flowEdges(project: VideoProject, selectedIds: string[] = []): Edge[] {
+export function flowEdges(project: VideoProject, selectedIds: string[] = [], cyclic?: ReadonlySet<string>): Edge[] {
   const selected = new Set(selectedIds);
   const nodeById=new Map(project.graph.nodes.map(node=>[node.id,node]));
   return project.graph.edges.map(edge => ({
@@ -196,6 +196,6 @@ export function flowEdges(project: VideoProject, selectedIds: string[] = []): Ed
     labelBgPadding:[7,4],labelBgBorderRadius:5,
     animated: nodeById.get(edge.targetNodeId)?.status === 'running',
     markerEnd: { type: MarkerType.ArrowClosed },
-    className: `studio-flow-edge ${selected.has(edge.sourceNodeId) || selected.has(edge.targetNodeId) ? 'is-adjacent' : ''} ${nodeById.get(edge.targetNodeId)?.status==='failed'?'is-failed':''}`
+    className: `studio-flow-edge ${cyclic?.has(edge.id)?'is-cyclic':''} ${selected.has(edge.sourceNodeId) || selected.has(edge.targetNodeId) ? 'is-adjacent' : ''} ${nodeById.get(edge.targetNodeId)?.status==='failed'?'is-failed':''}`
   }));
 }

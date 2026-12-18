@@ -72,7 +72,9 @@ it('materializes a reusable board, isolated first frames and draft segments befo
   const plan=storyboardOperations(project,board.id,{image:{connectionId:'im',modelId:'i',operationId:'image.generate'},video:{connectionId:'vid',modelId:'v',operationId:'video.generate'},adapter:'minimax-h3'},id);
   const synced=apply(project,plan.operations);
   expect(planCanvasWorkflow(synced,board.id).blockers).toEqual([]);
-  expect(planCanvasWorkflow(synced,board.id).executeNodeIds).toHaveLength(12);
+  const pending=planCanvasWorkflow(synced,board.id).executeNodeIds.map(id=>synced.graph.nodes.find(n=>n.id===id)!);
+  expect(pending.filter(n=>n.capabilityId==='video.generate')).toHaveLength(6);
+  expect(pending.filter(n=>n.capabilityId==='image.generate')).toHaveLength(1);
 });
 it('uses generated stills then prioritizes per-row uploads in a continuous Blender scene and individual scenes',()=>{
   const {project,board,table}=create('使用 Blender 生成机甲短片');

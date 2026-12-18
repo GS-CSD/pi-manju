@@ -1,6 +1,6 @@
 import { buildViduRequest, createViduManifest, VIDU_BASE_URL, VIDU_MODELS } from './vidu';
 import { buildKlingRequest, createKlingManifest, KLING_BASE_URL, KLING_MODELS } from './kling';
-import { videoDurations } from './videoDuration';
+import { acceptsShotFrame, videoDurations } from './videoDuration';
 import { cindyProviderPresets } from './cindyProviderPresets';
 import { buildJimengRequest, createJimengManifest, createJimengProviderManifest, JIMENG_MODELS, JIMENG_BASE_URL, JIMENG_IMAGE_MODELS, JIMENG_VIDEO_MODELS } from "./jimeng";
 import { seedreamOptions } from './seedream';
@@ -87,8 +87,8 @@ export const MEDIA_PROVIDER_PRESETS: MediaProviderTemplate[] = [
     hint: '图片和视频共用一组 Vidu 凭据，按输入自动选择文生、首帧、首尾帧或图片参考模式。' },
   { id: 'kling', label: '可灵 Kling AI', category: '官方渠道', official: true, baseUrl: KLING_BASE_URL, authMode: 'api-key',
     defaultDiscoveryMode: 'manual', defaultModelIds: Object.keys(KLING_MODELS), createManifest: createKlingManifest,
-    notice: '请填写可灵中国区控制台新建的 API Key，无需添加 Bearer 前缀。旧版 AK/SK 不适用于 4.0。',
-    hint: 'Kling 4.0、4.0 Flash 视频与 Image 4.0 图片共用一个 API Key。' },
+    notice: '请填写可灵中国区控制台新建的 API Key，无需添加 Bearer 前缀。请勿使用旧版 AK/SK。',
+    hint: 'Kling 4.5 Preview、4.0、4.0 Flash 和 Image 4.0 共用一个 API Key。' },
   { id: "minimax-text", label: "MiniMax 官方 · 文本", category: "官方渠道", official: true, baseUrl: "https://api.minimax.cn/v1", authMode: "api-key", defaultDiscoveryMode: "manual", defaultModelIds: ["MiniMax-M3", "MiniMax-M2.7"], createManifest: () => ({ ...createDeepSeekTextManifest(), id: "minimax-text", title: "MiniMax 文本", modelDiscovery: undefined, capabilityRules: [{ capability: "chat.completions", remoteIdIncludes: ["minimax-"], operationId: "chat.completions" }] }), hint: "用于文本、剧本和分镜规划。" },
   { id: "minimax-image", label: "MiniMax 官方 · 图片", category: "官方渠道", official: true, baseUrl: "https://api.minimax.cn", authMode: "api-key", defaultDiscoveryMode: "manual", defaultModelIds: ["image-01", "image-01-live"], createManifest: createMiniMaxImageProviderManifest, hint: "支持文生图或单张人物参考图。" },
   { id: "minimax-h3", label: "MiniMax 官方 · 视频", category: "官方渠道", official: true, baseUrl: "https://api.minimax.cn", authMode: "api-key", defaultDiscoveryMode: "manual", defaultModelIds: ["MiniMax-H3", "MiniMax-H3-Max"], createManifest: createMiniMaxH3ProviderManifest, hint: "支持文生视频和首帧图生视频。" },
@@ -103,7 +103,7 @@ export const MEDIA_PROVIDER_PRESETS: MediaProviderTemplate[] = [
   { id: "jimeng-image", legacy: true, label: "火山引擎 · 即梦图片", category: "官方渠道", official: true, baseUrl: JIMENG_BASE_URL, authMode: "volcengine-ak-sk", defaultDiscoveryMode: "manual", defaultModelIds: JIMENG_IMAGE_MODELS, createManifest: () => createJimengProviderManifest("image"), hint: "使用火山引擎 AK/SK；接口服务标识自动按即梦图片 API 配置。" },
   { id: "jimeng-video", legacy: true, label: "火山引擎 · 即梦视频", category: "官方渠道", official: true, baseUrl: JIMENG_BASE_URL, authMode: "volcengine-ak-sk", defaultDiscoveryMode: "manual", defaultModelIds: JIMENG_VIDEO_MODELS, createManifest: () => createJimengProviderManifest("video"), notice: "即梦视频 3.0 Pro 为存量接口，官方已标注下线中；仅账号仍有权限时使用。新视频可使用 Seedance。", hint: "即梦视频存量接口；使用火山引擎 AK/SK，只有账号仍开通时可用。" },
   { id: "wan27-t2v", label: "阿里云百炼 · Wan 文生视频", category: "官方渠道", official: true, baseUrl: "https://dashscope.aliyuncs.com", authMode: "api-key", defaultDiscoveryMode: "manual", defaultModelIds: ["wan2.7-t2v"], createManifest: () => createWan27ProviderManifest("t2v"), hint: "根据文字描述生成视频。" },
-  { id: "wan27-i2v", label: "阿里云百炼 · Wan 图生视频", category: "官方渠道", official: true, baseUrl: "https://dashscope.aliyuncs.com", authMode: "api-key", defaultDiscoveryMode: "manual", defaultModelIds: ["wan2.7-i2v"], createManifest: () => createWan27ProviderManifest("i2v"), hint: "Wan 2.7 首帧图生视频协议；需要 HTTPS 参考图片。" },
+  { id: "wan27-i2v", label: "阿里云百炼 · Wan 图生视频", category: "官方渠道", official: true, baseUrl: "https://dashscope.aliyuncs.com", authMode: "api-key", defaultDiscoveryMode: "manual", defaultModelIds: ["wan2.7-i2v"], createManifest: () => createWan27ProviderManifest("i2v"), hint: "支持本地首帧、首尾帧和分镜自动接续。" },
   { id: "openai-gpt", label: "OpenAI · GPT API", category: "官方渠道", official: true, baseUrl: "https://api.openai.com/v1", authMode: "api-key", defaultDiscoveryMode: "remote", createManifest: () => ({ ...createDeepSeekTextManifest(), id: "openai-official-gpt", title: "OpenAI GPT", capabilityRules: [{ capability: "chat.completions", remoteIdIncludes: ["gpt-", "o1", "o3", "o4"], operationId: "chat.completions" }] }), hint: "使用 OpenAI 平台 API Key，自动读取模型目录。" },
   { id: "openai-text", label: "OpenAI-compatible · 文本", category: "兼容接口", official: false, baseUrl: "", authMode: "api-key", defaultDiscoveryMode: "remote", createManifest: () => ({ ...createDeepSeekTextManifest(), id: "openai-compatible-text", title: "OpenAI-compatible 文本", capabilityRules: [] }), hint: "填写服务商地址和 Key，自动读取模型目录。" },
   { id: "openai-compatible-custom", label: "OpenAI-compatible · 自定义渠道", category: "兼容接口", official: false, baseUrl: "https://api.openai.com/v1", authMode: "api-key", defaultDiscoveryMode: "remote", createManifest: () => ({ ...createOpenAiCompatibleProviderManifest(), id: "openai-compatible-custom" }), hint: "使用兼容 OpenAI API 的服务地址和 Key 读取模型目录。" },
@@ -177,12 +177,13 @@ function imageUrls(variables: JsonObject, allowInline = false): string[] {
     }
   }
   if (typeof params.first_frame_url === "string" && params.first_frame_url.trim()) urls.unshift(params.first_frame_url.trim());
-  return [...new Set(urls)].map(value => {
-    if (allowInline && typeof value === "string" && value.length <= 12_000_000 && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) return value;
-    const url = new URL(requiredText(value, "Reference image URL"));
-    if (url.protocol !== "https:" || url.username || url.password || isPrivateProviderHostname(url.hostname)) throw new Error("Reference images must use public HTTPS URLs, not local files or private addresses.");
-    return url.toString();
-  });
+  return [...new Set(urls)].map(value => imageReference(value, allowInline));
+}
+function imageReference(value: JsonValue, allowInline: boolean) {
+  if (allowInline && typeof value === "string" && value.length <= 12_000_000 && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)) return value;
+  const url = new URL(requiredText(value, "Reference image URL"));
+  if (url.protocol !== "https:" || url.username || url.password || isPrivateProviderHostname(url.hostname)) throw new Error("Reference images must use public HTTPS URLs, not local files or private addresses.");
+  return url.toString();
 }
 function choice(value: JsonValue | undefined, allowed: string[], label: string): string | undefined {
   if (value === undefined || value === "") return undefined;
@@ -198,7 +199,7 @@ function duration(params: JsonObject, adapter: Adapter, model: string): number {
 
 export function buildMediaProviderRequest(adapter: Adapter, variables: JsonObject): JsonObject {
   if (adapter === 'vidu-video' || adapter === 'vidu-image') return buildViduRequest(adapter,variables).body;
-  if (adapter === 'kling-video' || adapter === 'kling-flash' || adapter === 'kling-image') return buildKlingRequest(adapter, variables);
+  if (adapter === 'kling-video' || adapter === 'kling-flash' || adapter === 'kling-preview' || adapter === 'kling-image') return buildKlingRequest(adapter, variables);
   if (adapter === "ai778-media") return buildAi778Request(variables);
   if (adapter === "seedance-video") return buildSeedanceRequest(variables);
   if (adapter === "jimeng-image" || adapter === "jimeng-video") return buildJimengRequest(adapter === "jimeng-image" ? "image" : "video", variables);
@@ -211,7 +212,9 @@ export function buildMediaProviderRequest(adapter: Adapter, variables: JsonObjec
   const model = requiredText(variables.modelId, "Model ID", 240);
   const prompt = requiredText(variables.prompt, "Prompt");
   const params = object(variables.params);
-  const images = imageUrls(variables, adapter === "minimax-image" || adapter === "minimax-h3" || adapter === "minimax-hailuo" || adapter === "seedream-image");
+  const images = imageUrls(variables, adapter === "minimax-image" || adapter === "seedream-image" || acceptsShotFrame(adapter));
+  if (adapter !== "wan27-i2v" && (params.last_frame_url || params.image_mode === "first_last_frame"))
+    throw new Error("当前接口不支持指定尾帧，未提交。");
   if (adapter === "minimax-hailuo") {
     if (model !== "MiniMax-Hailuo-2.3-Fast" || images.length !== 1) throw new Error("Hailuo Fast requires one first-frame image.");
     const [seconds] = videoDurations(adapter, model);
@@ -270,5 +273,8 @@ export function buildMediaProviderRequest(adapter: Adapter, variables: JsonObjec
   const resolution = choice(typeof params.resolution === "string" ? params.resolution.toUpperCase() : params.resolution, ["720P", "1080P"], "Wan 2.7 resolution");
   const ratio = choice(params.ratio, ["16:9", "9:16", "1:1", "4:3", "3:4"], "Wan 2.7 ratio");
   if (adapter === "wan27-i2v" && ratio) throw new Error("Wan image-to-video follows the first-frame ratio. Choose model default ratio.");
-  return { model, input: { prompt, ...(images.length ? { media: [{ type: "first_frame", url: images[0] }] } : {}) }, parameters: { duration: duration(params, adapter, model), ...(resolution ? { resolution } : {}), ...(ratio ? { ratio } : {}) } };
+  const media = images.map(url => ({ type: "first_frame", url }));
+  if (params.last_frame_url) media.push({ type: "last_frame", url: imageReference(params.last_frame_url, true) });
+  else if (params.image_mode === "first_last_frame") throw new Error("请补充万相尾帧图片。");
+  return { model, input: { prompt, ...(media.length ? { media } : {}) }, parameters: { duration: duration(params, adapter, model), ...(resolution ? { resolution } : {}), ...(ratio ? { ratio } : {}) } };
 }

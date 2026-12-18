@@ -245,7 +245,7 @@ const operationSchema = z.object({
   path: safeOperationPathSchema,
   requestKind: z.enum(["json", "multipart"]),
   responseKind: z.enum(["json", "binary"]),
-  requestAdapter: z.enum(["ai778-media", "seedance-video", "seedream-image", "minimax-image", "minimax-h3", "minimax-hailuo", "minimax-tts", "wan27-t2v", "wan27-i2v", "jimeng-image", "jimeng-video", "jimeng-poll", "kling-video", "kling-flash", "kling-image", "vidu-image", "vidu-video"]).optional(),
+  requestAdapter: z.enum(["ai778-media", "seedance-video", "seedream-image", "minimax-image", "minimax-h3", "minimax-hailuo", "minimax-tts", "wan27-t2v", "wan27-i2v", "jimeng-image", "jimeng-video", "jimeng-poll", "kling-video", "kling-flash", "kling-preview", "kling-image", "vidu-image", "vidu-video"]).optional(),
   responseAdapter: z.enum(["minimax-hailuo", "ai778-media", "jimeng-media", "kling-media", "vidu-media"]).optional(),
   requestFields: z.array(requestFieldSchema).max(100).optional(),
   jobMapping: jobMappingSchema.optional()

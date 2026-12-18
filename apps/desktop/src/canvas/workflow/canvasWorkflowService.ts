@@ -1,5 +1,7 @@
+import {continuationPlan,previousSegmentVideo,type StudioAsset} from '@jarvis/runtime/videoStudio/browser';
+import {ShotTailError} from '../../media/shotTail';
 import { randomUUID } from "node:crypto";
-import { readTimedShot, applyCanvasJobResult, canvasWorkflowActiveNodeIds, DEFAULT_CANVAS_WORKFLOW_SCHEDULING, isCanvasWorkflowActive, parseVideoProject, planCanvasWorkflow, resolveCanvasAgentInputs,
+import { workflowWaits, codexImagePrefix, applyCanvasJobResult, canvasWorkflowActiveNodeIds, DEFAULT_CANVAS_WORKFLOW_SCHEDULING, isCanvasWorkflowActive, parseVideoProject, planCanvasWorkflow, resolveCanvasAgentInputs,
   type CanvasWorkflowEvent, type CanvasWorkflowRun, type CanvasWorkflowScheduling, type StartCanvasWorkflowInput, type VideoProject } from "@jarvis/runtime/videoStudio/browser";
 import type { VideoStudioJob } from "@jarvis/runtime/videoStudio/jobs";
 import type { CanvasWorkflowStore } from "./canvasWorkflowStore";
@@ -24,6 +26,7 @@ export type CanvasWorkflowService = {
 
 export function createCanvasWorkflowService(dependencies: {
   execution: Execution;
+  extractTail?(projectId:string,source:StudioAsset,seconds:number,signal:AbortSignal):Promise<StudioAsset>;
   validateNode(project: VideoProject, nodeId: string): Promise<void>;
   nowMs?: () => number;
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
@@ -58,27 +61,52 @@ export function createCanvasWorkflowService(dependencies: {
     changes.add(finish); signal.addEventListener("abort", finish, { once: true });
     if (signal.aborted) finish();
   });
-  function available(run: CanvasWorkflowRun, nodeId: string) {
-    const connection = run.project.graph.nodes.find(node => node.id === nodeId)!.providerBinding!.connectionId;
-    let total = 0, local = 0, sameConnection = 0;
-    for (const record of runs.values()) {
-      const occupied = new Set([...canvasWorkflowActiveNodeIds(record), ...Object.keys(record.jobs)]);
-      for (const id of occupied) {
-        const job = taskFor(record, id);
-        if (job && terminalJob(job)) continue;
-        total++; if (record.id === run.id) local++;
-        if (record.project.graph.nodes.find(node => node.id === id)?.providerBinding?.connectionId === connection) sameConnection++;
+  // One capacity snapshot per scheduling pass. Reservations are synchronous,
+  // so a second project sees them before the first network call or disk await.
+  function capacity(){
+    let total=0,codex=0;
+    const busy=new Map<string,number>(), throttled=new Set<string>();
+    for(const record of runs.values()){
+      const active=new Set(canvasWorkflowActiveNodeIds(record));
+      for(const [id,job] of Object.entries(record.jobs))if(!terminalJob(job))active.add(id);
+      for(const id of active){
+        const job=taskFor(record,id);
+        if(job && terminalJob(job) && !isCanvasWorkflowActive(record))continue;
+        const connection=record.project.graph.nodes.find(n=>n.id===id)?.providerBinding?.connectionId;
+        total++;
+        if(!connection)continue;
+        busy.set(connection,(busy.get(connection)??0)+1);
+        if(connection.startsWith(codexImagePrefix))codex++;
+        if(job?.status==='retrying' && job.error?.message.includes('HTTP 429.'))throttled.add(connection);
       }
     }
-    return total < scheduling.maxActiveNodes && local < scheduling.maxPerWorkflow && sameConnection < scheduling.maxPerConnection;
+    return {
+      full:()=>total>=scheduling.maxActiveNodes,
+      reserve(connection:string){
+        const count=busy.get(connection)??0;
+        const native=connection.startsWith(codexImagePrefix);
+        if(count>=scheduling.maxPerConnection || throttled.has(connection) || (native && codex>=2))return false;
+        busy.set(connection,count+1);
+        if(native)codex++;
+        total++;
+        return true;
+      }
+    };
   }
+  // Publishers waiting for the same not-yet-captured snapshot share its
+  // durability barrier. A change during I/O always schedules a fresh write.
+  let queuedSnapshot:Promise<void>|undefined;
   function persist() {
+    if(queuedSnapshot)return queuedSnapshot;
     const pending = writes.then(async () => {
+      queuedSnapshot=undefined;
+      if(!dependencies.store)return;
       const snapshot = structuredClone([...runs.values()]);
       if (storageFailed) throw new Error("流程存档写入失败，已停止后续调度；请检查存储后重启服务。");
       try { await dependencies.store?.save(snapshot); }
       catch { storageFailed = true; for (const stop of stops.values()) stop.abort(); throw new Error("流程存档写入失败，已停止后续调度；请检查存储后重启服务。"); }
     });
+    queuedSnapshot=pending;
     writes = pending.catch(() => {});
     return pending;
   }
@@ -138,7 +166,7 @@ export function createCanvasWorkflowService(dependencies: {
     if (signal.aborted) finish(); else signal.addEventListener("abort", finish, { once: true });
   }));
 
-  async function execute(run: CanvasWorkflowRun, stop: AbortController) {
+  async function execute(run: CanvasWorkflowRun, stop: AbortController, links:ReturnType<typeof continuationPlan>) {
     const deadline = now() + (dependencies.maxDurationMs ?? 30 * 60_000);
     const halt = new AbortController();
     let outcome: "stopped" | "failed" | "paused" | undefined;
@@ -159,25 +187,47 @@ export function createCanvasWorkflowService(dependencies: {
       }
     };
     const workers = new Map<string, Promise<void>>();
-    const started = new Set<string>();
-    // Only serialize stills within the same board. Completion is recorded after
-    // the prior output has been materialized, including asynchronous polling.
-    const afterFrame=new Map<string,string>(), lastFrame=new Map<string,string>();
-    const requested=new Set(run.plan.executeNodeIds);
-    const stills=run.project.graph.nodes.flatMap(node=>{
-      const tag=requested.has(node.id)&&readTimedShot(node);
-      return tag && tag.role==='image'?[{id:node.id,tag}]:[];
-    }).sort((a,b)=>a.tag.sequence-b.tag.sequence);
-    for(const {id,tag} of stills){
-      const previous=lastFrame.get(tag.boardId);
-      if(previous)afterFrame.set(id,previous);
-      lastFrame.set(tag.boardId,id);
+    const {starts}=links;
+    const connections=new Map(run.project.graph.nodes.map(n=>[n.id,n.providerBinding?.connectionId]));
+    // Reserve each node once. Release only its dependants after the result has
+    // reached the journal, without rescanning the whole canvas on every wake.
+    const readyNodes=new Set<string>();
+    const waits=workflowWaits(run.project,run.plan.executeNodeIds);
+    const downstream=new Map<string,Set<string>>();
+    for(const [id,parents] of waits){
+      if(!parents.size)readyNodes.add(id);
+      for(const parent of parents){
+        const targets=downstream.get(parent)??new Set<string>();
+        targets.add(id);downstream.set(parent,targets);
+      }
     }
     async function executeNode(nodeId: string) {
       let entered = false;
       try {
         await publish(run); // Every reserved node intent reaches storage before submission.
         if (interrupted()) return;
+        const start=starts.get(nodeId);
+        if(start){
+          const target=run.project.graph.nodes.find(n=>n.id===nodeId)!;
+          if(start.kind==='upload'){
+            target.params.shotUploadId=start.asset.id;
+            delete target.params.tailFrameId;
+          }else{
+            const previous=run.project.graph.nodes.find(n=>n.id===start.previous.id)!;
+            const video=previousSegmentVideo(run.project,previous);
+            const frame=await dependencies.extractTail!(run.projectId,video,start.seconds,halt.signal);
+            if(interrupted())return;
+            // Other completed tasks can replace run.project while FFmpeg runs.
+            const current=run.project.graph.nodes.find(n=>n.id===nodeId)!;
+            const prior=run.project.graph.nodes.find(n=>n.id===previous.id)!;
+            if(previousSegmentVideo(run.project,prior).id!==video.id)throw new ShotTailError('上段视频已变化，请核对后再继续。');
+            run.project.assetIndex[frame.id]=frame;
+            current.params.tailFrameId=frame.id;
+            delete current.params.shotUploadId;
+          }
+          await publish(run);
+          if(interrupted())return;
+        }
         resolveCanvasAgentInputs(run.project, nodeId);
         entered = true;
         const update = async (incoming: VideoStudioJob) => {
@@ -204,10 +254,20 @@ export function createCanvasWorkflowService(dependencies: {
         }
         if (job.status === "succeeded") {
           if (!run.completedNodeIds.includes(nodeId)) run.completedNodeIds.push(nodeId);
-          await publish(run); // Materialized outputs and completion precede downstream admission.
+          await publish(run);
+          for(const target of downstream.get(nodeId)??[]){
+            const pending=waits.get(target)!;
+            if(pending.delete(nodeId) && !pending.size)readyNodes.add(target);
+          }
         } else rejectOutcome(job);
-      } catch {
+      } catch (error) {
         const node = run.project.graph.nodes.find(item => item.id === nodeId)!;
+        if(!entered && starts.has(nodeId)){
+          if(interrupted())return;
+          node.status='failed';
+          haltWith('failed',error instanceof ShotTailError?error.message:'无法提取或校验上段尾帧，未提交当前视频。请检查本地视频和分镜后继续。');
+          return;
+        }
         if (!["succeeded", "failed", "cancelled"].includes(node.status)) node.status = "paused";
         haltWith("paused", storageFailed ? "流程存档写入失败，已停止后续调度。请检查存储后重启服务，原任务不要重复提交。" : "流程执行中断，已停止新任务派发。已提交任务请先查询原任务，勿直接重跑。");
       } finally {
@@ -223,17 +283,16 @@ export function createCanvasWorkflowService(dependencies: {
       while (!interrupted()) {
         for (const job of Object.values(run.jobs)) rejectOutcome(job);
         if (interrupted()) break;
-        if (run.plan.executeNodeIds.every(id => run.completedNodeIds.includes(id))) break;
-        const readyNodes = run.plan.executeNodeIds.filter(id => !started.has(id) && (!afterFrame.has(id) || run.completedNodeIds.includes(afterFrame.get(id)!)) && run.project.graph.edges
-          .filter(edge => edge.targetNodeId === id).every(edge => run.plan.reusedNodeIds.includes(edge.sourceNodeId) || run.completedNodeIds.includes(edge.sourceNodeId)));
+        if (run.completedNodeIds.length===run.plan.executeNodeIds.length) break;
+        const slots=capacity();
         for (const nodeId of readyNodes) {
-          if (interrupted() || workers.size >= scheduling.maxPerWorkflow) break;
-          if (!available(run, nodeId)) continue;
-          started.add(nodeId); setActive(run, [...canvasWorkflowActiveNodeIds(run), nodeId]);
+          if (interrupted() || slots.full() || workers.size >= scheduling.maxPerWorkflow) break;
+          if (!slots.reserve(connections.get(nodeId)!)) continue;
+          readyNodes.delete(nodeId); setActive(run, [...canvasWorkflowActiveNodeIds(run), nodeId]);
           const work = executeNode(nodeId).finally(() => { workers.delete(nodeId); wake(); });
           workers.set(nodeId, work);
         }
-        if (!workers.size && !readyNodes.length) { haltWith("paused", "没有可执行的就绪节点，请检查上游输出和依赖。"); break; }
+        if (!workers.size && !readyNodes.size) { haltWith("paused", "没有可执行的就绪节点，请检查上游输出和依赖。"); break; }
         await waitForChange(halt.signal);
       }
     } catch {
@@ -291,15 +350,21 @@ export function createCanvasWorkflowService(dependencies: {
       if (projects.size >= 4) throw new Error("最多同时执行 4 个项目流程。");
       projects.add(project.id);
       try {
-        const plan = planCanvasWorkflow(project, input.storyboardId, input.storyboardImages);
+        const plan = planCanvasWorkflow(project, input.storyboardId, input.storyboardImages, input.targetNodeId);
         if (plan.blockers.length) throw new Error(plan.blockers.join("\n"));
         if (!plan.executeNodeIds.length) throw new Error("没有需要执行的节点，现有输出可直接复用。");
-        if (!Array.isArray(input.approvedNodeIds) || new Set(input.approvedNodeIds).size !== input.approvedNodeIds.length
-          || input.approvedNodeIds.length !== plan.executeNodeIds.length || plan.executeNodeIds.some(id => !input.approvedNodeIds.includes(id))) {
+        const approved=new Set(Array.isArray(input.approvedNodeIds)?input.approvedNodeIds:[]);
+        if (!Array.isArray(input.approvedNodeIds) || approved.size !== input.approvedNodeIds.length
+          || input.approvedNodeIds.length !== plan.executeNodeIds.length || plan.executeNodeIds.some(id => !approved.has(id))) {
           throw new Error("必须明确批准本次执行列表中的所有节点，不能隐式扩大执行范围。");
         }
+        const links:ReturnType<typeof continuationPlan> = input.storyboardImages===undefined
+          ? continuationPlan(project,input.storyboardId,input.targetNodeId===undefined?undefined:new Set(plan.executeNodeIds)) : {starts:new Map(),skip:new Set()};
+        if (!dependencies.extractTail && plan.executeNodeIds.some(id=>links.starts.get(id)?.kind==='tail'))
+          throw Error('当前宿主不支持分镜尾帧提取，未发起生成。');
+        const nodes=new Map(project.graph.nodes.map(n=>[n.id,n]));
         for (const id of plan.executeNodeIds) {
-          project.graph.nodes.find(node => node.id === id)!.approval = "approved";
+          nodes.get(id)!.approval = "approved";
           await dependencies.validateNode(project, id);
         }
         // Validate the entire batch before the first billable request.
@@ -315,7 +380,7 @@ export function createCanvasWorkflowService(dependencies: {
         try { await publish(run); }
         catch (error) { run.status = "paused"; run.error = "流程存档写入失败，未启动调度。"; stops.delete(run.id); throw error; }
         // Return immediately; status retrieval never creates another execution.
-        void Promise.resolve().then(() => execute(run, stop));
+        void Promise.resolve().then(() => execute(run, stop, links));
         return structuredClone(run);
       } catch (error) { projects.delete(project.id); throw error; }
     },

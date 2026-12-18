@@ -55,18 +55,20 @@ export function shotContinuityForAsset(project: VideoProject, assetId: string): 
   return source ? readShotContinuity(source) : undefined;
 }
 
-export function validateShotContinuity(project: VideoProject): string[] {
+export function validateShotContinuity(project: VideoProject, scope?: ReadonlySet<string>): string[] {
   const errors: string[] = [];
   const shots = project.graph.nodes.filter(node => node.capabilityId === "video.generate").map(node => ({ node, shot: readShotContinuity(node) })).filter(item => item.shot);
   const byShotId = new Map<string, { node: StudioNode; shot: ShotContinuity }>();
   for (const item of shots) {
     const shot = item.shot!;
-    if (byShotId.has(shot.shotId)) errors.push(`镜头连续性 ID 重复：${shot.shotId}。`);
+    if (byShotId.has(shot.shotId) && (!scope || scope.has(item.node.id) || scope.has(byShotId.get(shot.shotId)!.node.id))) errors.push(`镜头连续性 ID 重复：${shot.shotId}。`);
     byShotId.set(shot.shotId, item as { node: StudioNode; shot: ShotContinuity });
+    if (scope && !scope.has(item.node.id)) continue;
     if (!Number.isInteger(shot.sequence) || shot.sequence < 1) errors.push(`镜头 ${shot.shotId} 的顺序必须是正整数。`);
     if ((shot.relation === "continuation" || shot.relation === "match") && !shot.prevShotId) errors.push(`镜头 ${shot.shotId} 标记为${shot.relation === "continuation" ? "接续" : "匹配"}，但没有上一镜 ID。`);
   }
   for (const item of shots) {
+    if (scope && !scope.has(item.node.id)) continue;
     const shot = item.shot!;
     if (shot.prevShotId) {
       const previous = byShotId.get(shot.prevShotId);

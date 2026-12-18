@@ -34,6 +34,8 @@ export function indexFirstFrames(project: VideoProject) {
   return images;
 }
 export function firstFramePreview(project: VideoProject, node: StudioNode, index?: ReturnType<typeof indexFirstFrames>): StudioAsset | undefined {
+  const derived=node.params.shotUploadId??node.params.tailFrameId;
+  if(node.params.chainFromTail && typeof derived==='string' && project.assetIndex[derived]?.kind==='image')return project.assetIndex[derived];
   if (typeof node.params.firstFrameAssetId === 'string' && node.params.image_mode !== 'reference_image') {
     const asset = project.assetIndex[node.params.firstFrameAssetId];
     return asset?.kind === 'image' ? asset : undefined;

@@ -1,6 +1,6 @@
-import {shotBranches,readTimedShot, shotBasis, shotImagePrompt, type ShotTableRow, type StudioAsset, type StudioNode, type VideoProject} from '@jarvis/runtime/videoStudio/browser';
+import {storyboardSource,storyboardTable,shotBranches,readTimedShot, shotBasis, shotImagePrompt, type ShotTableRow, type StudioAsset, type StudioNode, type VideoProject} from '@jarvis/runtime/videoStudio/browser';
 
-type Frame = {node:StudioNode; basis:string; asset?:StudioAsset; issue?:string};
+type Frame = {tail?:boolean;node:StudioNode; basis:string; asset?:StudioAsset; issue?:string};
 export type StoryboardFrames = Map<number,Frame>;
 
 /** Never pair by graph order, a reference input or the position of an asset in the project. */
@@ -34,6 +34,36 @@ export function indexStoryboardFrames(project:VideoProject,showUploads=false) {
       else if(output[0].provenance.source!=='generated' || (output[0].provenance.nodeId && output[0].provenance.nodeId!==node.id))issue='来源不符';
     } else issue=({running:'生成中',queued:'排队中',retrying:'重试中',failed:'生成失败',stale:'首帧已过期',paused:'已暂停',cancelled:'已取消'} as Record<string,string>)[node.status] ?? '待生图';
     rows.set(shot.sequence,{node,basis:shot.basis,issue,asset:issue?undefined:output[0]});
+  }
+  // Direct video branches can have a decoded start frame without an image node.
+  const directTables=new Map<string,ReturnType<typeof storyboardTable>>();
+  for(const video of project.graph.nodes){
+    if(video.capabilityId!=='video.generate'||!video.params.chainFromTail || typeof video.params.tailFrameId!=='string' ||
+       !['running','queued','succeeded','cached'].includes(video.status))continue;
+    const tag=video.params.timedShot;
+    if(!tag||typeof tag!=='object'||Array.isArray(tag)||tag.part!==1)continue;
+    const asset=project.assetIndex[video.params.tailFrameId];
+    if(asset?.kind!=='image'||asset.provenance.source!=='derived')continue;
+    const boardId=String(tag.boardId), sequence=Number(tag.sequence);
+    const rows=boards.get(boardId)??new Map<number,Frame>();
+    const row=rows.get(sequence);
+    if(row)rows.set(sequence,{...row,tail:true,asset,issue:undefined});
+    else if(tag.direct){
+      try{
+        let table=directTables.get(boardId);
+        if(!table){
+          const board=project.graph.nodes.find(n=>n.id===boardId);
+          if(!board)continue;
+          const source=storyboardSource(project,board);
+          table=storyboardTable(source.text,source.generated);
+          directTables.set(boardId,table);
+        }
+        const entry=table.rows[sequence-1];
+        if(!entry)continue;
+        rows.set(sequence,{node:video,basis:shotBasis(shotImagePrompt(table.shared,entry)),tail:true,asset});
+        boards.set(boardId,rows);
+      }catch{continue;}
+    }
   }
   if(showUploads)for(const board of project.graph.nodes){
     const refs=board.params.shotModelImages;

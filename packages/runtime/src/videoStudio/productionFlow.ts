@@ -1,5 +1,6 @@
 import { cloneVideoProject, type StudioNode, type VideoProject } from "./model";
-import { collectDescendantNodeIds } from "./graph";
+import { affectedCanvasNodes } from "./graph";
+import { shotDependencies } from "./graphDependencies";
 
 export type ProductionPhase =
   | "requirements"
@@ -59,7 +60,7 @@ function topologicalNodes(project: VideoProject): StudioNode[] {
   const byId = new Map(project.graph.nodes.map(node => [node.id, node]));
   const indegree = new Map(project.graph.nodes.map(node => [node.id, 0]));
   const outgoing = new Map<string, string[]>();
-  for (const edge of project.graph.edges) {
+  for (const edge of [...project.graph.edges,...shotDependencies(project.graph.nodes)]) {
     if (!byId.has(edge.sourceNodeId) || !byId.has(edge.targetNodeId)) continue;
     indegree.set(edge.targetNodeId, (indegree.get(edge.targetNodeId) ?? 0) + 1);
     const targets = outgoing.get(edge.sourceNodeId);
@@ -117,8 +118,7 @@ export function applyQualityEvaluation(project: VideoProject, evaluation: Qualit
   }
 
   const next = cloneVideoProject(project);
-  const affected = new Set(repairNodeIds);
-  for (const nodeId of collectDescendantNodeIds(next.graph, repairNodeIds)) affected.add(nodeId);
+  const affected = affectedCanvasNodes(next,repairNodeIds);
   for (const node of next.graph.nodes) {
     if (!affected.has(node.id)) continue;
     node.status = "stale";
@@ -126,7 +126,7 @@ export function applyQualityEvaluation(project: VideoProject, evaluation: Qualit
     delete node.jobId;
   }
   const retryNodeIds = buildStudioProductionFlow(next).nodes
-    .filter(node => node.status === "stale")
+    .filter(node => affected.has(node.nodeId) && node.status === "stale")
     .map(node => node.nodeId);
   return { project: next, retryNodeIds };
 }

@@ -385,12 +385,12 @@ it('configures Kling video and image models together without manual IDs or legac
   fireEvent.click(screen.getByRole('button',{name:/^官方渠道/}));
   fireEvent.click(screen.getByRole('button',{name:'配置 可灵 Kling AI'}));
   expect(screen.queryByLabelText('API 地址')).toBeNull();
-  for(const name of ['Kling 4.0','Kling 4.0 Flash','Kling Image 4.0'])
+  for(const name of ['Kling 4.5 Preview','Kling 4.0','Kling 4.0 Flash','Kling Image 4.0'])
     expect(screen.getByRole('button',{name})).toHaveAttribute('aria-pressed','true');
   fireEvent.change(screen.getByLabelText('连接 API Key'),{target:{value:'test-key'}});
   fireEvent.click(screen.getByRole('button',{name:'保存连接'}));
   await waitFor(()=>expect(props.onSave).toHaveBeenCalledWith(expect.objectContaining({
-    baseUrl:'https://api-beijing.klingai.com',apiKey:'test-key',manualModelIds:['kling-4.0','kling-4.0-flash','kling-image-4.0']})));
+    baseUrl:'https://api-beijing.klingai.com',apiKey:'test-key',manualModelIds:['kling-4.5-preview','kling-4.0','kling-4.0-flash','kling-image-4.0']})));
   expect(props.onDiscover).not.toHaveBeenCalled();
 });
 

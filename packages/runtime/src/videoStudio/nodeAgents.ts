@@ -1,3 +1,4 @@
+import {shotStart,resolvedShotStart} from './shotContinuationFrame';
 import {previousShotImage} from './storyboardModeling';
 import { createVideoStudioCapabilityRegistry } from "./capabilityRegistry";
 import { connectionPreview, validateStudioGraph } from "./graph";
@@ -10,7 +11,7 @@ const registry = createVideoStudioCapabilityRegistry();
 export type CanvasAgentSpec = { id: string; inputs: Record<string, JsonValue[]>; outputs: Record<string, JsonValue[]> };
 export type CanvasAgentGraph = { targetId: string; nodes: CanvasAgentSpec[]; edges: StudioEdge[] };
 
-function hasExplicitFirstFrame(node: StudioNode): boolean {
+export function hasExplicitFirstFrame(node: StudioNode): boolean {
   return node.capabilityId === 'video.generate' && node.params.image_mode !== 'reference_image' && node.params.firstFrameAssetId !== undefined;
 }
 function selectedFirstFrame(project: VideoProject, node: StudioNode, nodes: ReadonlyMap<string, StudioNode>): JsonValue[] | undefined {
@@ -35,7 +36,7 @@ function directInputsFor(project: VideoProject, node: StudioNode, nodes: Readonl
   return inputs;
 }
 
-export function buildCanvasAgentGraph(project: VideoProject, targetId: string): CanvasAgentGraph {
+export function buildCanvasAgentGraph(project: VideoProject, targetId: string, include?: ReadonlySet<string>): CanvasAgentGraph {
   // Editing/connecting a graph must not require every unrelated draft to be runnable.
   const validation = validateStudioGraph({ ...project, graph: { ...project.graph,
     nodes: project.graph.nodes.map(node => ({ ...node, status: "draft" })) } }, registry.asValidationMap());
@@ -43,8 +44,10 @@ export function buildCanvasAgentGraph(project: VideoProject, targetId: string): 
   const nodes = new Map(project.graph.nodes.map(node => [node.id, node]));
   if (!nodes.has(targetId)) throw new Error(`Agent ${targetId} was not found.`);
   // Project edges retain scheduling dependencies; explicit frames replace only actor image messages.
-  const edges = project.graph.edges.filter(edge => edge.targetPortId !== 'image' || !hasExplicitFirstFrame(nodes.get(edge.targetNodeId)!));
-  return { targetId, edges: structuredClone(edges), nodes: project.graph.nodes.map(node => ({
+  const edges = project.graph.edges.filter(edge =>
+    (!include || include.has(edge.sourceNodeId) && include.has(edge.targetNodeId)) &&
+    (edge.targetPortId !== 'image' || !hasExplicitFirstFrame(nodes.get(edge.targetNodeId)!)));
+  return { targetId, edges: structuredClone(edges), nodes: project.graph.nodes.filter(node=>!include || include.has(node.id)).map(node => ({
     id: node.id,
     inputs: directInputsFor(project, node, nodes),
     outputs: outputsFor(project, node)
@@ -61,7 +64,9 @@ export function resolveCanvasAgentInputs(project: VideoProject, nodeId: string):
   const inputs = directInputsFor(project, node, nodes);
   // The image owns the reviewed row prompt; the board receives its output.
   if(timed?.role==='image')inputs.prompt=[{kind:'text',text:String(node.params.prompt)}];
-  const explicitFrame = hasExplicitFirstFrame(node);
+  const start=shotStart(project,node);
+  if(start) inputs.image=[assetValue(project,resolvedShotStart(project,node,start).id)];
+  const explicitFrame = !!start || hasExplicitFirstFrame(node);
   for (const edge of project.graph.edges.filter(item => item.targetNodeId === nodeId)) {
     // Keep graph dependencies while a user-selected frame supplies this port's content.
     if (explicitFrame && edge.targetPortId === 'image') continue;

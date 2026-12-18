@@ -7,6 +7,7 @@
     "dist/",
     "scripts/start-web.mjs",
     "scripts/log-process.mjs",
+    "scripts/media-codec-worker.mjs",
     "scripts/motion-render-worker.mjs"
   ],
   "scripts": {

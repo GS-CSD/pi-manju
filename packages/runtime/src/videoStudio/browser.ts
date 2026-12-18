@@ -13,6 +13,7 @@ export * from "./codeVideo";
 export * from "./productionGovernance";
 export * from "./schema";
 export * from "./graph";
+export * from "./graphDependencies";
 export * from "./timeline";
 export * from "./dissolve";
 export * from "./visualTransform";
@@ -29,6 +30,7 @@ export * from './videoDuration';
 export * from './timedShots';
 export * from './timedShotGraph';
 export * from './shotHierarchy';
+export * from './shotContinuationFrame';
 export {shotBranches} from './frameLinks';
 export * from './directVideoShots';
 

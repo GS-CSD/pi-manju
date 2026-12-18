@@ -165,6 +165,24 @@ export function assertTimedShotCurrent(project: VideoProject, node: StudioNode):
   const row = timeShotTable(table,shot.role === 'image' ? shot.sequence : undefined)[shot.sequence-1];
   if (!row) throw Error(changed);
   const from = (target: StudioNode, port: string) => project.graph.edges.find(edge => edge.targetNodeId === target.id && edge.targetPortId === port);
+  if(shot.role==='video' && ['succeeded','cached'].includes(node.status) && (node.params.tailFrameId || node.params.shotUploadId)){
+    const id=node.params.tailFrameId??node.params.shotUploadId;
+    const asset=typeof id==='string'?project.assetIndex[id]:undefined;
+    if(!asset || asset.kind!=='image'||!asset.uri || node.params.chainFromTail!==true ||
+       node.outputAssetIds.some(k=>!project.assetIndex[k]?.provenance.parentAssetIds.includes(asset.id)))throw Error(changed);
+    if(node.params.tailFrameId){
+      const prior=project.graph.nodes.find(n=>n.id===asset.provenance.nodeId);
+      const prev=prior&&readTimedShot(prior);
+      if(!prior||!prev||prev.role!=='video'||prev.order!==shot.order-1||prev.boardId!==shot.boardId||
+         !['succeeded','cached'].includes(prior.status)||prior.outputAssetIds.length!==1||
+         asset.provenance.source!=='derived'||asset.provenance.params?.outSeconds!==prev.duration||
+         asset.provenance.parentAssetIds[0]!==prior.outputAssetIds[0])throw Error('上一段视频已变化，请重新接续尾帧。');
+    } else {
+      const refs=board.params.shotModelImages;
+      const ref=refs && typeof refs==='object' && !Array.isArray(refs) ? refs[String(shot.sequence)]:undefined;
+      if(!ref||typeof ref!=='object'||Array.isArray(ref)||ref.assetId!==id||asset.provenance.source!=='upload')throw Error(changed);
+    }
+  }
   if (shot.direct) {
     const link = from(node,'prompt');
     if (node.params.storyboardInput!==undefined) {
@@ -196,7 +214,7 @@ function assertFrameLink(project:VideoProject, node:StudioNode, board:StudioNode
   assertShotCards(project,board,image);
   if (imageShot.total !== table.rows.length || imageShot.start !== row.start || imageShot.duration !== row.duration) throw Error(changed);
   if (shot.role === 'image') return;
-  if (['succeeded','cached'].includes(node.status)) {
+  if (['succeeded','cached'].includes(node.status) && !node.params.tailFrameId && !node.params.shotUploadId) {
     const frames = image.outputAssetIds.filter(id => project.assetIndex[id]?.kind === 'image');
     if (!['succeeded','cached'].includes(image.status) || frames.length !== 1 || node.outputAssetIds.some(id => {
       const parents = project.assetIndex[id]?.provenance.parentAssetIds;

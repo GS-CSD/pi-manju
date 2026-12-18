@@ -388,6 +388,29 @@ describe("AI Video Studio", () => {
     expect(unsubscribe).toHaveBeenCalled();
   });
 
+  it("confirms only necessary upstream nodes when running to the selection",async()=>{
+    const bridge=providerBridge();
+    bridge.startWorkflow=vi.fn().mockRejectedValue(new Error("simulated"));
+    const p=createEmptyVideoProject({id:'scope',title:'scope',prompt:'test',createdAt:'2026-12-18T00:00:00Z',initialRevisionId:'r'});
+    p.graph.nodes=['a','b','unused'].map(id=>({id,title:id,inputs:{},params:{prompt:id},approval:'required',status:'draft',
+      position:{x:0,y:0},capabilityId:'image.generate',capabilityVersion:'1',outputAssetIds:[],
+      providerBinding:{connectionId:'relay',modelId:'gpt-image-2',operationId:'image.generate'}}));
+    p.graph.edges=[{id:'a-b',sourceNodeId:'a',sourcePortId:'image',targetNodeId:'b',targetPortId:'reference'}];
+    localStorage.setItem("jarvis.videoStudio.project.v1",JSON.stringify(p));
+    const approve=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    try{
+      render(<VideoStudio askAi={vi.fn()} providerBridge={bridge}/>);
+      await waitFor(()=>expect(bridge.listModels).toHaveBeenCalled());
+      fireEvent.click(screen.getAllByTestId('studio-flow-node')[1]);
+      const run=screen.getByRole("button",{name:'运行到选中节点'});
+      fireEvent.click(run);
+      expect(approve).toHaveBeenCalledWith(expect.stringContaining('执行 2 个，复用 0 个，跳过 1 个'));
+      expect(bridge.startWorkflow).not.toHaveBeenCalled();
+      fireEvent.click(run);
+      await waitFor(()=>expect(bridge.startWorkflow).toHaveBeenCalledWith(expect.objectContaining({targetNodeId:'b',approvedNodeIds:['a','b']})));
+    }finally{approve.mockRestore();}
+  });
+
   it("reviews a workflow without executing and blocks unconfigured nodes", async () => {
     const bridge = providerBridge();
     bridge.startWorkflow = vi.fn();

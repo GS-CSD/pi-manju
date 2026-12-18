@@ -54,7 +54,8 @@ export function MediaComposer({node,options,prompt,references,model,controls,exe
     try{await options.clip?.(file);}catch(e){setClipError((e as Error).message);}
   }
   const referenceMode=node.params.image_mode==='reference_image';
-  const supportsClip=options.manifest==='volcengine-seedance'||options.manifest==='kling';
+  const preview=options.manifest==='kling' && node.providerBinding?.modelId==='kling-4.5-preview';
+  const supportsClip=options.manifest==='volcengine-seedance'||(options.manifest==='kling' && !preview);
   const supportsReference=supportsClip||options.manifest==='vidu' && node.providerBinding?.modelId!=='viduq3-pro'||options.manifest==='minimax-h3'&&!/h3-max/i.test(node.providerBinding?.modelId??'');
   useEffect(()=>{
     if(!menu)return;
@@ -107,7 +108,9 @@ export function MediaComposer({node,options,prompt,references,model,controls,exe
     {menu==='mode'&&<section className="mc-popup mc-mode" aria-label="参考模式">
       <button type="button" aria-pressed={!referenceMode} disabled={options.disabled} onClick={()=>{options.setMode('first_frame');setMenu(undefined);}}>首帧参考</button>
       <button type="button" aria-pressed={referenceMode} disabled={options.disabled||!supportsReference||!!node.params.last_frame_url} onClick={()=>{options.setMode('reference_image');setMenu(undefined);}}>图片参考</button>
-      {options.manifest==='vidu' ? <small>{supportsReference?
+      {preview ? <small>可灵 4.5 支持纯文字或一张 JPG、PNG 首帧。可在更多参考设置中指定尾帧。</small> :
+        options.manifest==='dashscope-wan27-i2v' ? <small>万相使用一张首帧。要指定结束画面，请在更多参考设置中填写尾帧链接。</small> :
+        options.manifest==='vidu' ? <small>{supportsReference?
         '首尾帧请在更多参考设置中填写尾帧链接。图片参考可连接多张上游图片。':'Q3 Pro 支持首帧和首尾帧。多图参考请选 Q4 Preview 或 Q3 Turbo。'}</small> :
         !supportsReference&&<small>请选择支持图片参考的视频模型。</small>}
       <button type="button" onClick={()=>open('references')}>选择参考素材</button>

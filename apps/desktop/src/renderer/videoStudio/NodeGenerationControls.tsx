@@ -15,15 +15,16 @@ export function NodeGenerationControls({ node, project, providers, disabled, onC
     const jimeng = model === 'jimeng_ti2v_v30_pro', v25 = seedance && isSeedance25(model);
     const manifest = providers.find(p => p.id === node.providerBinding?.connectionId)?.manifestId;
     const kling = manifest==='kling';
+    const preview = kling && model==='kling-4.5-preview';
     const vidu = manifest==='vidu';
     const reference=node.params.image_mode==='reference_image';
-    const followsFrame=vidu && !reference && !!(node.params.first_frame_url || node.params.firstFrameAssetId ||
+    const followsFrame=(vidu || preview) && !reference && !!(node.params.first_frame_url || node.params.firstFrameAssetId ||
       node.inputs.image?.length || project && firstFramePreview(project,node));
     const resolutions = vidu ? viduResolutions(model) : klingResolutions(model);
     let shot;
     try { shot = readTimedShot(node); } catch { return <small role="alert">分镜关联无效，请核对分镜表。</small>; }
     const seconds = vidu ? viduDurations(model,reference) : videoSubmissionDurations(manifest ?? '',model,!!shot?.direct || !shot);
-    const auto = !shot && !vidu && !jimeng && seconds.length > 0 && simpleVideoInput(node,project);
+    const auto = !shot && !preview && !vidu && !jimeng && seconds.length > 0 && simpleVideoInput(node,project);
     const duration = Number(node.params.duration ?? (seconds.length === 1 ? seconds[0] : 5));
     let hint = '';
     const board=project?.graph.nodes.find(n=>n.id===node.params.storyboardInput);
@@ -49,9 +50,15 @@ export function NodeGenerationControls({ node, project, providers, disabled, onC
       <label className="studio-control-pill"><span className="studio-control-icon"><Clock3 size={20}/></span><span><small>视频时长</small><span className="studio-control-number"><input aria-label="视频时长" type="number" disabled={disabled} min={auto ? 0.1 : seconds[0] ?? (jimeng ? 5 : 2)} max={auto ? 120 : seconds.at(-1) ?? (jimeng ? 10 : 15)} step={auto ? 0.001 : jimeng ? 5 : 1} value={duration} onChange={event => set('duration', Number(event.target.value))}/><i>秒</i></span></span></label>}
       {jimeng && !linked && !shot && <small role="status">即梦 3.0 Pro 支持 5 或 10 秒。使用首帧时请将画幅设为模型默认。</small>}
       {hint && <small role="status">{hint}</small>}
+      {preview && !linked && !shot && !seconds.includes(duration) && <small role="alert">可灵 4.5 单次支持 3–45 秒，请填写整数。</small>}
+      {preview && <label className="studio-control-pill">
+        <span><small>提示词模式</small><select aria-label="可灵提示词模式" disabled={disabled} value={String(node.params.prompt_mode??'director')}
+          onChange={event=>set('prompt_mode',event.target.value)}>
+          <option value="director">导演</option><option value="precision">精准（需白名单）</option>
+        </select></span></label>}
       <label className="studio-control-pill"><span className="studio-control-icon"><Film size={20}/></span><span><small>清晰度</small><select aria-label="视频分辨率" disabled={disabled} value={String(node.params.resolution ?? '')} onChange={event => set('resolution', event.target.value)}><option value="">模型默认</option>{kling || vidu ? <>
         {!!node.params.resolution && !resolutions.includes(String(node.params.resolution)) && <option disabled value={String(node.params.resolution)}>请重新选择清晰度</option>}
-        {resolutions.map(value=><option key={value} value={value}>{value==='4k'?'4K':value}</option>)}
+        {resolutions.map(value=><option key={value} value={value}>{preview && value==='480p'?'480p 样片':value==='4k'?'4K':value}</option>)}
       </> : jimeng ? node.params.resolution ? <option value={String(node.params.resolution)} disabled>请清空分辨率设置</option> : null : <><option>480p</option><option>720p</option>{!seedance && <><option>768P</option><option>1080p</option><option>2K</option></>}{v25 && <option>1080p</option>}{seedance && !v25 && <option value="4k">4K</option>}</>}</select></span></label>
       {vidu && (!reference || model!=='viduq3-turbo' || node.params.generate_audio===false) && <label className="studio-control-pill">
         <span className="studio-control-icon"><Volume2 size={20}/></span>
@@ -70,7 +77,7 @@ export function NodeGenerationControls({ node, project, providers, disabled, onC
           onChange={event=>set('dynamic_range',event.target.value)}>
           <option value="">SDR</option><option value="hdr" disabled={model!=='kling-4.0'||node.params.resolution==='720p'}>HDR</option>
         </select></span></label>}
-      {kling && node.params.dynamic_range==='hdr' && (model==='kling-4.0-flash'||node.params.resolution==='720p') &&
+      {kling && node.params.dynamic_range==='hdr' && (model!=='kling-4.0'||node.params.resolution==='720p') &&
         <small role="alert">请切换至 SDR，或选择 Kling 4.0 的 1080p、4K。</small>}
       {followsFrame ? <small>画面比例跟随首帧</small> : <label className="studio-control-pill"><span className="studio-control-icon"><Ratio size={20}/></span><span><small>画面比例</small><select aria-label="视频画幅" disabled={disabled} value={String(node.params.ratio ?? '')} onChange={event => set('ratio', event.target.value)}><option value="">模型默认</option>{vidu && !!node.params.ratio && !VIDU_VIDEO_RATIOS.includes(String(node.params.ratio)) && <option disabled value={String(node.params.ratio)}>请重新选择画幅</option>}{(vidu?VIDU_VIDEO_RATIOS:['16:9', '4:3', '1:1', '3:4', '9:16', '21:9', ...(!jimeng ? ['adaptive'] : [])]).map(ratio => <option key={ratio}>{ratio}</option>)}</select></span></label>}
     </>;

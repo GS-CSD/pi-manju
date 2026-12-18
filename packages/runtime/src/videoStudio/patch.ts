@@ -134,9 +134,19 @@ function applyOperation(project: VideoProject, operation: ProjectOperation): Vid
       let roots = [node.id];
       if (node.capabilityId==='storyboard.plan' && params.shotModelImages &&
           JSON.stringify({...node.params,shotModelImages:params.shotModelImages})===JSON.stringify(params)) {
-        // Modeling reference overrides never invalidate the table or paid image/video outputs.
+        // Revalidate only affected modeling targets and videos that use the override.
         roots=project.graph.edges.filter(e=>e.sourceNodeId===node.id && e.targetPortId==='storyboard' &&
           project.graph.nodes.some(n=>n.id===e.targetNodeId && n.capabilityId==='model.generate')).map(e=>e.targetNodeId);
+        const before=node.params.shotModelImages,after=params.shotModelImages;
+        for(const video of project.graph.nodes){
+          if(video.capabilityId!=='video.generate'||!video.params.chainFromTail)continue;
+          const shot=readTimedShot(video);
+          if(shot?.boardId!==node.id||shot.part!==1)continue;
+          const key=String(shot.sequence);
+          const oldRef=before && typeof before==='object' && !Array.isArray(before)?before[key]:undefined;
+          const newRef=after && typeof after==='object' && !Array.isArray(after)?after[key]:undefined;
+          if(JSON.stringify(oldRef)!==JSON.stringify(newRef))roots.push(video.id);
+        }
       } else if (node.capabilityId === 'storyboard.plan' && !node.providerBinding && ['stale','failed','cancelled'].includes(node.status) &&
           typeof params.prompt === 'string' && node.params.prompt !== params.prompt) {
         // An explicit manual edit after unbinding replaces only the active artifact. Historical assets/jobs remain stored.

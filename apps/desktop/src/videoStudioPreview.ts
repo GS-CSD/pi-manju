@@ -1,4 +1,5 @@
 import {createThreeSmokeTest} from './canvas/scene/threeSmoke';
+import {acceptsShotFrame} from '@jarvis/runtime/videoStudio/browser';
 import {ViduInputError, KlingInputError, JimengInputError} from '@jarvis/runtime/videoStudio/providerHub';
 import {unsupportedFrameInput} from '@jarvis/runtime/videoStudio/jobs';
 import {createProviderLayoutStore} from './providerLayoutStore';
@@ -72,10 +73,12 @@ export function createPreviewStudioBridge(directory: string, onWorkflowChanged?:
     directory: path.join(directory, 'outputs'), timeoutMs: 10 * 60 * 1000, getProject: async id => (await projects.get(id))?.project,
     cancelReview: requestId => pi.cancel(requestId)
   });
+  const limit=process.env.JARVIS_STUDIO_CONNECTION_CONCURRENCY?.trim();
   const execution = createVideoStudioExecutionService({ secrets, providerStore, fetchImpl: fetch,
+    maxPerConnection:limit && /^[1-4]$/.test(limit) ? Number(limit) : undefined,
     cacheVideo: (projectId, uri) => cacheVideoOutput(path.join(directory,'outputs'),projectId,uri),
     codexImage: input=>pi.generateImage(input),
-    prepareVideoReferences: async (variables, adapter) => mediaStorage.prepareVideoInputs(await mediaStorage.prepareImageInputs(variables, ['vidu-video', 'seedance-video', 'kling-video', 'kling-flash', 'jimeng-video', 'minimax-h3', 'minimax-hailuo'].includes(adapter ?? ''))),
+    prepareVideoReferences: async (variables, adapter) => mediaStorage.prepareVideoInputs(await mediaStorage.prepareImageInputs(variables, acceptsShotFrame(adapter))),
     prepareJimengImages: variables => mediaStorage.prepareImageInputs(variables, 'url-only'),
     prepareCodeVideoInputs: variables => mediaStorage.prepareImageInputs(variables, true),
     jobs: withStudioNodeHistoryJobs(createJsonVideoStudioJobStore(path.join(directory, "jobs")), projects), workflows: createJsonCanvasWorkflowStore(path.join(directory, "workflows.json")), outputDirectory: path.join(directory, "outputs"), pollIntervalMs: 10_000 });

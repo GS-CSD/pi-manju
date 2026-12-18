@@ -56,3 +56,14 @@ describe("local workflow journal", () => {
     expect((await data.store.load())[0].projectId).toBe("p");
   });
 });
+
+it('round-trips large execution plans including reused dependencies',async()=>{
+  const {store:journal,file}=await store(), snapshot=run();
+  for(let i=0;i<160;i++){
+    const id='item'+i;
+    snapshot.project.graph.nodes.push({...snapshot.project.graph.nodes[0],id});
+    (i<80?snapshot.plan.executeNodeIds:snapshot.plan.reusedNodeIds).push(id);
+  }
+  await journal.save([snapshot]);
+  expect(await createJsonCanvasWorkflowStore(file).load()).toEqual([snapshot]);
+});

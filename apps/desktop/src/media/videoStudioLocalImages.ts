@@ -1,20 +1,21 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
-import {createHash} from "node:crypto";
+import {encodeImage} from './mediaCodec';
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 // Only supported generated images within this project's output directory may be sent.
 export async function inlineGeneratedImage(uri: string, directory: string, projectId: string, checksum?:string): Promise<string> {
-  const upload=/^\/api\/jarvis\/studio-image\/([\w-]+)\/reference_images\/([a-f0-9]{64})\.(png|jpeg|webp)$/.exec(uri);
+  const upload=/^\/api\/jarvis\/studio-image\/([\w-]+)\/(?:reference_images|shot_tails)\/([a-f0-9]{64})\.(png|jpg|jpeg|webp)$/.exec(uri);
   if(upload){
     if(upload[1]!==projectId || (checksum && checksum!==upload[2]))throw Error('上一镜参考图与当前项目不符。');
     checksum=upload[2];
-    uri=pathToFileURL(path.join(directory,projectId,'reference_images',checksum+'.'+upload[3])).href;
+    uri=pathToFileURL(path.join(directory,projectId,uri.includes('/shot_tails/')?'shot_tails':'reference_images',checksum+'.'+upload[3])).href;
   }
   if (!uri.startsWith("file:")) return uri;
   const {bytes,mime}=await readProjectImage(uri,directory,projectId);
-  if(checksum && createHash('sha256').update(bytes).digest('hex')!==checksum)throw Error('首帧内容已变化，请重新选择。');
-  return `data:${mime};base64,${bytes.toString("base64")}`;
+  const encoded=await encodeImage(bytes);
+  if(checksum && encoded.checksum!==checksum)throw Error('首帧内容已变化，请重新选择。');
+  return `data:${mime};base64,${encoded.base64}`;
 }
 
 export async function readProjectImage(uri:string, directory:string, projectId:string) {

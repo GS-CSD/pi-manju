@@ -1,6 +1,9 @@
+import {shotDependencies} from './graphDependencies';
+import {outputsFor} from './nodeOutputs';
+import {continuationPlan,previousSegmentVideo,shotStart} from './shotContinuationFrame';
 import {isRowFrame} from './frameLinks';
 import { issuesForProductionNode, productionGates } from "./productionGovernance";
-import { buildCanvasAgentGraph } from "./nodeAgents";
+import { buildCanvasAgentGraph, hasExplicitFirstFrame } from "./nodeAgents";
 import { previousShotImage } from './storyboardModeling';
 import { selectedImageRows, assertTimedShotCurrent, readTimedShot, storyboardSource, storyboardTable, type StoryboardImages } from './timedShots';
 import { timeShotTable } from './shotTable';
@@ -11,10 +14,36 @@ import { readShotContinuity, validateShotContinuity } from "./continuity";
 import type { VideoStudioJob } from "./jobs";
 
 export type CanvasWorkflowPlan = { executeNodeIds: string[]; reusedNodeIds: string[]; blockers: string[] };
+// The host queue and renderer must agree on virtual frame dependencies and
+// image inputs replaced by an explicit start frame.
+export function workflowWaits(project: VideoProject, ids: string[]) {
+  const waits=new Map(ids.map(id=>[id,new Set<string>()]));
+  const requested=project.graph.nodes.filter(n=>waits.has(n.id));
+  const replaced=new Set<string>();
+  for(const node of requested){
+    if(hasExplicitFirstFrame(node))replaced.add(node.id);
+    if(node.capabilityId!=='video.generate'||node.params.chainFromTail!==true)continue;
+    const tag=node.params.timedShot;
+    if(!tag||typeof tag!=='object'||Array.isArray(tag))continue;
+    if(Number(tag.order)>1)replaced.add(node.id);
+    else if(tag.part===1){
+      const images=project.graph.nodes.find(n=>n.id===tag.boardId)?.params.shotModelImages;
+      if(images && typeof images==='object' && !Array.isArray(images) && images[String(tag.sequence)])replaced.add(node.id);
+    }
+  }
+  for(const edge of [...shotDependencies(requested),...project.graph.edges]){
+    const {sourceNodeId:source,targetNodeId:target}=edge;
+    if(!waits.has(source)||!waits.has(target))continue;
+    if('targetPortId' in edge && edge.targetPortId==='image' && replaced.has(target))continue;
+    waits.get(target)!.add(source);
+  }
+  return waits;
+}
+
 export type CanvasWorkflowEvent = { type: "studio.workflow.changed"; runId: string; projectId: string; sequence: number };
 export type CanvasWorkflowConnection = "connecting" | "live" | "reconnecting" | "polling";
 export type CanvasWorkflowScheduling = { maxActiveNodes: number; maxPerWorkflow: number; maxPerConnection: number };
-export const DEFAULT_CANVAS_WORKFLOW_SCHEDULING: CanvasWorkflowScheduling = { maxActiveNodes: 4, maxPerWorkflow: 2, maxPerConnection: 1 };
+export const DEFAULT_CANVAS_WORKFLOW_SCHEDULING: CanvasWorkflowScheduling = { maxActiveNodes: 4, maxPerWorkflow: 4, maxPerConnection: 2 };
 export type CanvasWorkflowRun = {
   id: string; projectId: string; baseRevision: string;
   sequence?: number;
@@ -26,7 +55,7 @@ export type CanvasWorkflowRun = {
 export function canvasWorkflowActiveNodeIds(run: CanvasWorkflowRun): string[] {
   return run.activeNodeIds ?? (run.activeNodeId ? [run.activeNodeId] : []);
 }
-export type StartCanvasWorkflowInput = { project: VideoProject; approvedNodeIds: string[]; storyboardId?: string; storyboardImages?: StoryboardImages };
+export type StartCanvasWorkflowInput = { project: VideoProject; approvedNodeIds: string[]; targetNodeId?: string; storyboardId?: string; storyboardImages?: StoryboardImages };
 export function isCanvasWorkflowActive(run: CanvasWorkflowRun): boolean {
   return ["queued", "running", "stopping"].includes(run.status);
 }
@@ -74,17 +103,61 @@ function storyboardTargets(project: VideoProject, boardId: string, images?: Stor
   return targets;
 }
 
+/** Follow effective inputs upstream, stopping at materialized results. A Set
+ * deduplicates fan-in, including branches which share a generated source. */
+export function workflowBranch(project:VideoProject,targetNodeId:string) {
+  const nodes=new Map(project.graph.nodes.map(n=>[n.id,n]));
+  if(!nodes.has(targetNodeId))throw Error('执行目标不存在，请重新选中节点。');
+  const incoming=new Map<string,typeof project.graph.edges>();
+  for(const edge of project.graph.edges){
+    const list=incoming.get(edge.targetNodeId)??[];
+    list.push(edge);incoming.set(edge.targetNodeId,list);
+  }
+  const stills=new Map<string,string>();
+  for(const n of nodes.values()){
+    const tag=n.params.timedShot;
+    if(n.capabilityId==='image.generate' && tag && typeof tag==='object' && !Array.isArray(tag))
+      stills.set(JSON.stringify([tag.boardId,tag.sequence]),n.id);
+  }
+  const branch=new Set([targetNodeId]);
+  for(const id of branch){
+    const node=nodes.get(id);
+    if(!node)throw Error('上游节点已不存在，请检查连线。');
+    if((node.status==='succeeded'||node.status==='cached'||!node.providerBinding) &&
+        Object.values(outputsFor(project,node)).some(values=>values.length))continue;
+    const start=shotStart(project,node);
+    if(start?.kind==='tail')branch.add(start.previous.id);
+    const shot=readTimedShot(node);
+    if(shot?.role==='image' && shot.sequence>1){
+      const previous=stills.get(JSON.stringify([shot.boardId,shot.sequence-1]));
+      const refs=nodes.get(shot.boardId)?.params.shotModelImages;
+      const uploaded=refs && typeof refs==='object'&&!Array.isArray(refs) && refs[String(shot.sequence-1)];
+      if(previous && !uploaded)branch.add(previous);
+    }
+    for(const edge of incoming.get(id)??[]){
+      if(edge.targetPortId==='image' && (start || hasExplicitFirstFrame(node)))continue;
+      branch.add(edge.sourceNodeId);
+    }
+  }
+  return branch;
+}
+
 /** Read-only plan. Merely inspecting the canvas never grants execution approval. */
-export function planCanvasWorkflow(project: VideoProject, storyboardId?: string, storyboardImages?: StoryboardImages): CanvasWorkflowPlan {
+export function planCanvasWorkflow(project: VideoProject, storyboardId?: string, storyboardImages?: StoryboardImages, targetNodeId?:string): CanvasWorkflowPlan {
   const plan: CanvasWorkflowPlan = { executeNodeIds: [], reusedNodeIds: [], blockers: [] };
   if (!project.graph.nodes.length) { plan.blockers.push("画布为空，请先创建节点。"); return plan; }
-  plan.blockers.push(...validateShotContinuity(project));
   try {
-    const graph = buildCanvasAgentGraph(project, project.graph.nodes[0].id);
+    if(targetNodeId!==undefined && (storyboardId!==undefined || storyboardImages!==undefined))
+      throw Error('不能同时指定目标节点和分镜范围。');
+    const branch=targetNodeId===undefined?undefined:workflowBranch(project,targetNodeId);
+    plan.blockers.push(...validateShotContinuity(project,branch));
+    const graph = buildCanvasAgentGraph(project, targetNodeId??project.graph.nodes[0].id,branch);
     const manualNodes = new Set<string>();
     const nodes = new Map(project.graph.nodes.map(node => [node.id, node]));
     const agents = new Map(graph.nodes.map(node => [node.id, node]));
     const gates = productionGates(project);
+    const {starts,skip}:ReturnType<typeof continuationPlan> = storyboardImages===undefined
+      ? continuationPlan(project,storyboardId,branch) : {starts:new Map(),skip:new Set()};
     // The host derives the exact list from a board or a stills pass, never from arbitrary approved IDs.
     if (storyboardImages !== undefined && !storyboardId) throw Error('文生图必须指定分镜表。');
     const scope = storyboardId === undefined ? undefined : storyboardTargets(project, storyboardId, storyboardImages);
@@ -94,7 +167,7 @@ export function planCanvasWorkflow(project: VideoProject, storyboardId?: string,
       for (const id of upstream) plan.reusedNodeIds.push(id);
     }
     for (const item of buildStudioProductionFlow(project).nodes) {
-      if (scope && !scope.has(item.nodeId)) continue;
+      if ((branch && !branch.has(item.nodeId)) || skip.has(item.nodeId) || (scope && !scope.has(item.nodeId))) continue;
       const node = nodes.get(item.nodeId)!;
       const agent = agents.get(node.id)!;
       if (node.params.timedShot !== undefined) assertTimedShotCurrent(project, node);
@@ -129,6 +202,8 @@ export function planCanvasWorkflow(project: VideoProject, storyboardId?: string,
         plan.executeNodeIds.push(node.id);
       }
     }
+    if(targetNodeId!==undefined && manualNodes.has(targetNodeId))
+      plan.blockers.push('所选节点需要在剪辑页面完成，请选择需要生成的素材节点。');
     if (scope) {
       // Review this board in chronological order;
       // the scheduler still checks every incoming edge before dispatching a job.
@@ -148,8 +223,13 @@ export function planCanvasWorkflow(project: VideoProject, storyboardId?: string,
         previousShotImage(project,node);
     }
     const execute = new Set(plan.executeNodeIds), reused = new Set(plan.reusedNodeIds);
+    for(const [id,start] of starts) {
+      if(!execute.has(id) || start.kind!=='tail')continue;
+      if(!execute.has(start.previous.id))previousSegmentVideo(project,start.previous);
+    }
     for (const edge of graph.edges) {
-      if (scope && !scope.has(edge.targetNodeId)) continue;
+      if ((branch && !execute.has(edge.targetNodeId)) || (scope && !scope.has(edge.targetNodeId))) continue;
+      if (edge.targetPortId==='image' && starts.has(edge.targetNodeId))continue;
       if (manualNodes.has(edge.sourceNodeId) && execute.has(edge.targetNodeId)) {
         plan.blockers.push(`「${nodes.get(edge.sourceNodeId)!.title}」需先在剪辑页面导出，再执行下游节点。`);
       }
@@ -174,6 +254,10 @@ export function applyCanvasJobResult(project: VideoProject, nodeId: string, job:
     const parents = [...new Set(next.graph.edges.filter(edge => edge.targetNodeId === nodeId)
       .flatMap(edge => next.graph.nodes.find(source => source.id === edge.sourceNodeId)?.outputAssetIds ?? []))];
     const priorOutputs = node.outputAssetIds;
+    if(node.capabilityId==='video.generate' && node.params.timedShot && job.previousFrameId){
+      parents.splice(0,parents.length,job.previousFrameId);
+      if(job.identityFrameId && job.identityFrameId!==job.previousFrameId)parents.push(job.identityFrameId);
+    }
     if(node.capabilityId==='image.generate' && node.params.timedShot){
       // Legacy jobs may have been generated out of order without a reference.
       if(job.previousFrameId && !parents.includes(job.previousFrameId))parents.push(job.previousFrameId);

@@ -1,7 +1,10 @@
+import {decodeOutput} from './media/mediaCodec';
+import {extractShotTail} from './media/shotTail';
+import {acceptsShotFrame,shotStart} from '@jarvis/runtime/videoStudio/browser';
 import {codexImagePrefix,codexImageProvider} from '@jarvis/runtime/videoStudio/browser';
 import {ProjectDeletionError} from './projects/projectDeletion';
 import { createHash, randomUUID } from "node:crypto";
-import { lstat, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -59,6 +62,7 @@ export type VideoStudioExecutionServiceDependencies = {
   pollIntervalMs?: number;
   nodeAgentExecutor?: NodeAgentExecutor;
   workflows?: CanvasWorkflowStore;
+  maxPerConnection?: number;
 };
 
 export type VideoStudioExecutionService = Omit<CanvasWorkflowService, "isProjectActive" | "hasUnresolvedProject" | "ready" | "observeJob"> & {
@@ -95,32 +99,16 @@ function isMissing(error: unknown): boolean {
   return Boolean(error && typeof error === "object" && "code" in error && error.code === "ENOENT");
 }
 
-async function exists(filePath: string): Promise<boolean> {
-  try {
-    await stat(filePath);
-    return true;
-  } catch (error) {
-    if (isMissing(error)) return false;
-    throw error;
-  }
-}
-
+// Replace in place: a concurrent job listing must never see the old name
+// disappear or mistake a transient backup for an additional live task.
 async function atomicWrite(filePath: string, value: string | Uint8Array): Promise<void> {
   await mkdir(path.dirname(filePath), { recursive: true });
-  const suffix = `${process.pid}-${Date.now()}-${randomUUID()}`;
-  const temporaryPath = `${filePath}.${suffix}.tmp`;
-  const backupPath = `${filePath}.bak`;
-  await writeFile(temporaryPath, value);
+  const temp = filePath+'.'+randomUUID()+'.tmp';
   try {
-    await rm(backupPath, { force: true });
-    if (await exists(filePath)) await rename(filePath, backupPath);
-    await rename(temporaryPath, filePath);
-    await rm(backupPath, { force: true });
-  } catch (error) {
-    if (!(await exists(filePath)) && (await exists(backupPath))) await rename(backupPath, filePath);
-    throw error;
+    await writeFile(temp,value,{flag:'wx',mode:0o600});
+    await rename(temp,filePath);
   } finally {
-    await rm(temporaryPath, { force: true });
+    await rm(temp,{force:true});
   }
 }
 
@@ -218,7 +206,8 @@ async function persistBytes(
   job: VideoStudioJob,
   bytes: Uint8Array,
   mimeType: string,
-  index: number
+  index: number,
+  digest?: string
 ): Promise<VideoStudioJobOutput> {
   const fileName = `${job.id}_${String(index + 1).padStart(2, "0")}.${extensionForMimeType(mimeType)}`;
   const filePath = path.join(outputDirectory, job.projectId, job.id, fileName);
@@ -226,7 +215,7 @@ async function persistBytes(
   return {
     uri: pathToFileURL(filePath).toString(),
     mimeType,
-    checksum: checksum(bytes)
+    checksum: digest ?? checksum(bytes)
   };
 }
 
@@ -311,9 +300,16 @@ export function createVideoStudioExecutionService(
   const draftShotContinuation = createShotContinuationService({ providers: dependencies.providerStore, secrets: dependencies.secrets, fetchImpl: dependencies.fetchImpl, outputDirectory: dependencies.outputDirectory });
   let workflow: CanvasWorkflowService;
   let autonomy: AutonomousNodeService;
-    const pendingNodes = new Set<string>();
+  const pendingNodes = new Set<string>();
   const submissionReceipts = new Map<string, (job: VideoStudioJob) => void>();
   const latestNodeJobs = new Map<string, string>();
+  // Concurrent admissions can share an in-flight disk scan. Never cache it
+  // after completion; per-node pending locks and latest receipts remain authoritative.
+  let readingJobs: Promise<VideoStudioJob[]> | undefined;
+  function currentJobs() {
+    if (!dependencies.jobs.list) return Promise.resolve([]);
+    return readingJobs ??= dependencies.jobs.list().finally(()=>{readingJobs=undefined;});
+  }
   const pendingByJob = new Map<string, Promise<void>>();
   const enqueueJob = <T>(jobId: string, operation: () => Promise<T>): Promise<T> => {
     const previous = pendingByJob.get(jobId) ?? Promise.resolve();
@@ -348,7 +344,8 @@ export function createVideoStudioExecutionService(
       }
       if (operation.capability === 'video.generate' && dependencies.prepareVideoReferences) return dependencies.prepareVideoReferences(variables, operation.requestAdapter);
       if (operation.requestAdapter === 'jimeng-image' && dependencies.prepareJimengImages) return dependencies.prepareJimengImages(variables);
-      if (operation.id!=="codex.image" && !["minimax-h3", "minimax-hailuo", "minimax-image", "seedream-image", "jimeng-image", "jimeng-video", "kling-image", "kling-video", "kling-flash", "vidu-image", "vidu-video"].includes(operation.requestAdapter ?? "")) return variables;
+      if (operation.id!=="codex.image" && !acceptsShotFrame(operation.requestAdapter) &&
+          !["minimax-image", "seedream-image", "jimeng-image", "kling-image", "vidu-image"].includes(operation.requestAdapter ?? "")) return variables;
       const prepared = structuredClone(variables);
       const inputs = prepared.inputs;
       if (inputs && typeof inputs === "object" && !Array.isArray(inputs)) {
@@ -383,7 +380,8 @@ export function createVideoStudioExecutionService(
       let totalBytes = 0;
       for (const [index, output] of input.outputs.entries()) {
         if (input.signal.aborted) throw new Error("Provider inline output persistence was aborted.");
-        const bytes = Buffer.from(output.base64, "base64");
+        const {bytes,checksum:digest}=await decodeOutput(output.base64);
+        input.signal.throwIfAborted();
         totalBytes += bytes.byteLength;
         if (totalBytes > input.maxResponseBytes) throw new Error("Provider inline output is too large.");
         results.push(await persistBytes(
@@ -391,7 +389,7 @@ export function createVideoStudioExecutionService(
           input.job,
           bytes,
           safeMimeType(output.mimeType),
-          index
+          index,digest
         ));
       }
       return results;
@@ -431,7 +429,7 @@ export function createVideoStudioExecutionService(
       let dispatched = false;
       try {
         const persistedLatest = dependencies.jobs.list
-          ? (await dependencies.jobs.list()).filter(job => job.projectId === project.id && job.nodeId === node.id)
+          ? (await currentJobs()).filter(job => job.projectId === project.id && job.nodeId === node.id)
             .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] : undefined;
         const previousId = latestNodeJobs.get(key) ?? persistedLatest?.id ?? node.jobId;
         const previous = previousId ? await dependencies.jobs.load(previousId) : undefined;
@@ -511,14 +509,39 @@ export function createVideoStudioExecutionService(
       });
     }
   };
-  workflow = createCanvasWorkflowService({ execution, store: dependencies.workflows, loadJob: id => dependencies.jobs.load(id), async validateNode(project, nodeId) {
-    const node = nodeFromProject(project, safeId(nodeId));
-    if (pendingNodes.has(JSON.stringify([project.id, nodeId]))) throw new Error("节点仍在处理另一个提交请求。");
-    const previousId = latestNodeJobs.get(JSON.stringify([project.id, nodeId])) ?? node.jobId;
-    const previous = previousId ? await dependencies.jobs.load(previousId) : undefined;
-    if (previous && !["succeeded", "failed", "cancelled"].includes(previous.status)) throw new Error(`Agent ${nodeId} 存在未结束或结果未知的任务。`);
-    await execution.validateNodeForExecution(project, node.id);
-  } });
+  // All nodes in a preflight share a parsed project and a single catalog
+  // snapshot. Submission still checks live provider settings and job state.
+  async function readBatch(project:VideoProject){
+    const [catalog,jobs]=await Promise.all([dependencies.providerStore.load(),currentJobs()]);
+    const latest=new Map<string,VideoStudioJob>();
+    for(const job of jobs){
+      if(job.projectId!==project.id)continue;
+      const previous=latest.get(job.nodeId);
+      if(!previous || previous.createdAt<job.createdAt)latest.set(job.nodeId,job);
+    }
+    return {catalog,latest,nodes:new Map(project.graph.nodes.map(n=>[n.id,n]))};
+  }
+  const batches=new WeakMap<VideoProject,ReturnType<typeof readBatch>>();
+  workflow = createCanvasWorkflowService({ execution,
+    scheduling:dependencies.maxPerConnection===undefined ? undefined : {maxPerConnection:dependencies.maxPerConnection},
+    extractTail:(projectId,source,seconds,signal)=>extractShotTail(dependencies.outputDirectory,projectId,source,seconds,signal),
+    store: dependencies.workflows, loadJob: id => dependencies.jobs.load(id), async validateNode(project, nodeId) {
+      let batch=batches.get(project);
+      if(!batch){batch=readBatch(project);batches.set(project,batch);}
+      const {nodes,latest,catalog}=await batch;
+      const node=nodes.get(safeId(nodeId));
+      if(!node)throw Error('流程节点不存在。');
+      const key=JSON.stringify([project.id,nodeId]);
+      if (pendingNodes.has(key)) throw new Error("节点仍在处理另一个提交请求。");
+      const persisted=latest.get(nodeId);
+      const previousId=latestNodeJobs.get(key) ?? persisted?.id ?? node.jobId;
+      const previous=previousId===persisted?.id ? persisted : previousId ? await dependencies.jobs.load(previousId) : undefined;
+      if (previous && !["succeeded", "failed", "cancelled"].includes(previous.status)) throw new Error(`Agent ${nodeId} 存在未结束或结果未知的任务。`);
+      assertProductionNodeAllowed(project,nodeId);
+      const adapter=validateVideoStudioNodeProvider(node,providerForNode(catalog,node)).operation.requestAdapter;
+      if (shotStart(project,node) && !acceptsShotFrame(adapter))
+        throw Error('该模型无法直接接收本地尾帧，请改用逐镜首帧或支持本地图片的视频模型。');
+    } });
   autonomy = createAutonomousNodeService({
     store: createAutonomousRunStore(path.join(dependencies.outputDirectory, "autonomous-nodes.json")),
     isProjectBusy: projectId => workflow.isProjectActive(projectId) || workflow.hasUnresolvedProject(projectId)

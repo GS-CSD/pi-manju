@@ -29,6 +29,9 @@ export function StoryboardWorkbench({ project, board, models, providers, frameSe
   createId(prefix: string): string; apply(operations: ProjectOperation[], summary: string): boolean|void;
   copyResult(text: string): void; configure(): void; connectCodex?():void; submit?(routes: StoryboardSubmissionRoutes): void; submitDirect?(videoId: string): void;
 }) {
+  const [chain,setChain]=useState(()=>!project.graph.nodes.some(n=>n.capabilityId==='video.generate' &&
+    n.params.timedShot && typeof n.params.timedShot==='object' && !Array.isArray(n.params.timedShot) &&
+    n.params.timedShot.boardId===board.id && n.params.chainFromTail===false));
   const [imageError,setImageError]=useState('');
   const [syncNotice,setSyncNotice]=useState('');
   const [localKey, setImage] = useState(() => existingRoute(project, board, 'image'));
@@ -68,14 +71,16 @@ export function StoryboardWorkbench({ project, board, models, providers, frameSe
   const firstTag=firstVideo?.params.timedShot;
   const direct=firstTag && typeof firstTag==='object' && !Array.isArray(firstTag) && firstTag.direct ? firstVideo : undefined;
   const frames = useMemo(()=>indexStoryboardFrames(project).get(board.id),[project,board.id]);
-  const routes = image && video?.adapter ? {image:image.route,video:video.route,adapter:video.adapter} : undefined;
+  const canChain=!video || !!video.adapter;
+  const chainFromTail=canChain && chain;
+  const routes = image && video?.adapter ? {image:image.route,video:video.route,adapter:video.adapter,chainFromTail} : undefined;
   const preview = useMemo(() => {
     if (!image || !video?.adapter || source.error) return;
     let serial = 0;
     try {
-      return storyboardOperations(project,board.id,{image:image.route,video:video.route,adapter:video.adapter},prefix => `${prefix}_preview_${++serial}`);
+      return storyboardOperations(project,board.id,{image:image.route,video:video.route,adapter:video.adapter,chainFromTail},prefix => `${prefix}_preview_${++serial}`);
     } catch (error) { return (error as Error).message; }
-  },[project, board.id, image, video, source.error]);
+  },[project, board.id, image, video, source.error, chainFromTail]);
   const plan = typeof preview === 'object' ? preview : undefined;
   const segments = plan?.drafts.map(d => d.shot).filter(s => s.role === 'video') ?? [];
   const generated = segments.reduce((sum,s) => sum+s.request,0);
@@ -99,7 +104,8 @@ export function StoryboardWorkbench({ project, board, models, providers, frameSe
   }
   function renderImage(row: ShotTableRow, sequence: number, shared: string) {
     const {node:frame,asset,issue} = frameForRow(frames,sequence,shared,row);
-    const reuse = asset && (!image || (frame?.providerBinding && routeKey(frame.providerBinding) === image.key));
+    const tail=!!frames?.get(sequence)?.tail;
+    const reuse = !tail && asset && (!image || (frame?.providerBinding && routeKey(frame.providerBinding) === image.key));
     let uploaded,problem='';
     try{uploaded=uploadedModelFrame(board,row,sequence,shared,project);}catch(e){problem=(e as Error).message;}
     const change=async(file?:File)=>{
@@ -107,10 +113,11 @@ export function StoryboardWorkbench({ project, board, models, providers, frameSe
       try{await uploadModelImage?.(row,sequence,shared,file);}catch(e){setImageError((e as Error).message);}
     };
     const preview=uploaded??asset;
-    const uploadTitle=uploaded?'替换建模图':'上传建模图';
+    const uploadTitle=uploaded?'替换参考图':'上传参考图';
     return <div className="shot-still">
       {preview?<NodeImagePreview compact key={preview.id+preview.uri} title={'第 '+sequence+(uploaded?' 镜建模参考':' 镜首帧')} uri={preview.uri}/>:
         <div className="shot-picture-placeholder" role="img" aria-label={'第 '+sequence+' 镜待生图'}><Picture size={22}/></div>}
+      {tail && !uploaded && <small>上段尾帧</small>}
       <div className="shot-still-tools">
         {!direct&&!uploaded&&!reuse&&<button type="button" aria-label={'第 '+sequence+' 镜文生图'} disabled={disabled||!submit||!image||!row.description.trim()}
           title={!image?'请先在输出设置选择图片模型':'文生图'} onClick={()=>generateImages(sequence)}><ImagePlus size={15}/></button>}
@@ -138,7 +145,7 @@ export function StoryboardWorkbench({ project, board, models, providers, frameSe
         if(result.operations.length && apply(result.operations,'按分镜创建建模节点')===false)return;
         openOutput(result.nodeIds[0]);
       }else{
-        const result=storyboardVideo(project,board.id,video ? {binding:video.route,manifestId:video.manifestId}:undefined,createId);
+        const result=storyboardVideo(project,board.id,video ? {binding:video.route,manifestId:video.manifestId}:undefined,createId,chainFromTail);
         if(result.operations.length && apply(result.operations,'将分镜送到视频节点')===false)return;
         openOutput(result.nodeId);
       }
@@ -171,9 +178,9 @@ export function StoryboardWorkbench({ project, board, models, providers, frameSe
         setImageError('');setSyncNotice(ops.length?'分镜子节点已同步。':'所有分镜子节点均已连接。');
       }catch(e){setImageError((e as Error).message);}}}>{board.params.shotScriptId?'同步分镜子节点':'展开分镜子节点'}</button>}
     {!source.error && !direct && <section>
-      <h4><ImagePlus/>首帧图片<span>{completed} / {rows.length} 已就绪</span></h4>
+      <h4><ImagePlus/>分镜画面<span>{completed} / {rows.length} 已就绪</span></h4>
       {modelSelect(false)}
-      <p>按顺序补齐缺图。下一镜会将上一镜首帧和本镜提示词一起发给图片模型，上传图优先。</p>
+      <p>仅生图时，逐镜参考上一镜图片。视频接续方式在下方设置。</p>
       <button type="button" className="shot-still-batch" disabled={disabled || !submit || !image || !rows.length} onClick={() => generateImages('all')}>批量文生图</button>
       {image?.route.operationId==='codex.image' && <p>每镜单独请求，受 ChatGPT 账号权限和额度限制。</p>}
     </section>}
@@ -192,7 +199,14 @@ export function StoryboardWorkbench({ project, board, models, providers, frameSe
     {!source.error && <section>
       <h4><Film/>视频<span>{firstVideo?'已连接':video?'按时长切分':'整表输入'}</span></h4>
       {!direct && modelSelect(true)}
+      {!direct && canChain && <label className="shot-tail-mode">
+        <input type="checkbox" checked={chain} disabled={disabled} onChange={e=>setChain(e.target.checked)}/>
+        自动接续上一段尾帧
+      </label>}
+      {chainFromTail && !direct && <p>下一段使用上一段剪辑结束前的最后一帧和本镜描述。上传图优先，取帧失败即停止。{(video?.adapter==='kling-video'||video?.adapter==='kling-flash')?'可灵同时参考首镜原图。':''}</p>}
       {openOutput && <button type="button" disabled={disabled||!rows.length} onClick={()=>deliver('video')}>{firstVideo?'查看视频节点':'送到视频节点'}</button>}
+      {direct?.params.chainFromTail===true && <p>已启用尾帧接续，按时间顺序逐段生成。</p>}
+      {video && !canChain && <p>该模型只接收文字。要接续上段尾帧，请选择 Wan 2.7 图生视频。</p>}
       {direct && <div className="shot-plan-switch">
       <button type="button" disabled={disabled || !submitDirect} onClick={() => submitDirect?.(direct.id)}><Scissors size={14}/>自动切分并提交</button>
       <button type="button" disabled={disabled} onClick={() => copyResult(source.text)}><ImagePlus size={14}/>复制分镜做文生图</button>
@@ -203,9 +217,9 @@ export function StoryboardWorkbench({ project, board, models, providers, frameSe
     {!source.error && !direct && image && video && <section>
       <h4><Workflow/>批量流程</h4>
       {typeof preview === 'string' ? <p role="alert">{preview}</p> : plan ? <details className="shot-plan-breakdown">
-        <summary>{plan.drafts.length-segments.length} 张首帧 · {segments.length} 段视频　请求 {generated} 秒 / 成片 {used} 秒</summary>
+        <summary>{chainFromTail ? '首镜起步' : (plan.drafts.length-segments.length)+' 张首帧'} · {segments.length} 段视频　请求 {generated} 秒 / 成片 {used} 秒</summary>
         {segments.map(s => <div key={s.order}>镜 {s.sequence} · 第 {s.part} 段　{s.start}–{Math.round((s.start+s.duration)*1000)/1000} 秒　生成 {s.request} 秒{ s.request !== s.duration && ` → 裁至 ${s.duration} 秒`}</div>)}
-        {segments.some(s => s.part > 1) && <p>长镜分段共用同一首帧，动作衔接需预览确认。</p>}
+        {!chainFromTail && segments.some(s => s.part > 1) && <p>长镜分段共用同一首帧，动作衔接需预览确认。</p>}
       </details> : null}
         <button type="button" disabled={disabled || !plan?.operations.length} onClick={() => {
           if (!routes || !plan?.operations.length) return;

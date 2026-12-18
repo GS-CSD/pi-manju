@@ -27,7 +27,7 @@ import {
   type ProviderConnectionProfile,
   type ProviderCredentialHealth,
   type ProviderManifest,
-  matchMediaProviderTemplate, findMediaProviderTemplate, VIDU_BASE_URL, VIDU_MODELS, createViduManifest, KLING_BASE_URL, KLING_MODELS, JIMENG_MODELS, createJimengManifest,
+  matchMediaProviderTemplate, findMediaProviderTemplate, VIDU_BASE_URL, VIDU_MODELS, createViduManifest, KLING_BASE_URL, KLING_MODELS, createKlingManifest, JIMENG_MODELS, createJimengManifest,
   isJsonValue
 } from "@jarvis/runtime/videoStudio/providerHub";
 import type { SecretStore } from "./videoStudioSecrets";
@@ -404,9 +404,11 @@ export function createVideoStudioService(
       return enqueue(async () => {
         const catalog = await dependencies.providerStore.load();
         const existing = catalog.connections.find(item => item.id === input.id);
-        const manifest = parseProviderManifest(input.manifest ??
-          catalog.manifests.find(item => item.id === existing?.manifestId) ??
-          createOpenAiCompatibleProviderManifest());
+        const previousManifest = catalog.manifests.find(item => item.id === existing?.manifestId);
+        const upgradeKling = previousManifest?.id==='kling' && input.includePresetModels && !input.manifest &&
+          isDeepStrictEqual(previousManifest,parseProviderManifest(createKlingManifest(false)));
+        const manifest = parseProviderManifest(upgradeKling ? createKlingManifest() :
+          input.manifest ?? previousManifest ?? createOpenAiCompatibleProviderManifest());
         const templateId = input.templateId ?? existing?.templateId;
         if (templateId === "openai-gpt" && input.baseUrl.replace(/\/+$/, "") !== "https://api.openai.com/v1") throw Error("OpenAI 官方连接须使用官方 API 地址。");
         if (existing?.credentials.length && new URL(existing.baseUrl).origin !== new URL(input.baseUrl).origin) throw Error("请为新服务地址创建独立连接，避免共用原账户凭据。");
@@ -463,7 +465,7 @@ export function createVideoStudioService(
         const sameApi = existing && existing.baseUrl === profile.baseUrl
           && JSON.stringify(existing.fixedHeaders) === JSON.stringify(profile.fixedHeaders)
           && JSON.stringify(existing.fixedQuery) === JSON.stringify(profile.fixedQuery)
-          && JSON.stringify(catalog.manifests.find(item => item.id === existing.manifestId)) === JSON.stringify(manifest);
+          && (upgradeKling || JSON.stringify(previousManifest) === JSON.stringify(manifest));
         const manualModels = [...new Set(modelIds.map(id => id.trim()))].map(remoteId => {
           const previous = sameApi ? previousModels.find(model => model.remoteId === remoteId) : undefined;
           if (previous) return previous;

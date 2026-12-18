@@ -1,6 +1,7 @@
+import {shotStart,resolvedShotStart} from './shotContinuationFrame';
 import { buildViduRequest, normalizeViduResponse, VIDU_BASE_URL } from './vidu';
 import {codexImageId,codexImagePrefix,codexImageOperation} from './codexImage';
-import { KLING_BASE_URL, normalizeKlingResponse } from './kling';
+import { createKlingManifest, KLING_BASE_URL, normalizeKlingResponse } from './kling';
 import { buildJimengPollRequest, isJimengAdapter, normalizeJimengResponse } from "./jimeng";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -9,9 +10,10 @@ import { buildMediaProviderRequest } from "./mediaProviders";
 import { parseCodeVideoHtml } from "./codeVideo";
 import { supportsNodeCapability, buildTextRequest, extractTextResult, TextResponseError } from "./textAdapter";
 import { resolveCanvasAgentInputs } from "./nodeAgents";
-import {previousShotImage} from './storyboardModeling';
-import { readTimedShot } from './timedShots';
-import { videoDurations } from './videoDuration';
+import {assetValue} from './nodeOutputs';
+import {boardFrame,previousShotImage} from './storyboardModeling';
+import { readTimedShot,storyboardSource,storyboardTable } from './timedShots';
+import { acceptsEndFrame, acceptsShotFrame, videoDurations } from './videoDuration';
 import { createVideoStudioCapabilityRegistry } from "./capabilityRegistry";
 import { continuityPrompt, continuityReferenceAsset } from "./continuity";
 import type { JsonObject, JsonValue, StudioNode, VideoProject } from "./model";
@@ -73,6 +75,7 @@ export type VideoStudioJob = {
   status: VideoStudioJobStatus;
   remoteTaskId?: string;
   previousFrameId?: string;
+  identityFrameId?: string;
   inputHash: string;
   idempotencyKey: string;
   requestSummary: {
@@ -212,6 +215,7 @@ const jobSchema: z.ZodType<VideoStudioJob> = z.object({
   modelId: z.string().trim().min(1).optional(),
   status: z.enum(["submitting", "queued", "running", "retrying", "paused", "succeeded", "failed", "cancelled"]),
   remoteTaskId: z.string().trim().min(1).max(500).optional(),
+  identityFrameId:z.string().min(1).max(512).optional(),
   previousFrameId:z.string().min(1).max(512).optional(),
   inputHash: z.string().regex(/^[a-f0-9]{64}$/),
   idempotencyKey: z.string().trim().min(1).max(160),
@@ -329,7 +333,13 @@ export function validateVideoStudioNodeProvider(
       !['seedream-image','jimeng-image','minimax-image','kling-image','vidu-image'].includes(operation.requestAdapter??'')) {
     throw Error(unsupportedFrameInput);
   }
-  if (shot?.role === 'video' && (!modelId || (!shot.direct && operation.requestAdapter === 'wan27-t2v') ||
+  if (operation.capability === 'video.generate' && node.params.last_frame_url && !acceptsEndFrame(operation.requestAdapter)) {
+    throw Error('当前视频接口不支持指定尾帧，请先清除尾帧图片或切换模型。');
+  }
+  if (shot?.role==='video' && node.params.chainFromTail && node.params.image_mode && node.params.image_mode!=='first_frame') {
+    throw Error('尾帧接续必须使用首帧模式，请先切换图片用途。');
+  }
+  if (shot?.role === 'video' && (!modelId || ((!shot.direct || node.params.chainFromTail) && !acceptsShotFrame(operation.requestAdapter)) ||
       !videoDurations(operation.requestAdapter, modelId).includes(shot.request))) {
     throw Error('当前视频模型不支持此分镜的首帧或生成时长，请回到分镜表选择兼容模型并重新分段。');
   }
@@ -357,7 +367,7 @@ function codexReference(variables:JsonObject, operation:ProviderOperation) {
   return url;
 }
 
-function buildInputVariables(project: VideoProject, node: StudioNode, idempotencyKey?: string): JsonObject {
+function buildInputVariables(project: VideoProject, node: StudioNode, operation: ProviderOperation, idempotencyKey?: string): JsonObject {
   // The standalone provider runner accepts an explicit node, even before it is saved to a canvas.
   const resolved = resolveCanvasAgentInputs({ ...project, graph: { ...project.graph,
     nodes: [...project.graph.nodes.filter(item => item.id !== node.id), node] } }, node.id);
@@ -403,6 +413,17 @@ function buildInputVariables(project: VideoProject, node: StudioNode, idempotenc
   let ownPrompt = typeof node.params.prompt === "string" ? node.params.prompt : "";
   if(followFrame)ownPrompt='以上一镜首帧为视觉参考，保持主体外形、材质、配色和环境连续，按本镜描述调整景别、构图与动作。\n'+ownPrompt;
   if (timed?.role === 'video') {
+    if(node.params.chainFromTail && (node.params.tailFrameId || node.params.shotUploadId)){
+      const board=project.graph.nodes.find(n=>n.id===timed.boardId)!;
+      const {text,generated}=storyboardSource(project,board);
+      const table=storyboardTable(text,generated),row=table.rows[timed.sequence-1];
+      // Kling supports a distinct reference image alongside the required first frame.
+      const identity=node.params.tailFrameId && (operation.requestAdapter==='kling-video'||operation.requestAdapter==='kling-flash')
+        ? boardFrame(project,board,table,1) : undefined;
+      if(identity && Array.isArray(inputs.image))inputs.image.push(assetValue(project,identity.id));
+      const guide=node.params.tailFrameId?'从给定的上一段尾帧自然续拍，保持主体、姿态、位置、朝向和光线连续，不重置动作。':'以用户上传的本镜图片为首帧。';
+      ownPrompt=[guide,identity && '第二张图仅参考主体外形和配色，姿势与机位以第一张图为准。',...(timed.direct?[]:[table.shared,row.framing,row.description]),ownPrompt].filter(Boolean).join('\n');
+    }
     const parts = project.graph.nodes.filter(item => {
       const tag = item.params.timedShot;
       return item.capabilityId === 'video.generate' && tag && typeof tag === 'object' && !Array.isArray(tag) &&
@@ -424,7 +445,12 @@ function buildInputVariables(project: VideoProject, node: StudioNode, idempotenc
   const shot = continuityReferenceAsset(project, node);
   const continuity = node.params.continuity && typeof node.params.continuity === "object" && !Array.isArray(node.params.continuity) ? node.params.continuity : undefined;
   const params = { ...structuredClone(node.params) } as JsonObject;
-  if (timed) { delete params.timedShot; delete params.shotNote; delete params.storyboardFrame; delete params.storyboardInput; }
+  if (timed?.role==='video' && shotStart(project,node)) {
+    delete params.first_frame_url;
+    delete params.firstFrameAssetId;
+    delete params.firstFrameSourceNodeId;
+  }
+  if (timed) { delete params.tailFrameId; delete params.chainFromTail; delete params.shotUploadId; delete params.timedShot; delete params.shotNote; delete params.storyboardFrame; delete params.storyboardInput; }
   if (continuity && typeof continuity.currentShotFirstFrame === "string" && continuity.currentShotFirstFrame.trim() && params.first_frame_url === undefined) params.first_frame_url = continuity.currentShotFirstFrame.trim();
   const variables: JsonObject = {
     projectId: project.id,
@@ -457,7 +483,7 @@ function inputHashFor(
     operationId: operation.id,
     connectionFingerprint: fingerprintProviderValue(connection),
     manifestFingerprint: fingerprintProviderValue(manifest),
-    variables: buildInputVariables(project, node)
+    variables: buildInputVariables(project, node, operation)
   });
 }
 
@@ -490,7 +516,11 @@ function prepareSubmission(operation: ProviderOperation, variables: JsonObject) 
     const {path,body}=buildViduRequest(operation.requestAdapter,variables);
     return {operation:{...operation,path},body};
   }
-  return {operation,body:buildRequestBody(operation,variables)};
+  const body=buildRequestBody(operation,variables);
+  if (operation.requestAdapter==='kling-preview' && Array.isArray(body.contents)) {
+    return {operation:{...operation,path:'image-to-video/kling-4.5-preview'},body};
+  }
+  return {operation,body};
 }
 
 function buildRequestBody(operation: ProviderOperation, variables: JsonObject): JsonObject {
@@ -971,7 +1001,14 @@ export function createVideoStudioJobRunner(
 
   const operationById = (job: VideoStudioJob, provider: ProviderExecutionContext, id: string) => {
     const connection = parseProviderConnection(provider.connection);
-    const manifest = parseProviderManifest(provider.manifest);
+    let manifest = parseProviderManifest(provider.manifest);
+    // Finish pre-4.5 jobs against their exact frozen built-in definition after
+    // an additive catalog upgrade. Both fingerprints must match known versions.
+    if (manifest.id==='kling' && job.remoteTaskId &&
+        job.manifestFingerprint===fingerprintProviderValue(parseProviderManifest(createKlingManifest(false))) &&
+        fingerprintProviderValue(manifest)===fingerprintProviderValue(parseProviderManifest(createKlingManifest()))) {
+      manifest=parseProviderManifest(createKlingManifest(false));
+    }
     if (manifest.status !== "approved" || manifest.id !== job.manifestId || manifest.version !== job.manifestVersion) {
       throw new Error("Job provider manifest does not match its frozen manifest version.");
     }
@@ -1080,7 +1117,7 @@ export function createVideoStudioJobRunner(
     if (fingerprintProviderValue(validated.manifest) !== job.manifestFingerprint) {
       throw new Error("Job provider manifest content changed after submission.");
     }
-    let variables = buildInputVariables(project, node, job.idempotencyKey);
+    let variables = buildInputVariables(project, node, validated.operation, job.idempotencyKey);
     if (dependencies.prepareInputVariables) variables = await dependencies.prepareInputVariables(variables, validated.operation);
     const {body,operation} = prepareSubmission(validated.operation, variables);
     const referenceImage=codexReference(variables,validated.operation);
@@ -1141,14 +1178,19 @@ export function createVideoStudioJobRunner(
         validated.operation
       );
       const idempotencyKey = `jarvis-${hashJson({ projectId: project.id, nodeId: node.id, inputHash }).slice(0, 48)}`;
-      let variables = buildInputVariables(project, node, idempotencyKey);
+      let variables = buildInputVariables(project, node, validated.operation, idempotencyKey);
       if (dependencies.prepareInputVariables) variables = await dependencies.prepareInputVariables(variables, validated.operation);
       const {body,operation} = prepareSubmission(validated.operation, variables);
       codexReference(variables,validated.operation);
       const url = operationUrl(validated.connection, operation);
       const createdAt = now();
-      const previousFrameId=previousShotImage(project,node)?.id;
+      const start=shotStart(project,node);
+      const previousFrameId=start?resolvedShotStart(project,node,start).id:previousShotImage(project,node)?.id;
+      const refs=variables.inputs && typeof variables.inputs==='object' && !Array.isArray(variables.inputs)?variables.inputs.image:undefined;
+      const second=Array.isArray(refs)?refs[1]:undefined;
+      const identityFrameId=start?.kind==='tail' && second && typeof second==='object' && !Array.isArray(second) && typeof second.id==='string' ? second.id : undefined;
       const job: VideoStudioJob = {
+        ...(identityFrameId&&{identityFrameId}),
         ...(previousFrameId&&{previousFrameId}),
         schemaVersion: VIDEO_STUDIO_JOB_SCHEMA_VERSION,
         id: dependencies.createJobId?.() ?? `job_${randomUUID()}`,

@@ -1,13 +1,14 @@
-import { canvasWorkflowActiveNodeIds, type CanvasWorkflowConnection, type CanvasWorkflowRun } from "@jarvis/runtime/videoStudio/browser";
+import { workflowWaits, canvasWorkflowActiveNodeIds, type CanvasWorkflowConnection, type CanvasWorkflowRun } from "@jarvis/runtime/videoStudio/browser";
 
 export function StudioWorkflowStatus({ run, busy, connection, canStop, onStop, onClose }: {
   run?: CanvasWorkflowRun; busy: boolean; connection: CanvasWorkflowConnection; canStop: boolean;
   onStop(): void; onClose(): void;
 }): JSX.Element {
   const activeIds = run ? canvasWorkflowActiveNodeIds(run) : [];
-  const pendingIds = run?.plan.executeNodeIds.filter(id => !run.completedNodeIds.includes(id) && !activeIds.includes(id) && !Object.hasOwn(run.jobs, id)) ?? [];
-  const readyCount = pendingIds.filter(id => run!.project.graph.edges.filter(edge => edge.targetNodeId === id)
-    .every(edge => run!.completedNodeIds.includes(edge.sourceNodeId) || run!.plan.reusedNodeIds.includes(edge.sourceNodeId))).length;
+  const completed=new Set(run?.completedNodeIds), active=new Set(activeIds);
+  const pendingIds = run?.plan.executeNodeIds.filter(id => !completed.has(id) && !active.has(id) && !Object.hasOwn(run.jobs,id)) ?? [];
+  const waits=busy && run?.scheduling ? workflowWaits(run.project,run.plan.executeNodeIds) : undefined;
+  const readyCount=pendingIds.filter(id=>[...waits?.get(id)??[]].every(parent=>completed.has(parent))).length;
   return <section className="studio-workflow-status" aria-label="Agent 流程状态">
     {busy && <small role="status" aria-label="流程连接状态">{({ live: "实时同步", connecting: "连接实时通道…", reconnecting: "正在重连 · 轮询兜底", polling: "轮询同步" } as const)[connection]}</small>}
     <strong>{run ? ({ queued: "等待执行", running: "流程执行中", stopping: "停止后续调度中", stopped: "后续调度已停止", succeeded: "流程完成", failed: "流程失败", paused: "流程已暂停" } as const)[run.status] : "恢复流程状态…"}</strong>

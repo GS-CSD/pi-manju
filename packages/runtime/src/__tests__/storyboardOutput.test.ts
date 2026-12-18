@@ -55,7 +55,7 @@ it('plans text-only videos without requiring an image model and never sends a ne
 });
 it('binds a matching existing image to both segments of only its row, including when the route is chosen later',()=>{
  const p=withStill();
- const pending=storyboardVideo(p,'board',undefined,id), next=apply(p,pending.operations);
+ const pending=storyboardVideo(p,'board',undefined,id,false), next=apply(p,pending.operations);
  const first=next.graph.nodes.at(-1)!;
  expect(first.providerBinding).toBeUndefined();
  first.providerBinding=route.binding;

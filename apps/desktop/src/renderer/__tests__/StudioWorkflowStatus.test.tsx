@@ -39,3 +39,18 @@ it("shows unresolved siblings after stopping and does not call them cancelled", 
   expect(screen.getByText(/平台任务可能仍在运行/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "停止后续调度" })).not.toBeInTheDocument();
 });
+
+it('shows implicit dependencies as waiting and ignores replaced image wires',()=>{
+  const run=fixture();
+  run.activeNodeIds=['a'];delete run.jobs.b;
+  run.project.graph.nodes.forEach((node,index)=>{
+    node.params.timedShot={boardId:'board',sequence:index+1};
+  });
+  const view=render(<StudioWorkflowStatus run={run} busy connection="live" canStop onStop={vi.fn()} onClose={vi.fn()}/>);
+  expect(screen.getByText('就绪等待 0 · 依赖等待 1')).toBeVisible();
+  run.project.graph.nodes[1].capabilityId='video.generate';
+  run.project.graph.nodes[1].params={firstFrameAssetId:'local'};
+  run.project.graph.edges=[{id:'edge',sourceNodeId:'a',sourcePortId:'image',targetNodeId:'b',targetPortId:'image'}];
+  view.rerender(<StudioWorkflowStatus run={run} busy connection="live" canStop onStop={vi.fn()} onClose={vi.fn()}/>);
+  expect(screen.getByText('就绪等待 1 · 依赖等待 0')).toBeVisible();
+});

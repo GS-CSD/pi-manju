@@ -1,3 +1,4 @@
+import {findCanvasCycle,shotDependencies} from './graphDependencies';
 import {isRowFrame} from './frameLinks';
 import type { CapabilityDefinition, StudioEdge, StudioGraph, StudioNode, VideoProject } from "./model";
 import { cloneVideoProject } from "./model";
@@ -10,27 +11,6 @@ export function capabilityKey(id: string, version: string): string {
 
 function intersects(left: string[], right: string[]): boolean {
   return left.some(item => right.includes(item));
-}
-
-function hasCycle(graph: StudioGraph): boolean {
-  const outgoing = new Map<string, string[]>();
-  for (const edge of graph.edges) {
-    appendTarget(outgoing, edge.sourceNodeId, edge.targetNodeId);
-  }
-  const visiting = new Set<string>();
-  const visited = new Set<string>();
-  const visit = (nodeId: string): boolean => {
-    if (visiting.has(nodeId)) return true;
-    if (visited.has(nodeId)) return false;
-    visiting.add(nodeId);
-    for (const target of outgoing.get(nodeId) ?? []) {
-      if (visit(target)) return true;
-    }
-    visiting.delete(nodeId);
-    visited.add(nodeId);
-    return false;
-  };
-  return graph.nodes.some(node => visit(node.id));
 }
 
 function appendTarget(index: Map<string,string[]>, from: string, to: string) {
@@ -138,14 +118,20 @@ function inspectGraph(project: VideoProject, capabilities: ReadonlyMap<string, C
       }
     }
   }
-  if (hasCycle(project.graph)) errors.push("Execution graph contains a cycle.");
-  return { nodesById, edgeIds, incomingByPort, validation: { ok: errors.length === 0, errors: [...new Set(errors)] } };
+  const implicit=shotDependencies(project.graph.nodes);
+  const cycle=findCanvasCycle(project.graph,implicit);
+  if (cycle) {
+    const wire=cycle.latest;
+    const hint=wire?'请检查连线 '+wire.id+'（'+wire.sourceNodeId+' → '+wire.targetNodeId+'）。':'';
+    errors.unshift(cycle.message+hint, "Execution graph contains a cycle.");
+  }
+  return { nodesById, edgeIds, incomingByPort, implicit, validation: { ok: errors.length === 0, errors: [...new Set(errors)] } };
 }
 
 /** Snapshot-scoped preview. Reuse the graph validation and one reachability set
  * while a user drags from a fixed input or output. Never mutate port counts. */
 export function connectionPreview(project: VideoProject, capabilities: ReadonlyMap<string, CapabilityDefinition>) {
-  const {nodesById, edgeIds, incomingByPort, validation} = inspectGraph(project, capabilities);
+  const {nodesById, edgeIds, incomingByPort, implicit, validation} = inspectGraph(project, capabilities);
   const forward = new Map<string,string[]>(), reverse = new Map<string,string[]>();
   const key = (edge: StudioEdge) => JSON.stringify([edge.sourceNodeId,edge.sourcePortId,edge.targetNodeId,edge.targetPortId]);
   const existing = new Set<string>();
@@ -153,6 +139,10 @@ export function connectionPreview(project: VideoProject, capabilities: ReadonlyM
     existing.add(key(edge));
     appendTarget(forward, edge.sourceNodeId, edge.targetNodeId);
     appendTarget(reverse, edge.targetNodeId, edge.sourceNodeId);
+  }
+  for (const edge of implicit) {
+    appendTarget(forward,edge.sourceNodeId,edge.targetNodeId);
+    appendTarget(reverse,edge.targetNodeId,edge.sourceNodeId);
   }
   let previousTarget: string | undefined, root: string | undefined, backwards = true;
   let reachable = new Set<string>();
@@ -198,12 +188,38 @@ export function invalidateNodePath(project: VideoProject, rootNodeIds: Iterable<
   return invalidateDraftPath(cloneVideoProject(project), rootNodeIds);
 }
 
-/** @internal Only for an already cloned, private patch draft. */
-export function invalidateDraftPath(next: VideoProject, rootNodeIds: Iterable<string>): VideoProject {
+/** Follow data dependencies. Ordering alone does not invalidate an independent output. */
+export function affectedCanvasNodes(next: VideoProject, rootNodeIds: Iterable<string>) {
   const affected = new Set(rootNodeIds);
   const nodes=new Map(next.graph.nodes.map(n=>[n.id,n]));
   const edges=next.graph.edges.filter(e=>!isRowFrame(e,nodes.get(e.sourceNodeId)));
+  // A sampled frame is a materialized dependency, even though no graph edge
+  // points backwards from one branch into the storyboard.
+  for(const node of next.graph.nodes){
+    // Stills use the previous image only when that actual asset was sent.
+    // An upload override breaks that dependency.
+    if(node.capabilityId==='image.generate' && node.params.timedShot){
+      for(const id of node.outputAssetIds){
+        for(const parent of next.assetIndex[id]?.provenance.parentAssetIds??[]){
+          const asset=next.assetIndex[parent],source=asset?.provenance.nodeId;
+          if(asset?.kind==='image' && asset.provenance.source==='generated' && source && source!==node.id && nodes.has(source))
+            edges.push({id:'still-'+node.id,sourceNodeId:source,sourcePortId:'image',targetNodeId:node.id,targetPortId:'reference'});
+        }
+      }
+    }
+    const frameId=node.params.tailFrameId;
+    if(node.capabilityId!=='video.generate'||!node.params.chainFromTail||typeof frameId!=='string')continue;
+    const frame=next.assetIndex[frameId],source=frame?.provenance.nodeId;
+    if(frame?.provenance.source==='derived' && source && nodes.has(source))
+      edges.push({id:'tail-'+node.id,sourceNodeId:source,sourcePortId:'video',targetNodeId:node.id,targetPortId:'image'});
+  }
   for (const id of collectDescendantNodeIds({...next.graph,edges}, affected)) affected.add(id);
+  return affected;
+}
+
+/** @internal Only for an already cloned, private patch draft. */
+export function invalidateDraftPath(next: VideoProject, rootNodeIds: Iterable<string>): VideoProject {
+  const affected=affectedCanvasNodes(next,rootNodeIds);
   for (const node of next.graph.nodes) {
     if (affected.has(node.id) && ["succeeded", "cached", "queued", "running", "retrying"].includes(node.status)) {
       node.status = "stale";

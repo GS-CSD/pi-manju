@@ -20,10 +20,10 @@ function job(nodeId: string, status: VideoStudioJob["status"] = "succeeded"): Vi
     requestSummary: { operationId: "image.generate", method: "POST", origin: "https://example.com", path: "/images", bodyFields: [] },
     attempts: 1, retryCount: 0, outputs: status === "succeeded" ? [{ uri: `https://example.com/${nodeId}.png` }] : [], createdAt: NOW, updatedAt: NOW };
 }
-function setup(submit = vi.fn(async (_project, id: string) => job(id))) {
+function setup(submit = vi.fn(async (_project, id: string) => job(id)), scheduling?:{maxPerConnection:number}) {
   const execution = { submitNode: submit, pollJob: vi.fn(async () => job("a")), resumeNode: vi.fn(async () => job("a")) };
   const validateNode = vi.fn(async () => {});
-  const service = createCanvasWorkflowService({ execution, validateNode, wait: async () => {} });
+  const service = createCanvasWorkflowService({ execution, validateNode, scheduling, wait: async () => {} });
   return { execution, validateNode, service };
 }
 async function finished(service: ReturnType<typeof setup>["service"], id: string) {
@@ -37,7 +37,7 @@ describe("canvas workflow coordinator", () => {
     input.graph.nodes.push({id:'board',title:'分镜表',capabilityId:'storyboard.plan',capabilityVersion:'1',position:{x:0,y:0},params:{prompt:'山峰\n河流'},inputs:{},outputAssetIds:[],approval:'required',status:'draft'});
     let serial = 0;
     const {operations} = storyboardOperations(input,'board',{image:{connectionId:'pic',modelId:'image',operationId:'image.generate'},
-      video:{connectionId:'vid',modelId:'seedance-2-0',operationId:'video.generate'},adapter:'seedance-video'},prefix=>`${prefix}_${++serial}`);
+      video:{connectionId:'vid',modelId:'seedance-2-0',operationId:'video.generate'},adapter:'seedance-video',chainFromTail:false},prefix=>`${prefix}_${++serial}`);
     const project = applyProjectPatch(input,{baseRevision:'r',operations},createVideoStudioCapabilityRegistry().asValidationMap(),{revisionId:'images',now:NOW}).project;
     const [first,second] = planCanvasWorkflow(project,'board','all').executeNodeIds;
     const {service,execution} = setup();
@@ -87,7 +87,7 @@ describe("canvas workflow coordinator", () => {
     input.graph.nodes.push({id:'board',title:'表',capabilityId:'storyboard.plan',capabilityVersion:'1',position:{x:0,y:0},params:{prompt},inputs:{},outputAssetIds:[],approval:'required',status:'draft'});
     let serial = 0;
     const {operations} = storyboardOperations(input,'board',{image:{connectionId:'pic',modelId:'image',operationId:'image.generate'},
-      video:{connectionId:'vid',modelId:'seedance-2-0',operationId:'video.generate'},adapter:'seedance-video'},prefix=>`${prefix}_${++serial}`);
+      video:{connectionId:'vid',modelId:'seedance-2-0',operationId:'video.generate'},adapter:'seedance-video',chainFromTail:false},prefix=>`${prefix}_${++serial}`);
     const project = applyProjectPatch(input,{baseRevision:'r',operations},createVideoStudioCapabilityRegistry().asValidationMap(),{revisionId:'auto',now:NOW}).project;
     const plan = planCanvasWorkflow(project,'board');
     expect(plan.blockers).toEqual([]);
@@ -154,7 +154,7 @@ describe("canvas workflow coordinator", () => {
     const project = fixture(); project.graph.edges = [];
     const c = structuredClone(project.graph.nodes[0]); c.id = "c"; c.providerBinding!.connectionId = "other"; project.graph.nodes.push(c);
     let release!: (job: VideoStudioJob) => void;
-    const { service, execution } = setup(vi.fn(async (_p, id) => id === "a" ? new Promise<VideoStudioJob>(resolve => { release = resolve; }) : job(id)));
+    const { service, execution } = setup(vi.fn(async (_p, id) => id === "a" ? new Promise<VideoStudioJob>(resolve => { release = resolve; }) : job(id)),{maxPerConnection:1});
     const run = await service.startWorkflow({ project, approvedNodeIds: ["a", "b", "c"] });
     try {
       await vi.waitFor(() => expect(execution.submitNode.mock.calls.map(call => call[1])).toEqual(["a", "c"]));
@@ -408,7 +408,7 @@ describe("bounded parallel generation", () => {
     project.graph.nodes.forEach(n => { n.providerBinding!.connectionId = n.id; });
     const releases = new Map<string, (job: VideoStudioJob) => void>();
     const execution = { submitNode: vi.fn(async (_p, id: string) => new Promise<VideoStudioJob>(resolve => releases.set(id, resolve))), pollJob: vi.fn(), resumeNode: vi.fn() };
-    const service = createCanvasWorkflowService({ execution, validateNode: async () => {} });
+    const service = createCanvasWorkflowService({ execution, validateNode: async () => {}, scheduling:{maxPerWorkflow:2} });
     const run = await service.startWorkflow({ project, approvedNodeIds: ["a", "b", "c"] });
     try {
       await vi.waitFor(() => expect(execution.submitNode).toHaveBeenCalledTimes(2));
@@ -449,5 +449,119 @@ describe("bounded parallel generation", () => {
   });
   it("rejects invalid trusted scheduler limits", () => {
     for (const maxActiveNodes of [0, 5, NaN, 1.5]) expect(() => createCanvasWorkflowService({ execution: setup().execution, validateNode: async () => {}, scheduling: { maxActiveNodes } })).toThrow("并发上限");
+  });
+});
+
+describe('targeted canvas execution',()=>{
+  it('deduplicates shared producers and rejects any expansion of the target before dispatch',async()=>{
+    const project=fixture();
+    for(const id of ['c','join','other','later'])project.graph.nodes.push({...structuredClone(project.graph.nodes[0]),id,title:id});
+    for(const [a,b] of [['a','c'],['b','join'],['c','join'],['join','later']])
+      project.graph.edges.push({...project.graph.edges[0],id:a+'-'+b,sourceNodeId:a,targetNodeId:b});
+    const plan=planCanvasWorkflow(project,undefined,undefined,'join');
+    expect(plan).toEqual({executeNodeIds:['a','b','c','join'],reusedNodeIds:[],blockers:[]});
+    const {service,execution}=setup();
+    for(const ids of [['join'],[...plan.executeNodeIds,'other']]){
+      await expect(service.startWorkflow({project,targetNodeId:'join',approvedNodeIds:ids})).rejects.toThrow('明确批准');
+    }
+    await expect(service.startWorkflow({project,targetNodeId:'missing',approvedNodeIds:[]})).rejects.toThrow('执行目标');
+    await expect(service.startWorkflow({project,targetNodeId:'join',storyboardId:'other',approvedNodeIds:[]})).rejects.toThrow('同时指定');
+    expect(execution.submitNode).not.toHaveBeenCalled();
+    const run=await service.startWorkflow({project,targetNodeId:'join',approvedNodeIds:plan.executeNodeIds});
+    const done=await finished(service,run.id);
+    expect(done.status).toBe('succeeded');
+    expect(execution.submitNode.mock.calls.map(args=>args[1])).toEqual(plan.executeNodeIds);
+    expect(done.project.graph.nodes.slice(-2)).toEqual(project.graph.nodes.slice(-2));
+  });
+  it('stops tracing at a reusable result, then reopens the upstream branch on invalidation',()=>{
+    const p=fixture(),b=p.graph.nodes[1];
+    p.graph.nodes.push({...structuredClone(b),id:'c'});
+    p.graph.edges.push({...p.graph.edges[0],id:'b-c',sourceNodeId:'b',targetNodeId:'c'});
+    b.status='cached';b.outputAssetIds=['still'];
+    p.assetIndex.still={id:'still',kind:'image',uri:'https://cdn.example/ok.jpg',name:'still',createdAt:NOW,provenance:{source:'generated',parentAssetIds:[]}};
+    expect(planCanvasWorkflow(p,undefined,undefined,'c')).toEqual({executeNodeIds:['c'],reusedNodeIds:['b'],blockers:[]});
+    b.status='stale';
+    expect(planCanvasWorkflow(p,undefined,undefined,'c').executeNodeIds).toEqual(['a','b','c']);
+  });
+  it('prunes a replaced image port without waiting for the original node',async()=>{
+    const p=fixture(),b=p.graph.nodes[1];b.capabilityId='video.generate';
+    p.graph.edges[0].targetPortId='image';b.params.firstFrameAssetId='mine';
+    p.assetIndex.mine={id:'mine',kind:'image',uri:'https://cdn.example/mine.jpg',name:'mine',createdAt:NOW,provenance:{source:'upload',parentAssetIds:[]}};
+    const {service,execution}=setup();
+    const run=await service.startWorkflow({project:p,targetNodeId:'b',approvedNodeIds:['b']});
+    expect((await finished(service,run.id)).status).toBe('succeeded');
+    expect(execution.submitNode).toHaveBeenCalledOnce();
+  });
+  it('rejects a cycle before any parallel producer can run',async()=>{
+    const p=fixture();
+    p.graph.nodes.unshift({...structuredClone(p.graph.nodes[0]),id:'other'});
+    p.graph.edges.push({...p.graph.edges[0],id:'loop',sourceNodeId:'b',targetNodeId:'a'});
+    const {service,execution}=setup();
+    await expect(service.startWorkflow({project:p,approvedNodeIds:['a','b','other']})).rejects.toThrow('a → b → a');
+    expect(execution.submitNode).not.toHaveBeenCalled();
+  });
+});
+
+describe('parallel generation throughput',()=>{
+  function independent(connections:string[]){
+    const p=fixture();
+    p.graph.edges=[];
+    p.graph.nodes=connections.map((connectionId,i)=>({...structuredClone(p.graph.nodes[0]),id:'n'+i,
+      providerBinding:{...p.graph.nodes[0].providerBinding!,connectionId}}));
+    return {project:p,approvedNodeIds:p.graph.nodes.map(n=>n.id)};
+  }
+  it('runs two same-connection jobs and fills four slots without waiting for the slowest branch',async()=>{
+    const release=new Map<string,()=>void>();
+    const {service,execution}=setup(vi.fn(async (_p,id:string)=>new Promise<VideoStudioJob>(resolve=>release.set(id,()=>resolve(job(id))))));
+    const run=await service.startWorkflow(independent(['x','x','x','y','y','y']));
+    try{
+      await vi.waitFor(()=>expect([...release.keys()]).toEqual(['n0','n1','n3','n4']));
+      expect((await service.getWorkflow(run.id))?.activeNodeIds).toHaveLength(4);
+      release.get('n1')!();
+      await vi.waitFor(()=>expect(release.has('n2')).toBe(true));
+      expect(release.has('n5')).toBe(false);
+      release.get('n4')!();
+      await vi.waitFor(()=>expect(release.has('n5')).toBe(true));
+      for(const done of release.values())done();
+      const result=await finished(service,run.id);
+      expect(result.status).toBe('succeeded');
+      expect(result.completedNodeIds.sort()).toEqual(['n0','n1','n2','n3','n4','n5']);
+      expect(execution.submitNode).toHaveBeenCalledTimes(6);
+    }finally{
+      await service.stopWorkflow(run.id);
+      for(const done of release.values())done();
+    }
+  });
+  it('holds new work on a throttled connection while another provider progresses',async()=>{
+    let resume!:()=>void;
+    const delay=new Promise<void>(resolve=>{resume=resolve;});
+    const submitNode=vi.fn(async (_p,id:string)=>id==='n0'?{...job(id,'retrying'),
+      error:{code:'provider_unavailable',message:'Provider job request failed with HTTP 429.',retryable:true}}:job(id));
+    const service=createCanvasWorkflowService({validateNode:async()=>{},wait:async()=>delay,execution:{
+      submitNode,pollJob:vi.fn(),resumeNode:async()=>job('n0')
+    }});
+    const run=await service.startWorkflow(independent(['one','one','one','two','two','two']));
+    try{
+      await vi.waitFor(()=>expect(submitNode.mock.calls.map(call=>call[1])).toContain('n5'));
+      expect(submitNode.mock.calls.map(call=>call[1])).not.toContain('n2');
+      resume();
+      expect((await finished(service,run.id)).status).toBe('succeeded');
+      expect(submitNode).toHaveBeenCalledTimes(6);
+    }finally{resume();await service.stopWorkflow(run.id);}
+  });
+  it('limits all Codex image accounts together and does not admit queued siblings after stop',async()=>{
+    const releases=new Map<string,()=>void>();
+    const {service,execution}=setup(vi.fn(async(_p,id:string)=>new Promise<VideoStudioJob>(resolve=>releases.set(id,()=>resolve(job(id))))));
+    const run=await service.startWorkflow(independent(['codex-image-a','codex-image-b','codex-image-c','other']));
+    try{
+      await vi.waitFor(()=>expect([...releases.keys()]).toEqual(['n0','n1','n3']));
+      await service.stopWorkflow(run.id);
+      for(const done of releases.values())done();
+      expect((await finished(service,run.id)).status).toBe('stopped');
+      expect(execution.submitNode).toHaveBeenCalledTimes(3);
+    }finally{
+      await service.stopWorkflow(run.id);
+      for(const done of releases.values())done();
+    }
   });
 });

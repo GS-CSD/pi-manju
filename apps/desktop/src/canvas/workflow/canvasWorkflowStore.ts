@@ -13,8 +13,8 @@ const recordSchema = z.object({
   activeNodeIds: z.array(z.string()).max(64).optional(),
   scheduling: z.object({ maxActiveNodes: z.number().int().min(1).max(4), maxPerWorkflow: z.number().int().min(1).max(4), maxPerConnection: z.number().int().min(1).max(4) }).strict().optional(),
   status: z.enum(["queued", "running", "stopping", "stopped", "succeeded", "failed", "paused"]),
-  plan: z.object({ executeNodeIds: z.array(z.string()).max(64), reusedNodeIds: z.array(z.string()).max(64), blockers: z.array(z.string()) }).strict(),
-  project: z.unknown(), jobs: z.record(z.unknown()), activeNodeId: z.string().optional(), error: z.string().optional(), completedNodeIds: z.array(z.string()).max(64)
+  plan: z.object({ executeNodeIds: z.array(z.string()), reusedNodeIds: z.array(z.string()), blockers: z.array(z.string()) }).strict(),
+  project: z.unknown(), jobs: z.record(z.unknown()), activeNodeId: z.string().optional(), error: z.string().optional(), completedNodeIds: z.array(z.string())
 }).strict();
 
 export function parseStoredWorkflows(input: unknown): CanvasWorkflowRun[] {
@@ -24,10 +24,11 @@ export function parseStoredWorkflows(input: unknown): CanvasWorkflowRun[] {
     if (ids.has(value.id)) throw new Error("流程存档包含重复记录。"); ids.add(value.id);
     const project = parseVideoProject(value.project);
     const execution = new Set(value.plan.executeNodeIds);
+    const nodes = new Set(project.graph.nodes.map(node=>node.id));
     if (value.activeNodeIds && (new Set(value.activeNodeIds).size !== value.activeNodeIds.length
       || value.activeNodeIds.some(id => !execution.has(id)) || value.activeNodeId !== value.activeNodeIds[0])) throw new Error("并行流程活动节点不匹配。");
     if (project.id !== value.projectId || execution.size !== value.plan.executeNodeIds.length
-      || value.plan.executeNodeIds.some(id => !project.graph.nodes.some(node => node.id === id))
+      || value.plan.executeNodeIds.some(id => !nodes.has(id)) || value.plan.reusedNodeIds.some(id=>!nodes.has(id))
       || new Set(value.completedNodeIds).size !== value.completedNodeIds.length
       || value.completedNodeIds.some(id => !execution.has(id)) || (value.activeNodeId && !execution.has(value.activeNodeId))) throw new Error("流程存档与项目节点不匹配。");
     const jobs = Object.fromEntries(Object.entries(value.jobs).map(([nodeId, raw]) => {

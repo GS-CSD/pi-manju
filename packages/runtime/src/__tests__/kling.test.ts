@@ -1,7 +1,7 @@
 import { describe,expect,it,vi } from 'vitest';
 import { createEmptyVideoProject, type JsonObject, type StudioNode } from '../videoStudio/model';
 import { createVideoStudioJobRunner, type ProviderExecutionContext } from '../videoStudio/jobs';
-import { buildMediaProviderRequest,findMediaProviderTemplate,parseProviderManifest,KLING_BASE_URL } from '../videoStudio/providerHub';
+import { createKlingManifest,buildMediaProviderRequest,findMediaProviderTemplate,parseProviderManifest,KLING_BASE_URL } from '../videoStudio/providerHub';
 import { videoSubmissionDurations } from '../videoStudio/videoDuration';
 import { directVideoShots } from '../videoStudio/directVideoShots';
 
@@ -23,8 +23,9 @@ function fixture(modelId='kling-4.0',operationId='video.generate') {
   const runner=createVideoStudioJobRunner({fetchImpl,resolveSecret:async()=>'only-for-test',saveJob:async()=>{}});
   return {provider,node,project,runner,fetchImpl};
 }
-describe('Kling 4.0',()=>{
+describe('Kling generation',()=>{
   it.each([
+    ['kling-4.5-preview','video.preview','text-to-video/kling-4.5-preview','video'],
     ['kling-4.0','video.generate','omni-video/kling-4.0','video'],
     ['kling-4.0-flash','video.flash','omni-video/kling-4.0-flash','video'],
     ['kling-image-4.0','image.generate','image-generation/kling-4.0','image']
@@ -83,5 +84,54 @@ describe('Kling 4.0',()=>{
     const job=await runner.submit(project,node,provider);
     expect(job.status).toBe('failed');
     expect(JSON.stringify(job)).not.toContain('only-for-test');
+  });
+});
+
+describe('Kling 4.5 Preview',()=>{
+  const modelId='kling-4.5-preview';
+  const first='https://cdn.example.com/start.png',last='https://cdn.example.com/end.jpg';
+  const build=(params:JsonObject)=>buildMediaProviderRequest('kling-preview',{modelId,prompt:'升空',params});
+  it('keeps the displayed default and does not split a native 45 second clip',()=>{
+    const {project,node}=fixture(modelId,'video.preview');
+    const durations=videoSubmissionDurations('kling',modelId,true);
+    expect(durations).toHaveLength(43);
+    expect(durations[0]).toBe(3);expect(durations.at(-1)).toBe(45);
+    node.params.duration=45;
+    expect(directVideoShots(project,node,durations,()=> 'unused')).toBeUndefined();
+    expect(build({})).toEqual({prompt:'升空',settings:{duration:5,resolution:'1080p',aspect_ratio:'adaptive',prompt_mode:'director'}});
+    expect(build({duration:45,resolution:'480p',ratio:'21:9',prompt_mode:'precision'})).toEqual({
+      prompt:'升空',settings:{duration:45,resolution:'480p',aspect_ratio:'21:9',prompt_mode:'precision'}});
+  });
+  it('sends ordered frame roles and follows the start frame aspect ratio on the dedicated endpoint',async()=>{
+    const {project,node,runner,fetchImpl,provider}=fixture(modelId,'video.preview');
+    node.params={...node.params,duration:3,first_frame_url:first,last_frame_url:last,ratio:'9:16'};
+    fetchImpl.mockResolvedValueOnce(Response.json({code:0,data:{id:'k45',status:'submitted'}}));
+    const job=await runner.submit(project,node,provider);
+    expect(job.remoteTaskId).toBe('k45');
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    const [endpoint,init]=fetchImpl.mock.calls[0];
+    expect(String(endpoint)).toBe(KLING_BASE_URL+'/image-to-video/kling-4.5-preview');
+    expect(JSON.parse(String(init?.body))).toEqual({contents:[
+      {type:'prompt',text:expect.stringContaining('林间穿行')},{type:'first_frame',url:first,id:'image_1'},
+      {type:'last_frame',url:last,id:'image_2'}],settings:{duration:3,resolution:'1080p',prompt_mode:'director'}});
+  });
+  it('blocks unsupported input instead of ignoring it or switching to a different model',()=>{
+    const bad:JsonObject[]=[{duration:2},{duration:46},{duration:5.5},{dynamic_range:'hdr'},{resolution:'720p'},
+      {resolution:'4k'},{last_frame_url:last},{image_mode:'reference_image'},{reference_video_url:'https://cdn.example.com/test.mp4'},
+      {prompt_mode:'unverified'}];
+    for(const params of bad)expect(()=>build(params)).toThrow();
+    expect(()=>buildMediaProviderRequest('kling-preview',{modelId,prompt:'升空',inputs:{image:[
+      {kind:'image',uri:first},{kind:'image',uri:last}]}})).toThrow(/单张/);
+    expect(()=>buildMediaProviderRequest('kling-preview',{modelId,prompt:'图'.repeat(22001)})).toThrow(/过长/);
+  });
+  it('only resumes an old task with the exact official catalog extension',async()=>{
+    const {project,node,runner,fetchImpl,provider}=fixture();
+    fetchImpl.mockResolvedValueOnce(Response.json({code:0,data:{id:'original',status:'submitted'}}))
+      .mockResolvedValueOnce(Response.json({code:0,data:[{id:'original',status:'processing'}]}));
+    const job=await runner.submit(project,node,{...provider,manifest:createKlingManifest(false)});
+    expect((await runner.poll(job,provider)).status).toBe('running');
+    provider.manifest.operations['video.poll'].path='unexpected';
+    await expect(runner.poll(job,provider)).rejects.toThrow(/manifest content changed/);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 });

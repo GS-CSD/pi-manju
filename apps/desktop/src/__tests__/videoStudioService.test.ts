@@ -517,5 +517,21 @@ it('routes the official Kling catalog by capability with one protected API key',
   await service.saveProviderConnection(input);
   expect(JSON.stringify(await providerStore.load())).not.toContain(input.apiKey);
   expect((await service.listModels(input.id)).map(m=>[m.remoteId,m.capabilities.map(c=>c.operationId)])).toEqual([
-    ['kling-4.0',['video.generate']],['kling-4.0-flash',['video.flash']],['kling-image-4.0',['image.generate']]]);
+    ['kling-4.5-preview',['video.preview']],['kling-4.0',['video.generate']],['kling-4.0-flash',['video.flash']],['kling-image-4.0',['image.generate']]]);
+});
+
+it('adds Preview on request to a saved Kling connection without changing older capability decisions',async()=>{
+  const {createKlingManifest}=await import('@jarvis/runtime/videoStudio/providerHub');
+  const providerStore=createMemoryVideoStudioProviderStore();
+  const service=createVideoStudioService({secrets:createMemorySecretStore(),providerStore,fetchImpl:vi.fn()});
+  const preset=findMediaProviderTemplate('kling')!;
+  const base={id:'old-kling',name:preset.label,baseUrl:preset.baseUrl,templateId:preset.id,discoveryMode:preset.defaultDiscoveryMode};
+  await service.saveProviderConnection({...base,manifest:createKlingManifest(false),manualModelIds:['kling-4.0'],apiKey:'test-only'});
+  await service.setModelCapabilityStatus(base.id,'kling-4.0','video.generate','confirmed');
+  const [original]=await service.listModels(base.id);
+  await service.saveProviderConnection({...base,includePresetModels:true});
+  const models=await service.listModels(base.id);
+  expect(models).toContainEqual(original);
+  expect(models.find(m=>m.remoteId==='kling-4.5-preview')?.capabilities).toMatchObject([{operationId:'video.preview',verified:false}]);
+  expect((await providerStore.load()).manifests[0].operations['video.preview'].requestAdapter).toBe('kling-preview');
 });

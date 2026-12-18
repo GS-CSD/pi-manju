@@ -11,7 +11,7 @@ const table = {shared:'雪夜红车',rows:[
   {description:'远处的月球',motion:'快速拉远',source:'第二段',duration:16}
 ]};
 const routes: StoryboardRoutes = {image:{connectionId:'pic',modelId:'image-01',operationId:'image.generate'},
-  video:{connectionId:'movie',modelId:'seedance-2-0',operationId:'video.generate'}, adapter:'seedance-video'};
+  video:{connectionId:'movie',modelId:'seedance-2-0',operationId:'video.generate'}, adapter:'seedance-video',chainFromTail:false};
 function context(role: 'image'|'video'): ProviderExecutionContext {
   const manifest = role === 'image' ? createMiniMaxImageProviderManifest() : createSeedanceProviderManifest();
   const {connectionId,modelId,operationId} = routes[role];

@@ -8,7 +8,7 @@ import { assertShotCards, planUnboundShots, planShotImages, type StoryboardImage
 import { videoDurations, type ShotVideoAdapter } from './videoDuration';
 
 type Route = Required<ProviderBinding>;
-export type StoryboardRoutes = { image: Route; video: Route; adapter: ShotVideoAdapter };
+export type StoryboardRoutes = { image: Route; video: Route; adapter: ShotVideoAdapter; chainFromTail?:boolean };
 export type StoryboardSubmissionRoutes = StoryboardRoutes | { image: Route; imagesOnly: StoryboardImages };
 const key = (s: TimedShot) => `${s.role}:${s.sequence}:${s.part}`;
 const sameRoute = (a: ProviderBinding | undefined, b: Route) => a?.connectionId === b.connectionId && a.modelId === b.modelId && a.operationId === b.operationId;
@@ -58,7 +58,7 @@ function expand(project:VideoProject,board:StudioNode,table:Parameters<typeof pl
     n.params.storyboardInput===boardId&&!n.params.timedShot):undefined;
   if(pending){
     if(pending.jobId||pending.status!=='draft'||pending.providerBinding||pending.outputAssetIds.length||
-       Object.keys(pending.params).length!==1||Object.keys(pending.inputs).length||
+       Object.keys(pending.params).some(k=>!['storyboardInput','chainFromTail'].includes(k))||Object.keys(pending.inputs).length||
        project.graph.edges.some(e=>e.sourceNodeId===pending.id||e.targetNodeId===pending.id&&e.sourceNodeId!==boardId))
       throw Error('原视频节点已配置，请从该节点继续分段。');
   }
@@ -78,7 +78,8 @@ function expand(project:VideoProject,board:StudioNode,table:Parameters<typeof pl
       sourceNodeId:frames.get(shot.sequence)!,sourcePortId:'image',targetNodeId:nodeId,targetPortId:'image'
     };
     if (image) frames.set(shot.sequence, nodeId);
-    const params = { prompt, timedShot: shot, ...(!image && shot.request>0 && { duration: shot.request }) };
+    const chain = !image && 'video' in routes && routes.chainFromTail!==false;
+    const params = { prompt, timedShot: shot, ...(!image && {chainFromTail:chain}), ...(!image && shot.request>0 && { duration: shot.request }) };
     if(slot&&!previous){
       operations.push({type:'setNodeParams',nodeId,params},{type:'bindProvider',nodeId,binding:route!},
         {type:'connectPorts',edge:{id:id('edge'),...wire}});
@@ -113,8 +114,15 @@ function expand(project:VideoProject,board:StudioNode,table:Parameters<typeof pl
         throw Error(`「${previous.title}」有独立修改，请先把提示词合并到分镜表，或恢复原提示词。`);
       }
       if (route && !sameRoute(previous.providerBinding,route)) operations.push({type:'bindProvider',nodeId,binding:{...route}});
-      if ((Object.keys(shot) as (keyof TimedShot)[]).some(k => old[k] !== shot[k]) || (!image && previous.params.duration !== shot.request)) {
-        operations.push({type:'setNodeParams',nodeId,params:{...previous.params,...params,...(old.basis === shot.basis && {prompt:previous.params.prompt})}});
+      const changeMode=!image && 'video' in routes && previous.params.chainFromTail!==chain &&
+        !['succeeded','cached'].includes(previous.status);
+      if (changeMode || (Object.keys(shot) as (keyof TimedShot)[]).some(k => old[k] !== shot[k]) || (!image && previous.params.duration !== shot.request)) {
+        const updated:StudioNode['params']={...previous.params,...params,...(old.basis === shot.basis && {prompt:previous.params.prompt})};
+        if(changeMode || old.basis!==shot.basis){
+          delete updated.tailFrameId;
+          delete updated.shotUploadId;
+        }
+        operations.push({type:'setNodeParams',nodeId,params:updated});
       }
     }
     if (!image) row++;
@@ -127,7 +135,7 @@ function expand(project:VideoProject,board:StudioNode,table:Parameters<typeof pl
     const incomingFrame=shot.role==='image'&&project.graph.edges.some(e=>isFrameInput(e,node.id,boardId));
     const extra = project.graph.edges.some(e => e.sourceNodeId === node.id && !redundant.has(e.targetNodeId) && !isFrameInput(e,node.id,boardId));
     if (extra || node.status !== 'draft' || node.jobId || node.outputAssetIds.length || shot.basis !== shotBasis(String(node.params.prompt)) ||
-        Object.keys(node.params).some(k => !['prompt','duration','timedShot'].includes(k)) || Object.keys(node.inputs).length ||
+        Object.keys(node.params).some(k => !['prompt','duration','timedShot','chainFromTail'].includes(k)) || Object.keys(node.inputs).length ||
         project.graph.edges.filter(e => e.targetNodeId === node.id && !(board.params.shotScriptId && e.sourceNodeId===board.id && e.targetPortId==='prompt')).length !== (incomingFrame?0:1)) {
       throw Error(`「${node.title}」不在新计划中且有其他内容，请先手动处理该节点，不会自动删除。`);
     }

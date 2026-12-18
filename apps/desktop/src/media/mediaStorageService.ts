@@ -1,3 +1,4 @@
+import {encodeImage} from './mediaCodec';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile, realpath } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
@@ -82,7 +83,9 @@ export function createMediaStorageService(deps: {
       const uri = match ? pathToFileURL(path.join(outputs, match[1], match[2], match[3])).href : asset.uri;
       if (!uri.startsWith('file:')) throw new MediaStorageError('首帧尚未上传，请在视频节点重新上传图片后生成。');
       const { bytes, mime } = await readProjectImage(uri, outputs, prepared.projectId);
-      const checksum = createHash('sha256').update(bytes).digest('hex');
+      const inline=allowModelImageInline===true && (!gateway.origin || asset.providerGenerated);
+      const encoded=inline ? await encodeImage(bytes) : undefined;
+      const checksum=encoded?.checksum ?? createHash('sha256').update(bytes).digest('hex');
       if (asset.checksum && asset.checksum !== checksum) throw new MediaStorageError('首帧内容已变化，请重新选择后生成。');
       let reference: string;
       if (allowModelImageInline === 'url-only' && !gateway.origin)
@@ -92,8 +95,8 @@ export function createMediaStorageService(deps: {
         const localUri = match?.[2] === 'reference_images' && match[3] === `${checksum}.${format}`
           ? asset.uri : await persistReference(bytes, prepared.projectId, checksum, format);
         reference = await gateway.url(localUri);
-      } else if (allowModelImageInline === true) {
-        reference = `data:${mime};base64,${bytes.toString('base64')}`;
+      } else if (encoded) {
+        reference = `data:${mime};base64,${encoded.base64}`;
       } else {
         throw new MediaStorageError('当前模型需公网首帧地址，请使用可访问的 HTTPS 图片链接或支持本地图片的模型。');
       }

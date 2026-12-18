@@ -124,3 +124,20 @@ describe("video studio production flow", () => {
     expect(recovery.project).not.toBe(project);
   });
 });
+
+it('only retries the current quality issue and stills that actually used its output',()=>{
+  const p=createEmptyVideoProject({id:'q',title:'test',prompt:'test',createdAt:'2026-12-18T00:00:00Z',initialRevisionId:'r'});
+  const first=node('first','image.generate'),second=node('second','image.generate');
+  const third=node('third','image.generate');
+  for(const [i,n] of [first,second,third].entries()){
+    n.params.timedShot={boardId:'board',sequence:i+1};
+    n.outputAssetIds=[n.id];
+    p.assetIndex[n.id]={id:n.id,kind:'image',name:n.id,uri:'https://cdn.example/'+n.id,createdAt:p.createdAt,
+      provenance:{source:'generated',nodeId:n.id,parentAssetIds:i===1?[first.id]:[]}};
+  }
+  p.graph.nodes=[third,second,first,node('unrelated','image.generate','stale'),node('qc','quality.evaluate')];
+  const result=applyQualityEvaluation(p,{evaluationNodeId:'qc',verdict:'revise',issues:[{code:'look',message:'look',repairNodeIds:['first']}]});
+  expect(result.retryNodeIds).toEqual(['first','second']);
+  expect(result.project.graph.nodes[0].status).toBe('succeeded');
+  expect(p.graph.nodes[1].status).toBe('succeeded');
+});

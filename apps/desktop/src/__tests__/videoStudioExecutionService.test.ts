@@ -466,7 +466,10 @@ it('passes the actual previous local PNG to Codex Image, including uploaded row 
   expect(fetchImpl).not.toHaveBeenCalled();
 });
 
-it('submits a confirmed Kling Flash node through the host and resumes with GET only',async()=>{
+it.each([
+  ['kling-4.0-flash','video.flash','omni-video/kling-4.0-flash'],
+  ['kling-4.5-preview','video.preview','text-to-video/kling-4.5-preview']
+])('submits a confirmed %s node through the host and resumes with GET only',async(modelId,operationId,path)=>{
   const {secrets,providerStore,project,node,outputDirectory}=await fixture();
   const template=findMediaProviderTemplate('kling')!;
   const fetchImpl=vi.fn<typeof fetch>()
@@ -475,16 +478,16 @@ it('submits a confirmed Kling Flash node through the host and resumes with GET o
   const service=createVideoStudioService({providerStore,secrets,fetchImpl});
   await service.saveProviderConnection({id:'official',templateId:'kling',manifest:template.createManifest(),name:template.label,
     baseUrl:template.baseUrl,discoveryMode:'manual',apiKey:'test-only'});
-  await service.setModelCapabilityStatus('official','kling-4.0-flash','video.generate','confirmed');
+  await service.setModelCapabilityStatus('official',modelId,'video.generate','confirmed');
   node.capabilityId='video.generate';
-  node.providerBinding={connectionId:'official',operationId:'video.flash',modelId:'kling-4.0-flash'};
+  node.providerBinding={connectionId:'official',operationId,modelId};
   const dependencies={secrets,providerStore,outputDirectory,jobs:createMemoryVideoStudioJobStore(),fetchImpl};
   const submitted=await createVideoStudioExecutionService(dependencies).submitNode(project,node.id);
   expect(submitted.remoteTaskId).toBe('original-id');
   const completed=await createVideoStudioExecutionService(dependencies).pollJob(submitted.id);
   expect(completed.outputs[0].uri).toBe('https://cdn.example.com/final.mp4');
   expect(fetchImpl.mock.calls.map(([url])=>String(url))).toEqual([
-    template.baseUrl+'/omni-video/kling-4.0-flash',template.baseUrl+'/tasks?task_ids=original-id']);
+    template.baseUrl+'/'+path,template.baseUrl+'/tasks?task_ids=original-id']);
 });
 
 it('hands a Vidu Q2 storyboard still to Q4, restores original tasks and writes the clip back to the shot',async()=>{
@@ -538,4 +541,20 @@ it('hands a Vidu Q2 storyboard still to Q4, restores original tasks and writes t
   expect(JSON.parse(String(fetchImpl.mock.calls[2][1]?.body))).toMatchObject({
     images:['data:image/png;base64,'+png],prompt:'向前推进',duration:4,model:'viduq4-preview'});
   expect(JSON.stringify([complete,result,await providerStore.load()])).not.toMatch(/fake-vidu-key|data:image/);
+});
+
+it.each(['paused','retrying'])('blocks a stored %s job before billing for any sibling, even without a node job link',async status=>{
+  const data=await fixture();
+  const jobs=createMemoryVideoStudioJobStore();
+  const fetchImpl=vi.fn<typeof fetch>();
+  if(status==='paused')fetchImpl.mockRejectedValueOnce(Error('connection lost'));
+  else fetchImpl.mockResolvedValueOnce(new Response('throttled',{status:429}));
+  const service=createVideoStudioExecutionService({...data,jobs,fetchImpl});
+  const pending=await service.submitNode(data.project,data.node.id);
+  expect(pending.status).toBe(status);
+  const fresh={...structuredClone(data.node),id:'fresh'};
+  data.project.graph.nodes.unshift(fresh);
+  const restarted=createVideoStudioExecutionService({...data,jobs,fetchImpl});
+  await expect(restarted.startWorkflow({project:data.project,approvedNodeIds:[fresh.id,data.node.id]})).rejects.toThrow('未结束');
+  expect(fetchImpl).toHaveBeenCalledOnce();
 });

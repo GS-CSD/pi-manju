@@ -38,6 +38,7 @@ it('respects provider capabilities and sends a real mode choice',()=>{
 it('does not advertise unsupported uploads or permit changing a locked shot source',()=>{
   const {setMode}=mount('dashscope-wan27-i2v');
   fireEvent.click(screen.getByRole('button',{name:'首帧参考'}));
+  expect(screen.getByText(/万相使用一张首帧.*尾帧链接/)).toBeVisible();
   expect(screen.getByRole('button',{name:'图片参考'})).toBeDisabled();
   expect(screen.queryByLabelText('上传参考视频')).toBeNull();
   expect(setMode).not.toHaveBeenCalled();

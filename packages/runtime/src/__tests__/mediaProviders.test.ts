@@ -64,7 +64,19 @@ describe("native media provider adapters", () => {
     const jpeg = "data:image/jpeg;base64,/9j/2Q==";
     const result = buildMediaProviderRequest("seedream-image", { ...variables, inputs: { reference: [{ kind: "image", uri: jpeg }] } });
     expect(result.image).toBe(jpeg);
-    expect(() => buildMediaProviderRequest("wan27-i2v", { ...variables, inputs: { image: [{ kind: "image", uri: jpeg }] } })).toThrow();
+  });
+  it("keeps the decoded Wan start frame and the optional end frame in distinct roles", () => {
+    const jpeg = "data:image/jpeg;base64,/9j/2Q==";
+    const asset = {kind: "image", uri: jpeg};
+    const inputs = {image: [asset], connectedImages: [asset]};
+    expect(buildMediaProviderRequest("wan27-i2v", {...variables,inputs,params:{last_frame_url:image}})).toMatchObject({
+      input: {media: [{type:"first_frame",url:jpeg},{type:"last_frame",url:image}]}
+    });
+    expect(()=>buildMediaProviderRequest("wan27-i2v",{...variables,inputs,params:{last_frame_url:'https://127.0.0.1/last'}})).toThrow();
+    expect(()=>buildMediaProviderRequest("wan27-i2v",{...variables,inputs,params:{image_mode:'first_last_frame'}})).toThrow(/尾帧/);
+    expect(()=>buildMediaProviderRequest("wan27-t2v",{...variables,inputs})).toThrow();
+    for(const adapter of ["wan27-t2v","minimax-h3","minimax-hailuo"] as const)
+      expect(()=>buildMediaProviderRequest(adapter,{...variables,params:{last_frame_url:image}})).toThrow(/尾帧/);
   });
   it("builds H3 V2 and validates version-specific options", () => {
     expect(buildMediaProviderRequest("minimax-h3", { ...variables, params: { resolution: "768P", first_frame_url: image } })).toMatchObject({ model: "account-selected-model", duration: 5, resolution: "768P", content: [{ type: "text" }, { role: "first_frame" }] });
