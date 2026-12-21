@@ -1,10 +1,11 @@
+import {shotCardEdges} from './scriptCast';
 import {createVideoStudioCapabilityRegistry} from './capabilityRegistry';
 import {validateStudioGraph} from './graph';
 import {shotHierarchyOperations} from './shotHierarchy';
 import {frameInput,isFrameInput,legacyFrameLink} from './frameLinks';
 import type { ProjectOperation } from './patch';
 import type { ProviderBinding, StudioNode, VideoProject } from './model';
-import { assertShotCards, planUnboundShots, planShotImages, type StoryboardImages, planTimedShots, readTimedShot, shotBasis, storyboardSource, storyboardTable, type TimedShot } from './timedShots';
+import { assertShotCards, planUnboundShots, planShotImages, type StoryboardImages, planTimedShots, readTimedShot, shotBasis, matchesImageBasis, storyboardSource, storyboardTable, type TimedShot } from './timedShots';
 import { videoDurations, type ShotVideoAdapter } from './videoDuration';
 
 type Route = Required<ProviderBinding>;
@@ -57,7 +58,8 @@ function expand(project:VideoProject,board:StudioNode,table:Parameters<typeof pl
   const pending='video' in routes&&board.params.shotScriptId ? project.graph.nodes.find(n=>n.capabilityId==='video.generate'&&
     n.params.storyboardInput===boardId&&!n.params.timedShot):undefined;
   if(pending){
-    if(pending.jobId||pending.status!=='draft'||pending.providerBinding||pending.outputAssetIds.length||
+    if(pending.jobId||pending.status!=='draft'||pending.approval==='rejected'||pending.outputAssetIds.length||
+       (pending.providerBinding && (!('video' in routes) || !sameRoute(pending.providerBinding,routes.video)))||
        Object.keys(pending.params).some(k=>!['storyboardInput','chainFromTail'].includes(k))||Object.keys(pending.inputs).length||
        project.graph.edges.some(e=>e.sourceNodeId===pending.id||e.targetNodeId===pending.id&&e.sourceNodeId!==boardId))
       throw Error('原视频节点已配置，请从该节点继续分段。');
@@ -65,7 +67,6 @@ function expand(project:VideoProject,board:StudioNode,table:Parameters<typeof pl
   const place=placeShot(project.graph.nodes);
   const frames = new Map<number, string>();
   const cards = ['characterCards', 'sceneCards'];
-  const cardEdges = project.graph.edges.filter(e => e.targetNodeId === board.id && cards.includes(e.targetPortId));
   let row = 0;
   for (const {shot,prompt} of drafts) {
     const image = shot.role === 'image';
@@ -91,7 +92,7 @@ function expand(project:VideoProject,board:StudioNode,table:Parameters<typeof pl
         ...(route && {providerBinding: { ...route }}), approval:'required', status:'draft', outputAssetIds:[] }});
       operations.push({type:'connectPorts',edge:{id:id('edge'),...wire}});
       if(!image&&board.params.shotScriptId)operations.push({type:'connectPorts',edge:{id:id('edge'),sourceNodeId:boardId,sourcePortId:'storyboard',targetNodeId:nodeId,targetPortId:'prompt'}});
-      if (image) for (const edge of cardEdges) operations.push({type:'connectPorts',edge:{...edge,id:id('edge'),targetNodeId:nodeId}});
+      if (image) for (const edge of shotCardEdges(project,board.id,shot.sequence)) operations.push({type:'connectPorts',edge:{...edge,id:id('edge'),targetNodeId:nodeId}});
     } else {
       existing.delete(key(shot));
       const old = readTimedShot(previous)!;
@@ -110,14 +111,19 @@ function expand(project:VideoProject,board:StudioNode,table:Parameters<typeof pl
       }else if(link?.sourceNodeId!==wire.sourceNodeId||link.sourcePortId!==wire.sourcePortId){
         throw Error('「'+previous.title+'」连线已修改，请恢复分镜或首帧连接后再同步。');
       }
-      if (old.basis !== shot.basis && shotBasis(String(previous.params.prompt)) !== old.basis && previous.params.prompt !== prompt) {
+      const compatibleImage=image && matchesImageBasis(old.basis,table.shared,table.rows[shot.sequence-1]);
+      // A prompt format upgrade alone must never invalidate a paid still.
+      if (compatibleImage && previous.outputAssetIds.length && ['succeeded','cached'].includes(previous.status) &&
+          (!route || sameRoute(previous.providerBinding,route)) && old.total===shot.total && old.start===shot.start && old.duration===shot.duration) continue;
+      const custom=shotBasis(String(previous.params.prompt))!==old.basis;
+      if (!compatibleImage && old.basis !== shot.basis && custom && previous.params.prompt !== prompt) {
         throw Error(`「${previous.title}」有独立修改，请先把提示词合并到分镜表，或恢复原提示词。`);
       }
       if (route && !sameRoute(previous.providerBinding,route)) operations.push({type:'bindProvider',nodeId,binding:{...route}});
       const changeMode=!image && 'video' in routes && previous.params.chainFromTail!==chain &&
         !['succeeded','cached'].includes(previous.status);
       if (changeMode || (Object.keys(shot) as (keyof TimedShot)[]).some(k => old[k] !== shot[k]) || (!image && previous.params.duration !== shot.request)) {
-        const updated:StudioNode['params']={...previous.params,...params,...(old.basis === shot.basis && {prompt:previous.params.prompt})};
+        const updated:StudioNode['params']={...previous.params,...params,...((old.basis === shot.basis || (compatibleImage && custom)) && {prompt:previous.params.prompt})};
         if(changeMode || old.basis!==shot.basis){
           delete updated.tailFrameId;
           delete updated.shotUploadId;

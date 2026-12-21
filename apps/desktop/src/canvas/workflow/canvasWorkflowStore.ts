@@ -5,7 +5,7 @@ import { z } from "zod";
 import { parseVideoProject, type CanvasWorkflowRun } from "@jarvis/runtime/videoStudio/browser";
 import { parseVideoStudioJob } from "@jarvis/runtime/videoStudio/jobs";
 
-export type CanvasWorkflowStore = { load(): Promise<CanvasWorkflowRun[]>; save(runs: CanvasWorkflowRun[]): Promise<void> };
+export type CanvasWorkflowStore = { load(): Promise<CanvasWorkflowRun[]>; save(runs: CanvasWorkflowRun[], options?: { immutableSnapshots: true }): Promise<void> };
 const LIMIT = 32 * 1024 * 1024;
 const recordSchema = z.object({
   id: z.string().min(1), projectId: z.string().min(1), baseRevision: z.string().min(1),
@@ -44,6 +44,25 @@ export function parseStoredWorkflows(input: unknown): CanvasWorkflowRun[] {
 /** A single host-owned journal. Rename replaces the snapshot without a missing-file window. */
 export function createJsonCanvasWorkflowStore(filePath: string): CanvasWorkflowStore {
   let writes = Promise.resolve();
+  // Only opt-in, detached snapshots can be reused by identity. Direct callers
+  // may edit a record in place between saves, even without changing sequence.
+  const validated = new WeakMap<CanvasWorkflowRun, string>();
+  function serialize(runs: CanvasWorkflowRun[], immutable: boolean) {
+    if (!immutable) return JSON.stringify({ version: 1, runs: parseStoredWorkflows({ version: 1, runs }) });
+    if (runs.length > 16) throw new Error("流程记录容量已满。");
+    const ids = new Set<string>();
+    const rows = runs.map(run => {
+      if (ids.has(run.id)) throw new Error("流程存档包含重复记录。");
+      ids.add(run.id);
+      let row = validated.get(run);
+      if (row === undefined) {
+        row = JSON.stringify(parseStoredWorkflows({ version: 1, runs: [run] })[0]);
+        validated.set(run, row);
+      }
+      return row;
+    });
+    return '{"version":1,"runs":[' + rows.join(",") + "]}";
+  }
   return {
     async load() {
       await writes;
@@ -57,8 +76,8 @@ export function createJsonCanvasWorkflowStore(filePath: string): CanvasWorkflowS
         return parseStoredWorkflows(JSON.parse(raw));
       } finally { await file.close(); }
     },
-    save(runs) {
-      const snapshot = JSON.stringify({ version: 1, runs: parseStoredWorkflows({ version: 1, runs }) });
+    save(runs, options) {
+      const snapshot = serialize(runs, !!options?.immutableSnapshots);
       if (Buffer.byteLength(snapshot) > LIMIT) return Promise.reject(new Error("流程存档超过 32 MB，已停止后续调度。"));
       const write = writes.then(async () => {
         await mkdir(path.dirname(filePath), { recursive: true });

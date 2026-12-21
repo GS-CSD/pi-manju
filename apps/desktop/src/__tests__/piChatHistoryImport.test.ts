@@ -33,6 +33,8 @@ describe("bounded JARVIS Pi transcript migration", () => {
       const project = createEmptyVideoProject({ id: "p", title: "p", prompt: "Keep", createdAt: "2026-09-15T00:00:00Z", initialRevisionId: "r" });
       const before = await db.save({ project, expectedVersion: null }); await transcript([user("u"), assistant("a")]);
       const load = createStudioChatReader(db, root);
+      expect((await load({projectId:"p",conversationId:"chat_fresh"})).messages).toEqual([]);
+      expect((await db.loadChat({projectId:"p"})).messages).toEqual([]);
       await Promise.all([load({ projectId: "p" }), load({ projectId: "p" })]);
       expect((await load({ projectId: "p" })).messages).toHaveLength(2); expect(await db.get("p")).toEqual(before);
       await db.appendChat({ projectId: "p", messages: [{ id: "new", role: "user", text: "new conversation" }] });

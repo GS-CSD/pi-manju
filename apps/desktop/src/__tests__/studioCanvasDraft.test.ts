@@ -5,11 +5,11 @@ import { buildStudioCanvasDraft } from "../canvas/drafts/studioCanvasDraft";
 import { createWebSceneReview } from "../canvas/drafts/webSceneReview";
 import { PiToolValidationError } from "../agent/tools/errors";
 
-function fixture() {
+function fixture(initialRequest = "调整当前制作流程") {
   const project = createEmptyVideoProject({ id: "p", title: "Test", prompt: "Test", initialRevisionId: "rev", createdAt: "2026-11-14T00:00:00Z" });
   const node: StudioNode = { id: "node", title: "Video", capabilityId: "video.generate", capabilityVersion: "1", position: { x: 0, y: 0 }, inputs: {}, params: { prompt: "original" }, status: "draft", approval: "required", outputAssetIds: [] };
   project.graph.nodes.push(node);
-  const request = "调整当前制作流程";
+  const request = initialRequest;
   const proposal = (operations: ProjectOperation[]) => JSON.stringify({ baseRevision: project.headRevision, summary: "编辑草案", affectedNodeIds: [node.id], missingInputs: [], operations: [
     { type: "setBrief", sourceRequest: request, brief: { ...project.brief, objective: request, constraints: [], acceptanceCriteria: [], characterCards: [], sceneCards: [] } }, ...operations
   ] });
@@ -33,7 +33,7 @@ describe("host-validated canvas and timeline drafts", () => {
     const proposal = f.proposal([{ type: "bindProvider", nodeId: "node", binding: { connectionId: "provider", modelId: "video-model", operationId: "generate" } }]);
     expect(buildStudioCanvasDraft(f.project, f.request, proposal, [model]).reviewOnly).toBe(true);
     for (const candidates of [[], [{ ...model, capabilities: [{ ...model.capabilities[0], verified: false }] }], [{ ...model, capabilities: [{ ...model.capabilities[0], id: "audio.tts" as const }] }]]) {
-      expect(() => buildStudioCanvasDraft(f.project, f.request, proposal, candidates)).toThrow(/confirmed compatible/);
+      expect(() => buildStudioCanvasDraft(f.project, f.request, proposal, candidates)).toThrow(/模型绑定未通过校验/);
     }
   });
 
@@ -99,6 +99,7 @@ describe("host-validated canvas and timeline drafts", () => {
     expect(f.project.timeline.clips).toHaveLength(0);
     expect(() => buildStudioCanvasDraft(f.project, f.request, f.proposal([{ type: "upsertAsset", asset: f.project.assetIndex.video }]), [])).toThrow(/existing asset IDs/);
   });
+
 });
 
 it('keeps conflicting identities, unknown fields and unauthorized status out of review',()=>{

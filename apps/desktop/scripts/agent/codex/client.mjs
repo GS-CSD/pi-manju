@@ -26,7 +26,13 @@ export function startCodex(directory, {config={},env={},onRequest,onEvent,onExit
       const msg=JSON.parse(line);
       if(!msg.method){
         const call=pending.get(msg.id); pending.delete(msg.id);
-        if(msg.error)call?.reject(failed()); else call?.resolve(msg.result);
+        if(msg.error){
+          const error=failed();
+          // This stays in the child process. Only finite error codes cross the Studio bridge.
+          Object.defineProperty(error,'codexFailure',{value:{message:String(msg.error.message??'').slice(0,2048),
+            codexErrorInfo:msg.error.data?.codexErrorInfo}});
+          call?.reject(error);
+        } else call?.resolve(msg.result);
       } else if(msg.id!==undefined){
         try {
           if(!onRequest)throw failed();

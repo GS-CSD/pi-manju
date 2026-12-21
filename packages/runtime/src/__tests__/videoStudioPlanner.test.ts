@@ -167,6 +167,28 @@ describe("video studio planner", () => {
     expect(body.conversation).toHaveLength(12); expect(body.conversation[0].text.startsWith("8:")).toBe(true); expect(body.conversation[0].text).toHaveLength(2000);
     expect(prompt).toContain('"kind":"clarification"');
   });
+
+  it("treats continuation replies as task instructions and uses verified media durations", () => {
+    const data = context();
+    data.request = "继续按 A 版剪辑";
+    data.conversation = [
+      { role: "assistant", text: "请选择 A、B 或 C。" },
+      { role: "user", text: "继续按 A 版剪辑" }
+    ];
+    data.project.assetIndex.video = {
+      id: "video",
+      kind: "video",
+      name: "镜头 01",
+      uri: "file:///video.mp4",
+      durationSeconds: 5,
+      provenance: { source: "generated", parentAssetIds: [] },
+      createdAt: "2026-07-10T00:00:00.000Z"
+    };
+    const prompt = createVideoStudioPlannerPrompt(data);
+    expect(prompt).toContain("Follow-up control");
+    expect(prompt).toContain("verified duration contract");
+    expect(prompt).toContain('"durationSeconds":5');
+  });
   it("builds a dynamic revision-bound prompt from safe summaries", () => {
     const prompt = createVideoStudioPlannerPrompt(context());
     expect(prompt).toContain("ProjectPatchProposal");

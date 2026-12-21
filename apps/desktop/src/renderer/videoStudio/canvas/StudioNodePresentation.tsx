@@ -1,3 +1,6 @@
+import {NodeImagePreview} from '../NodeImagePreview';
+import {readCharacter} from '@jarvis/runtime/videoStudio/browser';
+import {VideoGenerationPreview} from './VideoGenerationProgress';
 import type {StoryboardFrames} from './storyboardFrames';
 import { defaultSceneOutput } from '../modeling/sceneOutput';
 import { useState } from "react";
@@ -34,7 +37,9 @@ export function studioNodeKind(capabilityId: string): StudioNodeKind {
 }
 export function nodePresentation(node: StudioNode) {
   if(node.capabilityId==='storyboard.shot')return {...presentations.storyboard,title:'分镜子节点'};
-  if(node.capabilityId==='storyboard.text')return {...presentations.text,title:'本镜文本',label:'画面描述',hint:'同步到分镜表和首帧提示词'}; if (node.capabilityId === "video.style") return { ...presentations.video, title:"视频画风参考", label:"风格说明", hint:"上传参考视频，提取画风用于生成" }; if (node.capabilityId === "model.generate") return { ...presentations.blender, title: "3D 场景", hint: "搭建场景 → 预演 → 导出 MP4" }; return node.capabilityId === "blender.video" ? { ...presentations.blender, title: "Blender 环绕渲染 · MP4", hint: "本机 GLB → 环绕 MP4 → 视频模型 video 端口" } : presentations[studioNodeKind(node.capabilityId)]; }
+  if(node.capabilityId==='image.generate' && node.params.portraitOf)return {...presentations.image,label:'定妆图要求',placeholder:'定妆图的背景、视角与构图，角色描述来自上游角色卡'};
+  if(node.capabilityId==='image.generate' && node.params.timedShot)return {...presentations.image,label:'镜头描述',placeholder:'描述本镜的动作、位置、环境、构图和光线'};
+  if(node.capabilityId==='storyboard.text')return {...presentations.text,title:'本镜文本',label:'镜头描述',hint:'本镜动作、环境、构图和光线，角色外观由定妆图提供'}; if (node.capabilityId === "video.style") return { ...presentations.video, title:"视频画风参考", label:"风格说明", hint:"上传参考视频，提取画风用于生成" }; if (node.capabilityId === "model.generate") return { ...presentations.blender, title: "3D 场景", hint: "搭建场景 → 预演 → 导出 MP4" }; return node.capabilityId === "blender.video" ? { ...presentations.blender, title: "Blender 环绕渲染 · MP4", hint: "本机 GLB → 环绕 MP4 → 视频模型 video 端口" } : presentations[studioNodeKind(node.capabilityId)]; }
 export function placeNewStudioNode(preferred: { x: number; y: number }, nodes: StudioNode[], capabilityId?: string) {
   const position = { ...preferred };
   const space = (kind?: string) => kind === 'storyboard.plan' ? 850 : 430;
@@ -132,17 +137,35 @@ export function StudioNodeContent({ sceneVideo,node, shotFrames, linkedText, pre
     {preview?.kind === "audio" ? <MediaPreview asset={preview} /> : <div className="studio-sound-placeholder"><Icon size={44}/><strong>{kind === 'audio' ? '让文字拥有声音' : '为画面创作音乐'}</strong><small>尚未生成音频 · 非实际波形</small><span>{kind === 'audio' ? '在下方输入台词，选择音色后生成' : '描述音乐的风格、情绪与节奏'}</span></div>}
     <p>{content || presentation.placeholder}</p><div className="studio-node-chips"><span>{kind === "audio" ? String(node.params.voice_id || "待选音色") : "情绪与曲风"}</span>{kind === "audio" ? <span>{Number(node.params.speed ?? 1)}× 语速</span> : <span>独立音乐节点</span>}</div>
   </div>;
+  const actor=readCharacter(node);
+  if(actor)return <div className="cast-card" aria-label={actor.name+' 角色卡'}>
+    {firstFrame?.kind==='image'&&<NodeImagePreview compact key={firstFrame.id} uri={firstFrame.uri} title={actor.name+' 定妆图'}/>}
+    <header>{!firstFrame&&<span>{Array.from(actor.name)[0]}</span>}
+      <div><strong>{actor.name}</strong><small>{actor.shots.length?'出场 · '+actor.shots.map(n=>String(n).padStart(2,'0')).join(' / '):node.params.castScriptId?'待定妆后编排':'未出镜'}</small></div>
+    </header>
+    <small className="cast-field-title">角色描述</small><p title={actor.description}>{actor.description}</p>
+    <small className="cast-field-title">外观特征</small><div className="cast-look" title={content}>{content}</div>
+    <footer>{['queued','running','retrying'].includes(node.status)?'更新角色设定中…':actor.shots.length+' 镜 · '+(firstFrame?'已生成定妆图':'文字设定')}</footer>
+  </div>;
   if (kind === "character" || kind === "scene") return <div className={`studio-profile-sheet is-${kind}`} aria-label={kind === "character" ? "角色档案卡片" : "场景档案卡片"}>
     <div className="studio-profile-image">{preview?.kind === "image" ? <MediaPreview asset={preview} /> : <><Icon size={34} /><small>{kind === "character" ? "人物参考" : "环境参考"}</small></>}</div>
     <div className="studio-profile-copy"><div className="studio-sheet-eyebrow">{kind === "character" ? "角色设定" : "场景设定"}</div><p>{content || presentation.placeholder}</p><small>{generatedText !== undefined ? resultLabel : '视觉一致性设定'}</small></div>
   </div>;
   if(node.capabilityId==='video.generate'||kind==='image'){
     const asset=preview??firstFrame;
-    return <div className="mc-stage" aria-label={kind==='video'?'视频生成卡片':'图片生成卡片'}>
+    const contents=<>
       {asset?<MediaPreview asset={asset}/>:<Icon size={27} strokeWidth={1.8} aria-hidden="true"/>}
+      {kind==='video'&&preview&&firstFrame?.provenance.source==='derived'&&node.params.tailFrameId===firstFrame.id&&
+        <span className="mc-input-tail" title="点击节点可核对原片末帧">
+          <img loading="lazy" src={previewImageUri(firstFrame.uri)} alt="本次生成的接续输入"/>
+          {firstFrame.provenance.params?.selection==='decoded_last_frame'?'上镜末帧':'历史输入'}
+        </span>}
       {kind==='video'&&!preview&&firstFrame&&<small>{node.params.image_mode==='reference_image'?'图片参考':'首帧参考'} · 尚未生成视频</small>}
       {kind==='image'&&!preview&&firstFrame&&<small>参考图 · 尚未生成图片</small>}
       {!!preview&&node.status==='stale'&&<small>上次结果 · 待更新</small>}
+    </>;
+    return <div className="mc-stage" aria-label={kind==='video'?'视频生成卡片':'图片生成卡片'}>
+      {kind==='video'?<VideoGenerationPreview node={node} poster={firstFrame?.kind==='image'?previewImageUri(firstFrame.uri):undefined}>{contents}</VideoGenerationPreview>:contents}
     </div>;
   }
   return <div className={`studio-media-sheet is-${kind}`} aria-label={kind === "video" ? "视频生成卡片" : "导入素材卡片"}>
@@ -153,10 +176,26 @@ export function StudioNodeContent({ sceneVideo,node, shotFrames, linkedText, pre
   </div>;
 }
 
-export function StudioNodePromptEditor({ node, disabled = false, onChange }: { node: StudioNode; disabled?: boolean; onChange(value: string): void }) {
+export function StudioNodePromptEditor({ node, disabled = false, onChange, onCharacterChange }: {
+  node:StudioNode; disabled?:boolean; onChange(value:string):void; onCharacterChange?(field:'characterRole'|'prompt',value:string):void;
+}) {
   const presentation = nodePresentation(node);
   const kind = studioNodeKind(node.capabilityId);
   const value = String(node.params.prompt ?? "");
+  const actor=readCharacter(node);
+  if(actor&&onCharacterChange){
+    const prefix=actor.name+'：';
+    const visual=value.startsWith(prefix)?value.slice(prefix.length):value;
+    return <section key={node.id} aria-label={actor.name+' 角色设定'} className="cast-description-editor">
+      <label>角色描述<textarea key={actor.description} aria-label="角色描述" disabled={disabled} defaultValue={actor.description}
+        rows={3} maxLength={2000} placeholder="身份、性格、人物关系和动机"
+        onBlur={e=>{if(!e.target.value.trim())e.target.value=actor.description;else if(!disabled&&e.target.value!==actor.description)onCharacterChange('characterRole',e.target.value.trim());}}/></label>
+      <label>外观特征<textarea key={visual} aria-label="外观特征" disabled={disabled} defaultValue={visual}
+        rows={3} maxLength={200} placeholder="稳定的脸型、发型、服装、配色和标志物"
+        onBlur={e=>{if(!e.target.value.trim())e.target.value=visual;else if(!disabled&&e.target.value!==visual)onCharacterChange('prompt',prefix+e.target.value.trim());}}/></label>
+      <small>用于定妆图。每镜动作、环境和光线在分镜表中编辑。</small>
+    </section>;
+  }
   if (kind === "storyboard") return <ShotTableEditor key={node.id} value={value} disabled={disabled} onChange={onChange} />;
   if (WRITING_NODE_TYPES.has(node.capabilityId)) return <NodeWritingEditor key={node.id} node={node} label={presentation.label} placeholder={presentation.placeholder} disabled={disabled} onChange={onChange}/>;
   return <PromptField key={JSON.stringify([node.id, value])} {...{ presentation, kind, value, disabled, onChange }}/>;
@@ -168,5 +207,5 @@ function PromptField({ presentation, kind, value, disabled, onChange }: {
 }) {
   const [length, setLength] = useState(() => Array.from(value).length);
   return <label className={`studio-node-editor editor-${kind}`}><span>{presentation.label}<i aria-hidden="true">{length} 字</i></span>
-    <textarea disabled={disabled} onChange={event => setLength(Array.from(event.target.value).length)} aria-label="节点内容" data-editor-kind={kind} defaultValue={value} placeholder={kind==='video'?'描述画面、动作和运镜，输入 @ 选择参考图…':kind==='image'?'描述主体、构图和光线，输入 @ 选择参考图…':presentation.placeholder} onBlur={event => { if (!disabled && event.target.value !== value) onChange(event.target.value); }} /><small>{kind === "audio" ? "这里的文字会作为朗读内容，不是画面提示词。" : presentation.hint}</small></label>;
+    <textarea disabled={disabled} onChange={event => setLength(Array.from(event.target.value).length)} aria-label="节点内容" data-editor-kind={kind} defaultValue={value} placeholder={kind==='video'?'描述画面、动作和运镜，输入 @ 选择参考图…':kind==='image'&&presentation.label==='画面描述'?'描述主体、构图和光线，输入 @ 选择参考图…':presentation.placeholder} onBlur={event => { if (!disabled && event.target.value !== value) onChange(event.target.value); }} /><small>{kind === "audio" ? "这里的文字会作为朗读内容，不是画面提示词。" : presentation.hint}</small></label>;
 }

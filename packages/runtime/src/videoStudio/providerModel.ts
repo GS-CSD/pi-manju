@@ -109,8 +109,8 @@ export type ProviderOperation = {
   path: string;
   requestKind: "json" | "multipart";
   responseKind: "json" | "binary";
-  requestAdapter?: "ai778-media" | "seedance-video" | "seedream-image" | "minimax-image" | "minimax-h3" | "minimax-hailuo" | "minimax-tts" | "wan27-t2v" | "wan27-i2v" | "jimeng-image" | "jimeng-video" | "jimeng-poll" | "kling-video" | "kling-flash" | "kling-preview" | "kling-image" | "vidu-image" | "vidu-video";
-  responseAdapter?: "minimax-hailuo" | "ai778-media" | "jimeng-media" | "kling-media" | "vidu-media";
+  requestAdapter?: "ai778-media" | "seedance-video" | "seedream-image" | "minimax-image" | "minimax-h3" | "minimax-hailuo" | "minimax-tts" | "wan27-t2v" | "wan27-i2v" | "jimeng-image" | "jimeng-video" | "liblib-image" | "liblib-video" | "libtv-video" | "libtv-image" | "liblib-poll" | "jimeng-poll" | "kling-video" | "kling-flash" | "kling-preview" | "kling-image" | "vidu-image" | "vidu-video";
+  responseAdapter?: "minimax-hailuo" | "ai778-media" | "jimeng-media" | "liblib-media" | "kling-media" | "vidu-media";
   requestFields?: ProviderRequestField[];
   jobMapping?: ProviderJobMapping;
 };

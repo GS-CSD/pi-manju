@@ -116,7 +116,7 @@ const BUILT_INS: StudioCapabilityDefinition[] = [
   },
   {
     id:"storyboard.shot",version:"1",title:"Storyboard shot",
-    inputPorts:[port("text",["text"],{required:true}),port("image",["image"])],
+    inputPorts:[port("text",["text"],{required:true}),port("image",["image"]),port("characterCards",["text"],{multiple:true})],
     outputPorts:[port("shot",["text"])],permissions:[],risk:"low"
   },
   {
@@ -222,7 +222,7 @@ const BUILT_INS: StudioCapabilityDefinition[] = [
 const CAPABILITY_MANUALS: Record<string, NonNullable<StudioCapabilityDefinition["manual"]>> = {
   "brief.input": { purpose: "统一创作需求入口", input: "主题、时长、比例、风格和限制", output: "结构化文本需求", wiring: "连接到剧本、角色、场景和分镜节点", execution: "本地文本节点，不调用模型" },
   "script.write": { purpose: "编写可制作的剧本正文", input: "创作简报和原始剧本约束", output: "场次、动作、对白和镜头提示文本", wiring: "连接到分镜、配音或其他文本节点", execution: "需要已确认的文本模型，输出后人工审阅" },
-  "character.design": { purpose: "建立角色视觉一致性卡", input: "创作简报", output: "角色外观、服装、性格和锚点", wiring: "连接到分镜和图片节点的 characterCards", execution: "需要文本模型，不能直接生成图片" },
+  "character.design": { purpose: "建立角色视觉一致性卡", input: "原剧本或创作简报", output: "角色身份、服装与外观锚点", wiring: "连接分镜总表、出场子镜和首帧的 characterCards", execution: "剧本分析生成的文字卡可直接复用。定妆图由独立图片节点经确认后生成" },
   "scene.design": { purpose: "建立场景视觉一致性卡", input: "创作简报", output: "地点、光线、色彩和空间锚点", wiring: "连接到分镜和图片节点的 sceneCards", execution: "需要文本模型，不能直接生成视频" },
   "storyboard.text": { purpose:"单镜文本",input:"剧本节点的 script",output:"该镜画面描述",wiring:"text 连接对应分镜子节点的 text",execution:"本地编辑，不调用模型" },
   "storyboard.shot": { purpose:"分镜子节点",input:"同镜文本和图片",output:"单镜图文与时间信息",wiring:"shot 连接总分镜表的 shots",execution:"按编号本地合并，不调用模型" },

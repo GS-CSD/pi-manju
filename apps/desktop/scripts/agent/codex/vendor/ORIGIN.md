@@ -14,3 +14,12 @@ per-model protocol overrides use the same revision’s resolved Codex catalog.
 Studio change in responses-chat.mjs: stop consuming the HTTP body at the
 Chat Completions [DONE] marker and finish the translator immediately. Preserve
 this behavior when regenerating the bundle. See ../session.test.mjs.
+
+retry.mjs bundles retry policy exports from the same Apache-2.0 Cindy revision.
+The source files are maker-core/src/agents/{shared/{network-error,overload-error},
+codex/{retry-escalation,terminal-rate-limit-retry,app-server/protocol (codexErrorInfoTag)}},
+maker-shared/src/{errorRedaction,syntheticTrigger}, and
+apps/desktop/src/{main/maker-ipc/interruptedTurnAutoResume,shared/visibleText}.
+The package paths begin at packages/. Built with esbuild 0.21.3 (ESM, Node 20),
+with local import aliases and only the used protocol helper retained.
+Studio supplies the app-server event and cancellation adapter in ../turnRecovery.mjs.

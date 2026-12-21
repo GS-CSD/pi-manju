@@ -6,7 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { pathToFileURL } from 'node:url';
-import { createEmptyVideoProject } from '@jarvis/runtime/videoStudio/browser';
+import { portraitDraft,applyProjectPatch,createVideoStudioCapabilityRegistry, createEmptyVideoProject } from '@jarvis/runtime/videoStudio/browser';
 import { createPiStudioAgentService, locateSdk, type PiStudioScopedExecution } from '../agent/pi/agentService';
 import { createPiSystemToolRegistry } from '../agent/tools/systemTools';
 
@@ -489,4 +489,71 @@ it.each(['pi','codex'] as const)('passes shot reference pixels to the first %s r
   resources.push(()=>service.dispose());
   await service.ask({requestId:'shot_'+engine,project:project(),request:'Read the shot.',engine,model:{provider:'studio-local',id:'gpt-5.4'},imageDataUrls:[png]},scoped(async()=>({})));
   expect(received).toEqual([png]);
+},30000);
+
+it.each(['pi','codex'] as const)('%s analyzes the full current script without tools or prior chat in one model request',async engine=>{
+  const options=await fixture();
+  const seen:Array<{tools?:unknown[];messages:unknown[];response_format?:unknown}>= [];
+  const text=JSON.stringify({analysis:'用连续镜头交代空间',shared:'海边',shots:[
+    {duration:5,framing:'远景',motion:'从塔灯缓缓下摇',description:'灯塔照向海面',analysis:'揭示海浪',source:'海浪'}
+  ]});
+  const port=await listen(createServer(async(req,res)=>{
+    const chunks=[];for await (const chunk of req) chunks.push(chunk);
+    const body=JSON.parse(Buffer.concat(chunks).toString());seen.push(body);
+    res.writeHead(200,{'content-type':'text/event-stream'});
+    for(const choice of [{delta:{role:'assistant',content:text},finish_reason:null},{delta:{},finish_reason:'stop'}]){
+      res.write('data: '+JSON.stringify({id:'r',model:body.model,choices:[{index:0,...choice}]})+'\n\n');
+    }
+    res.end('data: [DONE]\n\n');
+  }));
+  const service=createPiStudioAgentService({...options,engineMode:'auto',persistSessions:true,
+    getGptConnections:async()=>[{provider:'studio-local',name:'Local',baseUrl:`http://127.0.0.1:${port}/v1`,api:'openai-completions',apiKey:'local-only',models:['gpt-5.4']}]});
+  resources.push(()=>service.dispose());
+  const reply=await service.ask({engine,model:{provider:'studio-local',id:'gpt-5.4'},project:project(),requestId:'shots_'+engine,
+    request:'0-2秒 灯塔\n2-5秒 海浪',conversation:[{role:'user',text:'上一部作品'}],storyboardAnalysis:{direction:'看剧本重新拆镜',phase:'shots'}});
+  expect(reply.text).toBe(text);
+  expect(seen).toHaveLength(1);
+  expect(seen[0].tools??[]).toHaveLength(0);
+  if(engine==="codex") expect(seen[0].response_format).toMatchObject({type:"json_schema",
+    json_schema:{schema:{required:["analysis","shared","shots"],properties:{shots:{type:"array",minItems:1}}}}});
+  const messages=JSON.stringify(seen[0].messages);
+  expect(messages).toContain('灯塔');expect(messages).toContain('海浪');expect(messages).toContain('看剧本重新拆镜');
+  expect(messages).toContain('叙事转折');expect(messages).not.toContain('上一部作品');
+},30000);
+
+it.each(['pi','codex'] as const)('%s isolates cast analysis and attaches the actual portrait only on the next turn',async engine=>{
+  const options=await fixture();
+  const seen:Array<{messages:unknown[];tools?:unknown[];response_format?:unknown}>=[];
+  const port=await listen(createServer(async(req,res)=>{
+    const chunks=[];for await(const chunk of req)chunks.push(chunk);
+    const body=JSON.parse(Buffer.concat(chunks).toString());seen.push(body);
+    res.writeHead(200,{'content-type':'text/event-stream'});
+    for(const choice of [{delta:{role:'assistant',content:'{}'},finish_reason:null},{delta:{},finish_reason:'stop'}]){
+      res.write('data: '+JSON.stringify({id:'r',model:body.model,choices:[{index:0,...choice}]})+'\n\n');
+    }
+    res.end('data: [DONE]\n\n');
+  }));
+  const service=createPiStudioAgentService({...options,engineMode:'auto',persistSessions:true,
+    getGptConnections:async()=>[{provider:'studio-local',name:'Local',baseUrl:`http://127.0.0.1:${port}/v1`,api:'openai-completions',apiKey:'local-only',models:['gpt-5.4'],modelMetadata:{'gpt-5.4':{input:['text','image']}}}]});
+  resources.push(()=>service.dispose());
+  const initial=project(),model={provider:'studio-local',id:'gpt-5.4'},request='阿梨出门',direction='拍摄短片';
+  await service.ask({engine,model,request,requestId:'cast_'+engine,project:initial,storyboardAnalysis:{phase:'cast',direction}});
+  expect(JSON.stringify(seen[0].messages)).toContain('禁止编排剧情分镜');
+  if(engine==='codex')expect(seen[0].response_format).toMatchObject({json_schema:{schema:{required:['analysis','characters']}}});
+  let index=0;
+  const draft=portraitDraft(initial,request,undefined,direction,[{name:'阿梨',visual:'红围巾',description:'信使',source:'阿梨',shots:[]}],k=>k+'_'+ ++index);
+  const p=applyProjectPatch(initial,draft,createVideoStudioCapabilityRegistry().asValidationMap(),{revisionId:'cast',now:initial.createdAt}).project;
+  const picture=p.graph.nodes.find(n=>n.params.portraitOf)!;
+  const card=p.graph.nodes.find(n=>n.id===picture.params.portraitOf)!;
+  const args={engine,model,request,requestId:'cast_shots_'+engine,project:p,selectedNodeId:String(card.params.castScriptId),
+    storyboardAnalysis:{phase:'shots' as const,direction,portraitGroup:String(card.params.castBoardId)},imageDataUrls:[png]};
+  await expect(service.ask(args)).rejects.toThrow();
+  expect(seen).toHaveLength(1);
+  picture.status='succeeded';picture.outputAssetIds=['face'];
+  p.assetIndex.face={id:'face',kind:'image',name:'定妆图',createdAt:p.createdAt,uri:'https://example.com/a.png',provenance:{source:'generated',nodeId:picture.id,parentAssetIds:[]}};
+  await service.ask(args);
+  expect(seen).toHaveLength(2);
+  expect(JSON.stringify(seen[1].messages)).toContain('ROLE 01');
+  expect(JSON.stringify(seen[1].messages)).toContain(png.split(',')[1]);
+  expect(seen[1].tools??[]).toHaveLength(0);
 },30000);

@@ -1,3 +1,4 @@
+import {readFileSync} from 'node:fs';
 import { readFile, mkdir, chmod } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -115,6 +116,9 @@ try {
     send({ type: 'status', engine: engineOf(model), available: true, configured: Boolean(model), thinkingLevel, ...(model ? { model: publicModel(model) } : {}), models: (model ? [model, ...available.filter(m => m.provider !== model.provider || m.id !== model.id)] : available).map(publicModel), message: model ? (useDsh ? 'DeepSeek Harness 已就绪，凭据来自模型与中转配置' : studioRoute ? 'Codex Agent 已连接' : 'Pi Agent 已连接') : input.engineMode === 'auto' ? '请打开“模型与中转配置”连接 ChatGPT、GPT API 或 DeepSeek，再选择对话模型。' : 'Pi 尚未配置可用模型；使用 DeepSeek 时请在“模型与中转配置”保存 DSH Key，其他模型请在终端运行 pi 登录后刷新配置。' });
   } else {
     if (!model) throw Error('PI_MODEL_UNAVAILABLE');
+    // Pi may silently replace attachments with a text placeholder on text-only routes.
+    if(input.storyboardAnalysis && input.imageDataUrls?.length && !model.input?.includes('image'))
+      throw Error('PI_MODEL_UNAVAILABLE');
     const { Type } = await import(pathToFileURL(createRequire(input.sdkPath).resolve('typebox')).href);
     const project = input.project;
     const nodes = project.graph.nodes;
@@ -142,11 +146,11 @@ try {
       let textValue = value;
       let imageContent = [];
       if (images !== undefined) {
-        if (!Array.isArray(images) || (name === 'studio_scene_capture' ? images.length !== 3 : name === 'studio_node_capture' ? images.length < 1 || images.length > 3 : true)) throw Error('PI_TOOL_BOUNDARY');
+        if (!Array.isArray(images) || (name === 'studio_scene_capture' ? images.length !== 3 : ['studio_node_capture','studio_editing_match'].includes(name) ? images.length < 1 || images.length > 3 : true)) throw Error('PI_TOOL_BOUNDARY');
         imageContent = images.map(url => {
           const match = typeof url === 'string' && url.length <= 420000 && /^data:(image\/(?:png|jpeg));base64,((?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?)$/.exec(url);
           if (!match || !match[2] || Buffer.from(match[2], 'base64').toString('base64') !== match[2]) throw Error('PI_TOOL_BOUNDARY');
-          if (name === 'studio_node_capture') {
+          if (name === 'studio_node_capture' || name === 'studio_editing_match') {
             const bytes = Buffer.from(match[2], 'base64');
             const valid = match[1] === 'image/png' ? bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) : bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255;
             if (!valid) throw Error('PI_TOOL_BOUNDARY');
@@ -216,12 +220,17 @@ try {
       }));
       customTools.push(defineTool({ name: descriptor.name, label: descriptor.label, description: input.scopedTask ? `${descriptor.label}. Host-authorized scoped task operation. Use the actual result; never infer completion from prose.` : descriptor.policy === 'read' ? `${descriptor.label}. Real backend read operation; scoped to current project where applicable.` : `${descriptor.label}. This requests user approval for these exact arguments and current project before real execution. Wait for the result; never claim approval or execution before completion. Existing node/production/budget gates still apply.`,  parameters: Type.Object(properties, { additionalProperties: false }), execute: async (_id, args) => {
         const value = await hostCall(descriptor.name, args);
+        const wrapped=descriptor.name==='studio_skill_cli' && args.command==='studio_editing_match';
+        if(!input.scopedTask && (descriptor.name==='studio_editing_match'||wrapped)){
+          const receipt=wrapped?value?.result:value;
+          if(receipt?.status==='completed')return scopedResult('studio_editing_match',receipt.result);
+        }
         return input.scopedTask ? scopedResult(descriptor.name, value) : result(value, descriptor.resultMaxBytes ?? 40 * 1024);
       } }));
     }
     // Only host-supplied Skills are loaded; global extensions, AGENTS and packages stay disabled.
     if (input.sessionDirectory) await mkdir(input.sessionDirectory, { recursive: true, mode: 0o700 });
-    if(input.threeRepair===true)customTools.length=0;
+    if(input.threeRepair===true || input.storyboardAnalysis===true)customTools.length=0;
     const boundedTools = customTools.map(tool => ({ ...tool, execute: async (...args) => {
       if (++toolCalls > (input.scopedTask ? input.maxToolCalls : 32)) throw Error('Tool call budget exceeded; stop and summarize progress.');
       return tool.execute(...args);
@@ -230,7 +239,7 @@ try {
       const skills = studioSkillResources.resources.skills.map(skill => ({ name: skill.name, description: skill.description, location: skill.filePath }));
       const response = await dshRuntime.runDshSession({
         model, apiKey: dshApiKey, thinkingLevel,
-        systemPrompt: `${input.systemPrompt}\n<available_skills>\n${JSON.stringify(skills)}\n</available_skills>\n需要对应 Skill 时先用 read 读取其 location，再按需读取其中的 Markdown 引用。`,
+        systemPrompt: input.storyboardAnalysis ? input.systemPrompt : `${input.systemPrompt}\n<available_skills>\n${JSON.stringify(skills)}\n</available_skills>\n需要对应 Skill 时先用 read 读取其 location，再按需读取其中的 Markdown 引用。`,
         prompt: input.prompt, tools: boundedTools, cwd: input.cwd, sessionDirectory: input.sessionDirectory,
         attachmentDirectory: path.join(input.cwd, 'dsh-attachments', createHash('sha256').update(project.id).digest('hex')),
         onTool: name => send({ type: 'tool', name }),
@@ -251,8 +260,17 @@ try {
       const skills = studioSkillResources.resources.skills.map(skill=>({name:skill.name,location:skill.filePath}));
       if (input.scopedTask && officialAccount) throw Error('AGENT_ENGINE_UNSUPPORTED');
       const text = await runStudioCodex({connection,officialAccount,model:desired.id,tools:boundedTools,effort:thinkingLevel,
+        recoveryOptions:{
+          isEnabled:()=>{
+            try{return JSON.parse(readFileSync(path.join(input.cwd,'interrupted-turn-auto-resume-settings.json'),'utf8')).enabled!==false;}
+            catch{return true;}
+          },
+          onProgress:()=>send({type:'codex-progress'})
+        },
+        onReconnect:(attempt,limit,stage,delayMs)=>send({type:'reconnect',attempt,limit,stage,delayMs}),
+        ...(input.storyboardAnalysis && connection?.api!=="anthropic-messages" ? {outputSchema:input.outputSchema}:{}),
         ...(input.scopedTask ? { onModelRequest: reserveModelRequest } : {}),
-        instructions:input.threeRepair?input.systemPrompt:input.systemPrompt+'\n<available_skills>'+JSON.stringify(skills)+'</available_skills>',
+        instructions:input.threeRepair||input.storyboardAnalysis?input.systemPrompt:input.systemPrompt+'\n<available_skills>'+JSON.stringify(skills)+'</available_skills>',
         prompt:input.prompt,images:input.imageDataUrls ?? [],onTool:name=>send({type:'tool',name})});
       send({type:'result',engine:'codex',text,model:publicModel(model),thinkingLevel,toolCalls,
         ...(selectedAccount ? {subscriptionAccountId:selectedAccount.id} : {})});
@@ -293,7 +311,7 @@ try {
   }
 } catch (error) {
   // Provider exceptions may contain private URLs/headers. Never emit their raw message or stack.
-  const codes = new Set(['AGENT_ENGINE_UNSUPPORTED','CODEX_PROVIDER_ERROR','CODEX_AUTH_FAILED','CODEX_RATE_LIMIT','CODEX_UPSTREAM_TIMEOUT','CODEX_UPSTREAM_UNAVAILABLE','CODEX_HTTP_502','CODEX_HTTP_503','CODEX_NETWORK_FAILED','CODEX_STREAM_INTERRUPTED','CODEX_INCOMPLETE','CODEX_PROTOCOL_ERROR','PI_NODE_VERSION', 'PI_MODEL_UNAVAILABLE', 'PI_INPUT_LIMIT', 'PI_TOOL_BOUNDARY', 'PI_MODEL_RESPONSE', 'PI_RESPONSE_LIMIT', 'DSH_UNAVAILABLE', 'DSH_NODE_VERSION', 'DSH_RUNTIME_ERROR']);
+  const codes = new Set(['AGENT_ENGINE_UNSUPPORTED','CODEX_PROVIDER_ERROR','CODEX_AUTH_FAILED','CODEX_RATE_LIMIT','CODEX_UPSTREAM_TIMEOUT','CODEX_UPSTREAM_UNAVAILABLE','CODEX_HTTP_502','CODEX_HTTP_503','CODEX_DNS_FAILED','CODEX_CONNECT_FAILED','CODEX_TLS_FAILED','CODEX_RECONNECT_STALLED','CODEX_CAPACITY_EXHAUSTED','CODEX_RECOVERY_EXHAUSTED','CODEX_NETWORK_FAILED','CODEX_STREAM_INTERRUPTED','CODEX_INCOMPLETE','CODEX_PROTOCOL_ERROR','PI_NODE_VERSION', 'PI_MODEL_UNAVAILABLE', 'PI_INPUT_LIMIT', 'PI_TOOL_BOUNDARY', 'PI_MODEL_RESPONSE', 'PI_RESPONSE_LIMIT', 'DSH_UNAVAILABLE', 'DSH_NODE_VERSION', 'DSH_RUNTIME_ERROR']);
   send({ type: 'error', code: codes.has(error?.message) ? error.message : 'PI_RUNTIME_ERROR' });
   process.exitCode = 1;
 } finally { session?.dispose(); if (process.connected) process.disconnect(); }

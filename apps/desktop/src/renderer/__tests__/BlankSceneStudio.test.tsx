@@ -31,7 +31,9 @@ async function openStudio(blank=true,failSave=false,chain=false,engine='Blender'
     if(!chain)expect(record.project.graph.nodes.find(n=>n.id===input.nodeId)?.params.sourceRequest).toBe('目标');
     return {...input,kind:'blender',status:'running',phase:'creating',id:'active',currentRevision:input.baseRevision};
   });
-  const ask=vi.fn(async ({project,request})=>({configured:true,text:JSON.stringify({baseRevision:project.headRevision,summary:'自动创作计划',affectedNodeIds:['scene'],missingInputs:[],operations:[
+  const ask=vi.fn(async ({project,request,storyboardAnalysis})=>({configured:true,text:JSON.stringify(storyboardAnalysis?.phase==='cast'?{analysis:'仅机械环境',characters:[]}:storyboardAnalysis ? {
+    analysis:"先静止再升空",shared:"冷色",shots:["启动","起飞"].map(source=>({source,duration:2,description:source,framing:"全景",motion:"跟拍",analysis:"动作衔接"}))
+  } : {baseRevision:project.headRevision,summary:'自动创作计划',affectedNodeIds:['scene'],missingInputs:[],operations:[
     {type:'setBrief',sourceRequest:request,brief:{...project.brief,objective:request,constraints:[],acceptanceCriteria:[],characterCards:[],sceneCards:[]}},
     {type:'addNode',node:scene}
   ]})}));
@@ -70,6 +72,10 @@ async function openStudio(blank=true,failSave=false,chain=false,engine='Blender'
     fireEvent.change(screen.getByLabelText('Studio prompt'),{target:{value:chain?'用 '+engine+' 制作机甲短片\n0–2秒 启动\n2–4秒 起飞':'场景创作'}});
     fireEvent.submit(screen.getByLabelText('Studio planner composer'));
     await screen.findByRole('button',{name:'应用方案'});
+    if(chain){
+      expect(ask.mock.calls.map(([input])=>input.storyboardAnalysis.phase)).toEqual(['cast','shots']);
+      ask.mockClear(); // Subsequent calls must be gated by the frame/scene authorization.
+    }
   }
   return {start,save,ask,bridge,settle};
 }

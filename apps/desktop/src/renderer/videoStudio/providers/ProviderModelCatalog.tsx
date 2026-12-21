@@ -1,4 +1,4 @@
-import { VIDU_MODELS, JIMENG_MODELS, KLING_MODELS } from '@jarvis/runtime/videoStudio/browser';
+import { LIBLIB_MODELS, VIDU_MODELS, JIMENG_MODELS, KLING_MODELS } from '@jarvis/runtime/videoStudio/browser';
 import { UnifiedModelList } from './cindy/UnifiedModelList';
 import { Check, RefreshCw } from 'lucide-react';
 import type { DiscoveredModel } from '@jarvis/runtime/videoStudio/providerHub';
@@ -20,6 +20,7 @@ type Props = {
 };
 
 const names: Record<string, string> = {
+  ...LIBLIB_MODELS,
   ...VIDU_MODELS,
   ...KLING_MODELS,
   ...JIMENG_MODELS,

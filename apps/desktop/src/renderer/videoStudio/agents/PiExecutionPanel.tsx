@@ -10,6 +10,24 @@ export function PiExecutionPanel({ bridge, requestId, active, onExecution, engin
   const notify = useRef(onExecution); notify.current = onExecution;
   const delivered = useRef(new Set<string>());
   useEffect(() => { delivered.current.clear(); }, [bridge, requestId]);
+  const [reconnect,setReconnect]=useState<{attempt:number;limit:number;stage?:string;delayMs?:number}>();
+  useEffect(()=>{
+    setReconnect(undefined);
+    if(!active || engine!=="codex" || !requestId || !bridge.getCodexReconnect)return;
+    let closed=false, polling=false;
+    const refresh=async()=>{
+      if(polling)return;
+      polling=true;
+      try{
+        const status=await bridge.getCodexReconnect!(requestId);
+        if(!closed)setReconnect(status);
+      }catch{if(!closed)setReconnect(undefined);}
+      finally{polling=false;}
+    };
+    void refresh();
+    const timer=setInterval(refresh,750);
+    return ()=>{closed=true;clearInterval(timer);};
+  },[bridge,requestId,active,engine]);
   const [rows, setRows] = useState<PiToolAudit[]>([]);
   const [error, setError] = useState("");
   useEffect(() => { setRows([]); setError(""); }, [bridge, requestId]);
@@ -41,10 +59,14 @@ export function PiExecutionPanel({ bridge, requestId, active, onExecution, engin
     const finalRefresh = !active ? setTimeout(() => void refresh(), 500) : undefined;
     return () => { disposed = true; clearInterval(interval); clearTimeout(finalRefresh); };
   }, [bridge, requestId, active]);
-  if (!rows.length && !error) return null;
+  const stage=reconnect?.stage==="resume"?"自动续跑":reconnect?.stage==="capacity"?"模型繁忙，等待重试":
+    reconnect?.stage==="rate"?"短期限流，等待重试":"正在重连";
+  const progress=active && reconnect ? <p className="tool-deadline" role="status">Codex {stage} · {reconnect.attempt}/{reconnect.limit}
+    {reconnect.delayMs ? " · 本次等待 "+Math.ceil(reconnect.delayMs/1000)+" 秒" : ""}，保留当前对话，不重放已完成的工具。</p> : null;
+  if (!rows.length && !error) return progress;
   const completed=rows.filter(row=>row.status==="completed").length;
   const failures=rows.filter(row=>row.status==="failed").length;
-  return <details className="tool-activity" open={active} aria-label={`${engine === "dsh" ? "DSH" : engine === "codex" ? "Codex" : "Pi"} 工具执行记录`}>
+  return <>{progress}<details className="tool-activity" open={active} aria-label={`${engine === "dsh" ? "DSH" : engine === "codex" ? "Codex" : "Pi"} 工具执行记录`}>
     <summary><Wrench size={15} aria-hidden="true"/><strong>本轮工具执行 · {rows.length} 次调用</strong>
       {completed>0 && <small className="tool-success">已完成 {completed}</small>}
       {failures>0&&<small className="tool-fault">{failures} 次失败</small>}<ChevronDown className="tool-chevron" size={15}/></summary>
@@ -52,7 +74,7 @@ export function PiExecutionPanel({ bridge, requestId, active, onExecution, engin
     <ToolEventRows rows={rows}/>
 
     <small className="tool-note">耗时含审批等待。停止等待不代表已开始的操作已撤销。</small>
-  </details>;
+  </details></>;
 }
 
 function ToolEventRows({rows}:{rows:PiToolAudit[]}) {

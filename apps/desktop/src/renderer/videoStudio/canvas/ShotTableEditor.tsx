@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ClipboardEvent, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, Code2, Copy, Plus, Trash2, PanelsTopLeft, SlidersHorizontal, BookOpen } from 'lucide-react';
-import { formatShotTable, parseShotTable, parseTimedPrompt, storyboardTable, timeShotTable, type ShotTable, type ShotTableRow } from '@jarvis/runtime/videoStudio/browser';
+import { separateCamera,formatShotTable, parseShotTable, parseTimedPrompt, storyboardTable, timeShotTable, type ShotTable, type ShotTableRow } from '@jarvis/runtime/videoStudio/browser';
 import './shotTableEditor.css';
 
 function emptyShot(description = ''): ShotTableRow {
@@ -29,11 +29,11 @@ function preview(table: ShotTable) {
 
 function serialize(table: ShotTable, structured: boolean) {
   const plain = !structured && !table.shared && table.rows.every(row =>
-    row.duration === 5 && !row.motion && !row.source && !row.framing && !row.analysis);
+    row.duration === 5 && !row.motion && !row.action && !row.source && !row.framing && !row.analysis);
   return { structured: !plain, text: plain ? table.rows.map(row => row.description).join('\n') : formatShotTable(table) };
 }
 
-const fields = [['framing', '景别'], ['motion', '运镜'], ['description', '描述'], ['analysis', '镜头分析']] as const;
+const fields = [['framing', '景别'], ['motion', '运镜'], ['description', '镜头描述'], ['analysis', '镜头分析']] as const;
 
 export function ShotTableEditor({ value, disabled, onChange, readOnly = false, footer, renderImage, renderPrompt }: {
   value: string; disabled: boolean; onChange(value: string): void; readOnly?: boolean; footer?: ReactNode;
@@ -168,7 +168,7 @@ export function ShotTableEditor({ value, disabled, onChange, readOnly = false, f
           <BookOpen size={14}/>共享设定<ChevronDown size={13}/>
         </button>
         {readOnly ? <span title={shared}>{shared}</span> : <textarea rows={sharedOpen?4:1} aria-label="共享设定" onPaste={pasteTable} disabled={disabled} value={shared}
-          placeholder="全片共用的人物、场景与风格…" onChange={event => edit({ ...table, shared: event.target.value })} onBlur={blur} />}
+          placeholder="全片设定仅供规划，不会自动拼入逐镜请求…" onChange={event => edit({ ...table, shared: event.target.value })} onBlur={blur} />}
       </div>}
       <div className="shot-table-scroll" ref={scrollArea}>
         <table aria-label="分镜表" className={renderImage?'with-visuals':undefined}>
@@ -184,9 +184,14 @@ export function ShotTableEditor({ value, disabled, onChange, readOnly = false, f
             const open=expanded===index;
             const toggle=()=>setExpanded(open?undefined:index);
             const fieldEditor = (field: typeof fields[number][0], title:string) => readOnly ? <div className="shot-value" title={row[field]}>{row[field] || '—'}</div> :
-                <textarea rows={field==='framing'?1:open?6:4} disabled={disabled} value={row[field] ?? ''} placeholder={title}
+                <textarea rows={field==='framing'?1:open?6:4} disabled={disabled} value={row[field] ?? ''} placeholder={field==='motion'?'固定、推进、平移、跟拍…':field==='description'?'首帧主体、姿态、环境与光线':title}
                   ref={field === 'description' && index === rows.length - 1 ? lastDescription : undefined}
-                  aria-label={field === 'description' ? label : `${label} ${title}`} onBlur={blur}
+                  aria-label={field === 'description' ? label : `${label} ${title}`} onBlur={()=>{
+                    if(!dirty||field!=='description')return blur();
+                    const clean=separateCamera(row.description,row.motion);
+                    if(clean.description===row.description)return blur();
+                    commit({...table,rows:rows.map((r,i)=>i===index?{...r,...clean}:r)});
+                  }}
                   onChange={event => update(index, { [field]: field === 'description' && !draft.structured
                     ? event.target.value.replace(/\n/g, ' ') : event.target.value })} />;
             return <tr key={index} data-expanded={open}>
@@ -200,6 +205,12 @@ export function ShotTableEditor({ value, disabled, onChange, readOnly = false, f
               <td data-field={field} data-title={title}>
                 {fieldEditor(field,title)}
                 {field==='description'&&!issue&&renderPrompt?.(row,index+1,shared)}
+                {field==='description' && (row.action||open) && <div className="shot-action">
+                  <span>动作与对白</span>
+                  {readOnly?<div>{row.action}</div>:<textarea rows={open?3:2} disabled={disabled} aria-label={label+' 动作与对白'}
+                    value={row.action??''} placeholder="主体后续动作、对白和转场" onBlur={blur}
+                    onChange={event=>update(index,{action:event.target.value})}/>}
+                </div>}
                 {field === 'analysis' && row.source && <div className="shot-table-source">原文依据：{row.source}</div>}
                 {field === 'analysis' && !readOnly && <div className="shot-table-actions">
                 <button type="button" disabled={disabled || !index} aria-label={`上移${label}`} title="上移" onClick={() => move(index, -1)}><ArrowUp /></button>

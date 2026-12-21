@@ -15,6 +15,7 @@ export type PinnedProviderRequest = (
 
 export type PinnedProviderFetchDependencies = {
   publicMedia?: boolean;
+  connectTimeoutMs?: number;
   lookupImpl?: PinnedProviderLookup;
   requestImpl?: PinnedProviderRequest;
 };

@@ -28,7 +28,7 @@ export function outputsFor(project: VideoProject, node: StudioNode): Record<stri
       const image=project.graph.nodes.find(n=>n.id===picture?.sourceNodeId);
       const still=image&&['succeeded','cached'].includes(image.status)&&image.outputAssetIds.length===1?project.assetIndex[image.outputAssetIds[0]]:undefined;
       outputs.shot=[{kind:'text',sequence:Number(p.sequence),...(still?.kind==='image'&&{image:assetValue(project,still.id)}),text:formatShotTable({shared:'',rows:[{duration:Number(p.duration),description:String(text.params.prompt??''),
-        motion:String(p.motion??''),framing:String(p.framing??''),analysis:String(p.analysis??''),source:String(p.source??'')}]})}];
+        motion:String(p.motion??''),action:String(p.action??''),framing:String(p.framing??''),analysis:String(p.analysis??''),source:String(p.source??'')}]})}];
     }
     return outputs;
   }

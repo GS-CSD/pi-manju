@@ -10,10 +10,11 @@ const scopedSources = new Set(['studio_scene_create_program', 'studio_scene_edit
 export function isReviewTool(name: string) { return reviewTools.has(name); }
 export function carriesSource(name: string) { return sourceDrafts.has(name) || name === 'studio_node_get'; }
 export function toolPacketLimit(name: string, scoped: boolean) {
+  if (!scoped && name==='studio_skill_cli') return 512 * 1024;
   if (scoped ? scopedSources.has(name) : sourceDrafts.has(name)) return 512 * 1024;
   if (scoped && name === 'studio_node_edit_prompt') return 128 * 1024;
   // UTF-8 text in nested JSON can exceed the character limit on the wire.
-  if (!scoped && ['studio_director_draft','studio_script_workflow','studio_script_validate','studio_workflow_start','studio_autonomous_start'].includes(name)) return 128 * 1024;
+  if (!scoped && ['studio_editing_prepare','studio_editing_export','studio_libtv_generate','studio_director_draft','studio_script_workflow','studio_script_validate','studio_workflow_start','studio_autonomous_start'].includes(name)) return 128 * 1024;
   return 16_384;
 }
 

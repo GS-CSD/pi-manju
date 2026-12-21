@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createEmptyVideoProject, formatShotTable, planCanvasWorkflow, type StartCanvasWorkflowInput, type CanvasWorkflowRun } from "@jarvis/runtime/videoStudio/browser";
+import { type StudioNode, createEmptyVideoProject, formatShotTable, planCanvasWorkflow, type StartCanvasWorkflowInput, type CanvasWorkflowRun } from "@jarvis/runtime/videoStudio/browser";
 import type { DiscoveredModel } from "@jarvis/runtime/videoStudio/providerHub";
 import type { VideoStudioJob } from "@jarvis/runtime/videoStudio/jobs";
 import type { VideoStudioBridge } from "../../videoStudioBridge";
@@ -34,6 +34,12 @@ vi.mock("@xyflow/react", () => ({
     </div>
   )
 }));
+
+const noCharacters={configured:true,text:JSON.stringify({analysis:'纯场景',characters:[]})};
+function directorReply(source:string, duration=5) {
+  return {configured:true,text:JSON.stringify({analysis:"用连续的揭示镜头建立悬念",shared:"夜色",
+    shots:[{duration,framing:"远景",description:"灯塔穿过薄雾",motion:"低空推向塔顶",analysis:"由暗到明",source}]})};
+}
 
 function patchResponse(): string {
   return JSON.stringify({
@@ -288,7 +294,7 @@ describe("AI Video Studio", () => {
   });
   it("imports a script from the Pi composer and prepares a grounded planning request", async () => {
     const script = "场次一：雨夜车站\n小林：我们走。\n他拎起行李，回头看了一眼。";
-    const askAi = vi.fn().mockResolvedValue({ configured: true, text: "已读取剧本，等待审阅方案。" });
+    const askAi = vi.fn().mockResolvedValueOnce(noCharacters).mockResolvedValue(directorReply("他拎起行李"));
     render(<VideoStudio askAi={askAi} />);
     fireEvent.change(screen.getByLabelText("上传剧本"), {
       target: { files: [new File([script], "rain-station.md", { type: "text/markdown" })] }
@@ -304,8 +310,10 @@ describe("AI Video Studio", () => {
       expect.objectContaining({ capabilityId: "script.write", params: expect.objectContaining({ prompt: script, importedFileName: "rain-station.md" }) })
     ]));
     fireEvent.click(screen.getByRole("button", { name: "生成画布方案" }));
-    await waitFor(() => expect(askAi).toHaveBeenCalledOnce());
+    await waitFor(() => expect(askAi).toHaveBeenCalledTimes(2));
     expect(askAi.mock.calls[0][0].message).toContain("刚上传的剧本");
+    expect(askAi.mock.calls[0][0].message).toContain("他拎起行李");
+    await screen.findByRole("button",{name:"应用方案"});
   });
   it("keeps current uploads usable when persistent file storage fails", async () => {
     vi.stubGlobal("URL", class extends URL { static createObjectURL = vi.fn(() => "blob:temporary"); static revokeObjectURL = vi.fn(); });
@@ -425,6 +433,7 @@ describe("AI Video Studio", () => {
   });
 
   it("saves a model binding without generating and waits for explicit workflow confirmation", async () => {
+    const approval=vi.spyOn(window,'confirm').mockReturnValue(true);
     const bridge = providerBridge();
     bridge.startWorkflow = vi.fn().mockRejectedValue(new Error("test dispatch reached"));
     render(<VideoStudio askAi={vi.fn()} providerBridge={bridge} />);
@@ -434,6 +443,10 @@ describe("AI Video Studio", () => {
     fireEvent.click(await screen.findByRole("option", { name: /GPT Image 2/ }));
     await waitFor(() => expect(JSON.parse(localStorage.getItem("jarvis.videoStudio.project.v1")!).graph.nodes[0].providerBinding.modelId).toBe("gpt-image-2"));
     expect(bridge.submitNode).not.toHaveBeenCalled();
+    approval.mockReturnValueOnce(false);
+    fireEvent.click(screen.getByRole("button", { name: "运行流程" }));
+    expect(bridge.startWorkflow).not.toHaveBeenCalled();
+    expect(approval).toHaveBeenCalledWith(expect.stringContaining('gpt-image-2'));
     fireEvent.click(screen.getByRole("button", { name: "运行流程" }));
     expect(screen.queryByRole("dialog", { name: "审阅整图执行" })).toBeNull();
     await waitFor(() => expect(bridge.startWorkflow).toHaveBeenCalledOnce());
@@ -742,7 +755,8 @@ describe("AI Video Studio", () => {
       const field=screen.getByRole('combobox',{name:'首帧模型'}) as HTMLSelectElement;
       fireEvent.change(field,{target:{value:field.options[1].value}});
       fireEvent.click(screen.getByLabelText('第 2 镜文生图提示词'));
-      expect(screen.getByText('暮色 远景 小船')).toBeVisible();
+      expect(screen.getByText('远景 小船')).toBeVisible();
+      expect(screen.queryByText('暮色 远景 小船')).toBeNull();
       fireEvent.click(single);
       expect(confirm).toHaveBeenCalledWith(expect.stringContaining('2 张首帧，不生成视频。\n分镜编号：1、2'));
       expect(bridge.startWorkflow).not.toHaveBeenCalled();
@@ -757,7 +771,7 @@ describe("AI Video Studio", () => {
       expect(inputs.map(i=>i.storyboardImages)).toEqual([[1,2]]);
       expect(inputs.map(i=>i.approvedNodeIds.length)).toEqual([2]);
       expect(inputs[0].project.graph.nodes.filter(n=>n.capabilityId !== 'timeline.compose').map(n=>n.capabilityId)).toEqual(['storyboard.plan','image.generate','image.generate']);
-      expect(inputs[0].approvedNodeIds.map(id=>inputs[0].project.graph.nodes.find(n=>n.id===id)?.params.prompt)).toEqual(['暮色\n远景\n群山','暮色\n远景\n小船']);
+      expect(inputs[0].approvedNodeIds.map(id=>inputs[0].project.graph.nodes.find(n=>n.id===id)?.params.prompt)).toEqual(['远景\n群山','远景\n小船']);
       expect(confirm).toHaveBeenCalledTimes(2);
       expect(askAi).not.toHaveBeenCalled(); expect(bridge.submitNode).not.toHaveBeenCalled();
     } finally { confirm.mockRestore(); }
@@ -903,6 +917,7 @@ describe("AI Video Studio", () => {
   });
 
   it("does not leave a rejected submission queued or lose its editable prompt", async () => {
+    vi.spyOn(window,'confirm').mockReturnValue(true);
     const bridge = providerBridge();
     vi.mocked(bridge.submitNode).mockRejectedValue(new Error("Prompt exceeds provider limit"));
     const askAi = vi.fn().mockResolvedValue({ text: imagePatchResponse(), configured: true });
@@ -923,6 +938,7 @@ describe("AI Video Studio", () => {
   });
 
   it("runs an approved image node with gpt-image-2 and adds the output to project assets", async () => {
+    const approval=vi.spyOn(window,'confirm').mockReturnValue(true);
     const bridge = providerBridge();
     const askAi = vi.fn().mockResolvedValue({ text: imagePatchResponse(), configured: true });
     render(<VideoStudio askAi={askAi} providerBridge={bridge} />);
@@ -938,6 +954,11 @@ describe("AI Video Studio", () => {
     expect(screen.getByRole("button", { name: "生成" })).toBeDisabled();
     fireEvent.click(screen.getByLabelText("选择节点模型"));
     fireEvent.click(await screen.findByRole("option", { name: /GPT Image 2/ }));
+    approval.mockReturnValueOnce(false);
+    fireEvent.click(screen.getByRole("button", { name: "生成" }));
+    await waitFor(()=>expect(approval).toHaveBeenCalledWith(expect.stringContaining('gpt-image-2')));
+    expect(bridge.submitNode).not.toHaveBeenCalled();
+    await waitFor(()=>expect(screen.getByRole("button",{name:"生成"})).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "生成" }));
 
     await waitFor(() => expect(bridge.submitNode).toHaveBeenCalledWith(expect.objectContaining({
@@ -1038,4 +1059,212 @@ describe("AI Video Studio", () => {
     fireEvent.click(screen.getByRole("button", { name: "待运行主视觉" }));
     expect(await screen.findByRole("button", { name: "生成" })).toBeDisabled();
   });
+
+  it("never sends a filename as a script and only restores a deleted source by explicit choice",async()=>{
+    const name="pacific-rim-gundam.md", direction="按照剧本内容拆分分镜镜头，生成工作流";
+    const bridge=providerBridge();
+    const entry={projectId:"project_current",nodeId:"removed",kind:"deleted" as const,title:"pacific-rim-gundam",
+      sequence:7,createdAt:"2026-12-18T15:35:30Z",changedFields:[],status:"draft"};
+    bridge.loadNodeHistory=vi.fn().mockResolvedValue({entries:[entry],hasMore:false});
+    bridge.getNodeHistoryDetail=vi.fn().mockResolvedValue({...entry,snapshot:{node:{id:"removed",
+      capabilityId:"script.write",params:{prompt:"薄雾中的灯塔",importedFileName:name}},edges:[{id:"unrelated"}]}});
+    const ask=vi.fn().mockResolvedValueOnce(noCharacters).mockResolvedValue(directorReply("灯塔"));
+    render(<VideoStudio askAi={ask} providerBridge={bridge}/>);
+    const input=screen.getByLabelText("Studio prompt");
+    fireEvent.change(input,{target:{value:"《"+name+"》 "+direction}});
+    fireEvent.submit(screen.getByLabelText("Studio planner composer"));
+    expect(await screen.findByText(/找不到.*的正文/)).toBeTruthy();
+    expect(ask).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole("button",{name:"从历史重新载入剧本"}));
+    await screen.findByText(/已载入 pacific-rim-gundam.md/);
+    expect(input).toHaveValue(direction);
+    expect(ask).not.toHaveBeenCalled();
+    fireEvent.submit(screen.getByLabelText("Studio planner composer"));
+    await screen.findByRole("button",{name:"应用方案"});
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(ask.mock.calls[0][0].message).toContain("薄雾中的灯塔");
+    expect(ask.mock.calls[0][0].message).not.toContain("unrelated");
+    expect(bridge.submitNode).not.toHaveBeenCalled();
+  });
+
+  it("resolves a copied chat label to a single current script, never an unrelated attachment",async()=>{
+    const ask=vi.fn().mockResolvedValueOnce(noCharacters).mockResolvedValue(directorReply("海浪"));
+    render(<VideoStudio askAi={ask}/>);
+    fireEvent.change(screen.getByLabelText("上传剧本"),{target:{files:[new File(["山下海浪"],"海岸.md")]}});
+    await screen.findByText(/已载入 海岸.md/);
+    const send=(name:string)=>{
+      fireEvent.change(screen.getByLabelText("Studio prompt"),{target:{value:"《"+name+"》 按照剧本生成分镜"}});
+      fireEvent.submit(screen.getByLabelText("Studio planner composer"));
+    };
+    send("其他.md");
+    await screen.findByText(/文件名与当前附件不匹配/);
+    expect(ask).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText("移除剧本引用"));
+    send("海岸.md");
+    await screen.findByRole("button",{name:"应用方案"});
+    expect(ask).toHaveBeenCalledTimes(2);
+    expect(ask.mock.calls[0][0].message).toContain("山下海浪");
+  });
+
+  it('reviews character evidence from the dropped script before applying the card and creating a portrait draft',async()=>{
+    const source="阿梨敲门，门边挂着旧信箱。";
+    const bridge=providerBridge();
+    let finish!:(run:CanvasWorkflowRun)=>void;
+    let run!:CanvasWorkflowRun;
+    bridge.getWorkflow=vi.fn(async()=>new Promise<CanvasWorkflowRun>(resolve=>finish=resolve));
+    bridge.startWorkflow=vi.fn(async(input:StartCanvasWorkflowInput)=>{
+      run={id:'cast-run',projectId:input.project.id,baseRevision:input.project.headRevision,project:input.project,status:'running',
+        completedNodeIds:[],jobs:{},plan:{executeNodeIds:input.approvedNodeIds,blockers:[],reusedNodeIds:[]}};
+      return run;
+    });
+    const askAi=vi.fn().mockResolvedValue({configured:true,text:JSON.stringify({
+      analysis:'入场',shared:'午后',characters:[{name:'阿梨',description:'邮递员',visual:'红围巾',source:'阿梨敲门'}],
+      shots:[{duration:3,framing:'中景',description:'阿梨抬手敲门',motion:'慢推',analysis:'引出角色',characters:['阿梨'],source:'阿梨敲门'}]
+    })});
+    render(<VideoStudio askAi={askAi} providerBridge={bridge}/>);
+    const form=screen.getByLabelText("Studio planner composer");
+    fireEvent.drop(form,{dataTransfer:{files:[new File([source],"actor.md")]}});
+    await screen.findByText(/已载入 actor.md/);
+    expect(askAi).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("Studio prompt"),{target:{value:"/plan"}});
+    fireEvent.submit(form);
+    const review=within(await screen.findByLabelText("Pending canvas proposal"));
+    expect(review.getByText("邮递员")).toBeVisible();
+    expect(review.getByText("阿梨：红围巾")).toBeVisible();
+    fireEvent.click(review.getByText("原文依据"));
+    expect(review.getByText("阿梨敲门")).toBeVisible();
+    expect(review.queryByText(/查看模型分镜/)).toBeNull();
+    fireEvent.click(review.getByRole("button",{name:"应用角色卡"}));
+    const panel=within(await screen.findByLabelText('角色定妆图任务'));
+    await waitFor(()=>{
+      const project=JSON.parse(localStorage.getItem('jarvis.videoStudio.project.v1')!);
+      const actor=project.graph.nodes.find((n:StudioNode)=>n.capabilityId==='character.design');
+      const portrait=project.graph.nodes.find((n:StudioNode)=>n.params.portraitOf===actor.id);
+      expect(portrait).toMatchObject({status:'draft',approval:'required'});
+      expect(project.graph.edges).toContainEqual(expect.objectContaining({sourceNodeId:actor.id,targetNodeId:portrait.id,targetPortId:'prompt'}));
+    });
+    const select=panel.getByLabelText('角色图片模型') as HTMLSelectElement;
+    fireEvent.change(select,{target:{value:select.options[1].value}});
+    const start=panel.getByRole('button',{name:/生成 1 张定妆图/});
+    const confirm=vi.spyOn(window,'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+    fireEvent.click(start);
+    expect(bridge.startWorkflow).not.toHaveBeenCalled();
+    fireEvent.click(start);
+    await waitFor(()=>expect(bridge.getWorkflow).toHaveBeenCalled());
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(askAi).toHaveBeenCalledOnce();
+    expect(askAi.mock.calls[0][0].message).toContain('禁止编排剧情分镜');
+    expect(run.project.graph.nodes.some(n=>n.capabilityId==='storyboard.plan')).toBe(false);
+    expect(run.plan.executeNodeIds).toHaveLength(1);
+    const next=structuredClone(run);
+    const portrait=next.project.graph.nodes.find(n=>n.params.portraitOf)!;
+    portrait.status='succeeded';portrait.outputAssetIds=['portrait'];
+    next.project.assetIndex.portrait={id:'portrait',kind:'image',name:'阿梨',uri:'https://cdn.example/portrait.png',createdAt:next.project.createdAt,
+      provenance:{source:'generated',nodeId:portrait.id,parentAssetIds:[]}};
+    next.status='succeeded';next.completedNodeIds=[portrait.id];
+    const sheets=await import('../videoStudio/modeling/storyboardImages');
+    const images=vi.spyOn(sheets,'imageSheets').mockResolvedValue({images:['data:image/jpeg;base64,QQ=='],assetIds:['portrait']});
+    finish(next);
+    await waitFor(()=>expect(askAi).toHaveBeenCalledTimes(2));
+    expect(images.mock.calls[0][1][0].asset.id).toBe('portrait');
+    expect(askAi.mock.calls[1][0].imageDataUrls).toEqual(['data:image/jpeg;base64,QQ==']);
+    expect(askAi.mock.calls[1][0].message).toContain('ROLE 01');
+    fireEvent.click(await screen.findByRole('button',{name:'应用方案'}));
+    await waitFor(()=>{
+      const project=JSON.parse(localStorage.getItem('jarvis.videoStudio.project.v1')!);
+      expect(project.graph.nodes.filter((n:StudioNode)=>n.capabilityId==='character.design')).toHaveLength(1);
+      const frame=project.graph.nodes.find((n:StudioNode)=>n.capabilityId==='image.generate'&&n.params.timedShot);
+      expect(project.graph.edges).toContainEqual(expect.objectContaining({sourceNodeId:portrait.id,targetNodeId:frame.id,targetPortId:'reference'}));
+    });
+    expect(bridge.startWorkflow).toHaveBeenCalledOnce();
+    images.mockRestore();confirm.mockRestore();
+  });
+
+  it("uses the right-hand command line to start a conversation and turn a dropped Markdown table into reviewable shots",async()=>{
+    const askAi=vi.fn().mockResolvedValueOnce(noCharacters).mockResolvedValue(directorReply("灯塔"));
+    render(<VideoStudio askAi={askAi}/>);
+    const run=(value:string)=>{
+      fireEvent.change(screen.getByLabelText("Studio prompt"),{target:{value}});
+      fireEvent.submit(screen.getByLabelText("Studio planner composer"));
+    };
+    run("/new");
+    run("/history");
+    expect(screen.getByLabelText("项目对话")).toHaveTextContent("新对话");
+    run("/switch 1");
+    const source="# 《海岸》\n共同设定：夜景\n\n|编号|时长|景别|运镜|画面|镜头分析|\n|---|---|---|---|---|---|\n|1|2秒|近景|上摇|灯塔|起|\n|2|3秒|全景|后拉|海浪|落|\n\n## 音效\n海风";
+    fireEvent.drop(screen.getByLabelText("Studio planner composer"),{dataTransfer:{files:[new File([source],"coast.MARKDOWN")]}});
+    await screen.findByText(/已载入 coast.MARKDOWN.*字/);
+    expect(askAi).not.toHaveBeenCalled();
+    expect(screen.queryByText(/已识别 2 镜/)).toBeNull();
+    run("/plan");
+    await screen.findByText(/用连续的揭示镜头建立悬念/);
+    const apply=await screen.findByRole("button",{name:"应用方案"});
+    expect(screen.getByRole("button",{name:"新对话"})).toBeDisabled();
+    fireEvent.click(apply);
+    await waitFor(()=>{
+      const nodes=JSON.parse(localStorage.getItem("jarvis.videoStudio.project.v1")!).graph.nodes as {capabilityId:string;params:Record<string,unknown>}[];
+      const find=(cap:string)=>nodes.filter(n=>n.capabilityId===cap);
+      expect(find("script.write")).toHaveLength(1);
+      expect(find("script.write")[0].params.prompt).toBe(source);
+      expect(find("storyboard.shot")).toHaveLength(1);
+      expect(find("storyboard.plan")[0].params.prompt).toContain("低空推向塔顶");
+      expect(find("video.generate").length).toBeGreaterThan(0);
+    });
+    expect(askAi).toHaveBeenCalledTimes(2);
+    expect(askAi.mock.calls[0][0].message).toContain("海风");
+  });
+
+  it.each([
+    [{configured:false,error:"供应商不可用"},/供应商不可用/],
+    [directorReply("上一次的剧本"),/引用不在本轮剧本中/],
+    [{configured:true,text:"我会为你规划"},/未返回有效的分镜分析/]
+  ] as const)("keeps the script after invalid inference without using the local timeline (%#)",async(reply,reason)=>{
+    const askAi=vi.fn().mockResolvedValueOnce(noCharacters).mockResolvedValue(reply);
+    render(<VideoStudio askAi={askAi}/>);
+    fireEvent.change(screen.getByLabelText("上传剧本"),{target:{files:[new File(["# 机甲\n0-2秒 亮灯\n3-5秒 展开"],"gaps.md")]}});
+    await screen.findByText(/已载入 gaps.md/);
+    fireEvent.submit(screen.getByLabelText("Studio planner composer"));
+    expect(await screen.findByText(reason)).toBeTruthy();
+    expect(askAi).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("button",{name:"应用方案"})).toBeNull();
+    expect(screen.getByText(/已载入 gaps.md/)).toBeTruthy();
+  });
+});
+
+it.each(['使用libtv的模型','按上次运镜恢复'])('routes a camera timeline and provider follow-up into a reviewable workflow (%s)',async action=>{
+  const bridge=providerBridge();
+  const p=createEmptyVideoProject({id:'test',title:'test',prompt:'test',initialRevisionId:'r',createdAt:'2026-12-18T00:00:00Z'});
+  const connectionId='libtv-cli-'+'a'.repeat(24);
+  if(action==='按上次运镜恢复')p.graph.nodes.push({id:'failed',title:'旧视频',status:'failed',capabilityId:'video.generate',capabilityVersion:'1',
+    inputs:{},params:{prompt:'旧任务'},outputAssetIds:[],position:{x:0,y:0},approval:'approved',
+    providerBinding:{connectionId,modelId:'libtv-video-star-video2.5',operationId:'libtv.video'}});
+  localStorage.setItem('jarvis.videoStudio.project.v1',JSON.stringify(p));
+  const [profile]=await bridge.listProviders();
+  vi.mocked(bridge.listProviders).mockResolvedValue([{...profile,id:connectionId,manifestId:'studio-libtv-cli',name:'LibTV CLI'}]);
+  vi.mocked(bridge.listModels).mockResolvedValue(['libtv-image-lib-image-2.6-a','libtv-video-star-video2.5'].map((remoteId,i)=>({
+    remoteId,connectionId,displayName:remoteId,discoveredAt:p.createdAt,rawMetadata:{},capabilities:[{id:i?'video.generate':'image.generate',verified:true,source:'manifest',operationId:i?'libtv.video':'libtv.image'}]
+  })));
+  const messages=[{id:'a',role:'user' as const,text:'一镜到底，按运镜生成\n#### 1. 起飞（0-2 秒）\n升空\n#### 2. 飞行（2-5 秒）\n掠过山谷'},
+    {id:'b',role:'assistant' as const,text:'| 时间 | 画面 | 运镜 |\n|---|---|---|\n|0–2s|起飞|上摇|\n|2–5s|飞行|低空跟随|'}];
+  if(action==='按上次运镜恢复')messages.push({id:'c',role:'user',text:'使用libtv的模型'});
+  bridge.loadStudioChat=vi.fn().mockResolvedValue({messages,hasMore:false});
+  bridge.appendStudioChat=vi.fn().mockResolvedValue(undefined);
+  bridge.startWorkflow=vi.fn();
+  const ask=vi.fn().mockResolvedValueOnce(noCharacters).mockResolvedValue(directorReply('升空'));
+  render(<VideoStudio providerBridge={bridge} askAi={ask}/>);
+  await waitFor(()=>expect(bridge.listModels).toHaveBeenCalled());
+  if(action==='按上次运镜恢复')fireEvent.click(await screen.findByRole('button',{name:'让模型重新分析上次运镜'}));
+  else{
+    await screen.findByText(/按运镜生成/);
+    fireEvent.change(screen.getByLabelText('Studio prompt'),{target:{value:action}});
+    fireEvent.submit(screen.getByLabelText('Studio planner composer'));
+  }
+  const proposal=within(await screen.findByLabelText('Pending canvas proposal'));
+  expect(proposal.getByLabelText('参考图 1')).toBeVisible();
+  expect(proposal.queryByText('{{图1}}')).toBeNull();
+  expect(proposal.getByText('待生成')).toBeVisible();
+  fireEvent.click(proposal.getByRole('button',{name:'应用方案'}));
+  expect(await screen.findByRole('button',{name:'审阅并运行连续运镜'})).toBeEnabled();
+  expect(screen.queryByRole('button',{name:'自动切分并提交'})).toBeNull();
+  expect(ask).toHaveBeenCalledTimes(2);expect(bridge.startWorkflow).not.toHaveBeenCalled();expect(bridge.submitNode).not.toHaveBeenCalled();
 });

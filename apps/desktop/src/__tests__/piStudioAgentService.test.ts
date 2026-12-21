@@ -198,6 +198,10 @@ describe("Pi Studio process boundary (fake worker, no live inference)", () => {
     const other = { ...project(), id: "project_other" };
     const second = await service.ask({ requestId: "session_b", project: other, request: "会话目录" });
     const restored = await service.ask({ requestId: "session_a_again", project: project(), request: "会话目录" });
+    const fresh = await service.ask({requestId:"session_new",conversationId:"chat_a",project:project(),request:"会话目录"});
+    expect(fresh.text).not.toEqual(first.text);
+    expect(fresh.text).toContain("chat_a");
+    await expect(service.ask({requestId:"session_bad",conversationId:"../invalid",project:project(),request:"会话目录"})).rejects.toMatchObject({code:"PI_REPLY_INVALID"});
     expect(first.text).toEqual(restored.text); expect(first.text).not.toEqual(second.text);
     expect(first.text).not.toContain("project_pi"); expect(second.text).not.toContain("project_other");
   });
@@ -243,6 +247,18 @@ send({type:'result',text:input.prompt.includes('校验')?JSON.stringify(proposal
     const pending = service.ask({ requestId: "same", project: project(), request: "等待取消" });
     await expect(service.ask({ requestId: "same", project: project(), request: "查看节点" })).rejects.toMatchObject({ code: "PI_BUSY" });
     service.cancel("same"); release(); await expect(pending).rejects.toMatchObject({ code: "PI_CANCELLED" });
+  });
+  it("lets a refreshed continuation replace an orphaned planner turn without replacing scoped execution", async () => {
+    const refreshWorker = path.join(directory, "refresh-continuation-worker.mjs");
+    await writeFile(refreshWorker, `let raw='';for await(const chunk of process.stdin)raw+=chunk;const input=JSON.parse(raw);if(input.requestId==='old_refresh'){setInterval(()=>{},1000)}else process.stdout.write(JSON.stringify({type:'result',text:JSON.stringify({kind:'clarification',message:'已恢复剪辑'}),model:{provider:'test',id:'test'},toolCalls:0})+'\\n');`);
+    service = createPiStudioAgentService({ directory, workerPath: refreshWorker, sdkPath: 'fake', nodeExecutable: process.execPath, persistSessions: true, timeoutMs: 3000 });
+    const first = service.ask({ requestId: 'old_refresh', project: project(), request: '剪辑一下' });
+    const firstOutcome = first.then(() => undefined, error => error);
+    await vi.waitFor(() => expect(service.isBusyForTask()).toBe(true));
+    const resumed = await service.ask({ requestId: 'new_refresh', project: project(), request: '继续剪辑' });
+    expect(resumed.text).toContain('已恢复剪辑');
+    await expect(firstOutcome).resolves.toMatchObject({ code: 'PI_CANCELLED' });
+    expect(service.isBusyForTask()).toBe(false);
   });
 });
 
@@ -369,4 +385,38 @@ describe('Three.js render gate',()=>{
     expect((await service.ask({...input,repairThree:true})).text).toContain('BoxGeometry');
     expect(smoke).toHaveBeenCalledTimes(2);
   });
+});
+
+it("sends only the selected full script and direction to an isolated storyboard turn",async()=>{
+  const workerPath=path.join(directory,"storyboard.mjs");
+  await writeFile(workerPath,`let raw="";for await (const c of process.stdin)raw+=c;
+    const i=JSON.parse(raw);
+    const text=JSON.stringify({system:i.systemPrompt,prompt:JSON.parse(i.prompt),tools:i.systemTools,session:i.sessionDirectory,nodes:i.project.graph.nodes});
+    process.stdout.write(JSON.stringify({type:"result",text,model:i.model,engine:i.engine,toolCalls:0})+"\\n");`);
+  service=createPiStudioAgentService({directory,workerPath,sdkPath:"fake",nodeExecutable:process.execPath,persistSessions:true});
+  const p=project(), source="天亮\n"+"雨".repeat(21000)+"天黑";
+  for(const id of ["old","current"])p.graph.nodes.push({id,title:id,capabilityId:"script.write",capabilityVersion:"1",inputs:{},
+    params:{prompt:id==="current"?source:"不应出现在请求中"},status:"draft",approval:"required",outputAssetIds:[],position:{x:0,y:0}});
+  const reply=await service.ask({project:p,requestId:"story",engine:"codex",model:{provider:"test",id:"test"},request:"规划",
+    selectedNodeId:"current",storyboardAnalysis:{direction:"按叙事重构"},conversation:[{role:"user",text:"过期消息"}]});
+  expect(JSON.parse(reply.text)).toEqual({system:expect.stringContaining("叙事转折"),prompt:{创作要求:"按叙事重构",剧本原文:source},tools:[],nodes:[]});
+});
+
+it("rejects detached document labels before reaching the model",async()=>{
+  await expect(service.ask({project:project(),requestId:"missing_script",engine:"codex",
+    model:{provider:"test",id:"test"},request:"《pacific-rim-gundam.md》 按照剧本内容拆分分镜镜头，生成工作流",
+    storyboardAnalysis:{direction:"拆分镜头"}})).rejects.toMatchObject({code:"SCRIPT_NOT_ATTACHED"});
+});
+
+it('shares a concurrent Studio catalog read and refreshes again after settlement',async()=>{
+  const {createStudioAgentService}=await import('../agent/agentService');
+  const getGptConnections=vi.fn().mockResolvedValue([]);
+  const studio=createStudioAgentService({directory,workerPath:path.join(directory,'worker.mjs'),sdkPath:'fake',nodeExecutable:process.execPath,getGptConnections});
+  try{
+    const statuses=await Promise.all(Array.from({length:5},()=>studio.status()));
+    expect(statuses.every(s=>s.available && s.models.length===1)).toBe(true);
+    expect(getGptConnections).toHaveBeenCalledTimes(1);
+    await studio.status();
+    expect(getGptConnections).toHaveBeenCalledTimes(2);
+  }finally{studio.dispose();}
 });

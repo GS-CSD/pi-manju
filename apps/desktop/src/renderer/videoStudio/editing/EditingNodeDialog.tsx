@@ -7,10 +7,11 @@ import { StudioTimeline, timelineDuration } from "./StudioTimeline";
 import { StudioSourceMonitor } from "./StudioSourceMonitor";
 import { StudioPanelResize } from "../StudioPanelResize";
 import { connectMediaToEditing, editingInputs, pendingEditingAssets } from "./editingNode";
-import { exportTimelineMp4, validateBrowserExport } from "./exportTimelineMp4";
+import { describeQuality, frameReport, exportTimelineMp4, validateBrowserExport } from "./exportTimelineMp4";
 import "./editingNode.css";
 
-export function EditingNodeDialog({ project, node, disabled, initialSourceAssetId, timelineHeight, onTimelineHeightChange, onClose, onConnect, onEdit, onExport, evidencePanel, agentAction }: {
+export function EditingNodeDialog({ autoExport, project, node, disabled, initialSourceAssetId, timelineHeight, onTimelineHeightChange, onClose, onConnect, onEdit, onExport, evidencePanel, agentAction }: {
+  autoExport?: { revision: string; consume():void };
   project: VideoProject; node: StudioNode; disabled: boolean; initialSourceAssetId?: string;
   timelineHeight: number; onTimelineHeightChange(value: number): void; onClose(): void;
   onConnect(operations: ProjectOperation[]): void;
@@ -39,6 +40,29 @@ export function EditingNodeDialog({ project, node, disabled, initialSourceAssetI
     .sort((left, right) => left.shot!.sequence - right.shot!.sequence || left.node.id.localeCompare(right.node.id));
   const continuityErrors = validateShotContinuity(project);
   const canExport = (() => { try { validateBrowserExport(project); return true; } catch { return false; } })();
+  async function runExport() {
+    if (abort.current || locked || !canExport) return;
+    const controller = new AbortController(); abort.current = controller; setExporting(true); setError(""); setStatus("");
+    try {
+      const blob = await exportTimelineMp4(project, controller.signal, message => setStatus(message));
+      controller.signal.throwIfAborted(); await onExport(blob, project, controller.signal);
+      if (!controller.signal.aborted) setStatus("成片已回填剪辑节点，并开始下载 MP4。"+describeQuality(frameReport(blob)));
+    } catch (cause) { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "导出失败。"); }
+    finally { abort.current = undefined; if (!controller.signal.aborted) setExporting(false); }
+  }
+  useEffect(()=>{
+    if(!autoExport)return;
+    const start=window.setTimeout(()=>{
+      autoExport.consume();
+      if(autoExport.revision!==project.headRevision || locked || !canExport){
+        try{validateBrowserExport(project);setError("项目版本或任务状态已变化，未启动导出。");}
+        catch(cause){setError(cause instanceof Error?cause.message:"请检查时间线。");}
+        return;
+      }
+      void runExport();
+    },0);
+    return ()=>window.clearTimeout(start);
+  },[autoExport,project,locked,canExport]);
   return <StudioNodeDialog label="节点剪辑工作台" closeLabel="关闭剪辑页面" className="studio-editing-dialog filmcraft-editor" closeDisabled={exporting}
     onClose={onClose}>
     <header className="editing-node-heading"><div><strong><Film size={20} />{node.title || "剪辑"}</strong><span>{inputs.length} 个输入节点 · {project.timeline.clips.length} 个片段 · {timelineDuration(project).toFixed(2)} 秒</span></div>
@@ -46,16 +70,7 @@ export function EditingNodeDialog({ project, node, disabled, initialSourceAssetI
         <button type="button" disabled={locked || !pending.length} onClick={() => {
           setTab("program"); setBatchRequest({ id: crypto.randomUUID(), projectId: project.id, nodeId: node.id, assetIds: pending.map(asset => asset.id) });
         }}><ListVideo size={15} />{batchRequest ? "读取素材时长…" : `一键编排${pending.length ? ` ${pending.length} 个素材` : ""}`}</button>
-        <button className="editing-export-action" type="button" disabled={locked || !canExport} onClick={async () => {
-          if (abort.current) return;
-          const controller = new AbortController(); abort.current = controller; setExporting(true); setError(""); setStatus("");
-          try {
-            const blob = await exportTimelineMp4(project, controller.signal, message => setStatus(message));
-            controller.signal.throwIfAborted(); await onExport(blob, project, controller.signal);
-            if (!controller.signal.aborted) setStatus("成片已保存到剪辑节点，并开始下载 MP4。");
-          } catch (cause) { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "导出失败。"); }
-          finally { abort.current = undefined; if (!controller.signal.aborted) setExporting(false); }
-        }}><Download size={15} />导出成片 MP4</button>
+        <button className="editing-export-action" type="button" disabled={locked || !canExport} onClick={runExport}><Download size={15} />导出成片 MP4</button>
         {exporting && <button type="button" onClick={() => { abort.current?.abort(); setExporting(false); setStatus("已取消导出。"); }}>取消导出</button>}
       </div>
     </header>

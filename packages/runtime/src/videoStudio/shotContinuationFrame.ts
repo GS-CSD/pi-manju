@@ -1,10 +1,10 @@
-import {readTimedShot, assertTimedShotCurrent, storyboardSource, storyboardTable} from './timedShots';
+import {isDecodedTail,readTimedShot, assertTimedShotCurrent, storyboardSource, storyboardTable} from './timedShots';
 import {uploadedModelFrame} from './storyboardModeling';
 import type {StudioAsset,StudioNode,VideoProject} from './model';
 
 export type ShotStart =
   | {kind:'upload'; asset:StudioAsset; previous?:StudioNode}
-  | {kind:'tail'; previous:StudioNode; seconds:number};
+  | {kind:'tail'; previous:StudioNode};
 
 /** Logical dependency only. A physical video → board edge forms a cycle on a
  * sheet whose text is an input of every video. Never use graph insertion order. */
@@ -34,7 +34,7 @@ export function shotStart(project:VideoProject,node:StudioNode):ShotStart|undefi
     (shot.part===1 ? prior.sequence!==shot.sequence-1 : prior.sequence!==shot.sequence || prior.part!==shot.part-1))
     throw Error('尾帧接续顺序或时间已变化，请重新同步分镜。');
   if(upload)return {kind:'upload',asset:upload,previous:previous[0]};
-  return {kind:'tail',previous:previous[0],seconds:prior.duration};
+  return {kind:'tail',previous:previous[0]};
 }
 
 export function previousSegmentVideo(project:VideoProject,previous:StudioNode) {
@@ -53,7 +53,7 @@ export function resolvedShotStart(project:VideoProject,node:StudioNode,start:Sho
   const asset=typeof id==='string'?project.assetIndex[id]:undefined;
   if(asset?.kind!=='image' || !asset.uri || asset.provenance.source!=='derived' ||
      asset.provenance.parentAssetIds.length!==1 || asset.provenance.parentAssetIds[0]!==source.id ||
-     asset.provenance.nodeId!==start.previous.id || asset.provenance.params?.outSeconds!==start.seconds)
+     asset.provenance.nodeId!==start.previous.id || !isDecodedTail(asset,source))
     throw Error('请从分镜表或运行流程接续上段尾帧，未使用旧首帧。');
   return asset;
 }

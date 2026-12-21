@@ -1,6 +1,6 @@
 import {Image as Picture} from 'lucide-react';
 import {NodeImagePreview} from '../NodeImagePreview';
-import {frameForRow, type StoryboardFrames} from './storyboardFrames';
+import {tailFrameLabel,frameForRow, type StoryboardFrames} from './storyboardFrames';
 import { useMemo } from 'react';
 import { storyboardTable, type ShotTable } from '@jarvis/runtime/videoStudio/browser';
 import './storyboardCard.css';
@@ -33,7 +33,7 @@ export function StoryboardCard({ frames, text, generated, status, awaitingResult
     <div className="board-scroll nodrag nowheel nopan" tabIndex={0} role="region" aria-label="查看分镜行">
       <table aria-label="分镜表">
         <colgroup><col/><col/><col/><col/><col/><col/><col/></colgroup>
-        <thead><tr>{['编号','时长','景别','运镜','描述','画面','镜头分析'].map(name => <th scope="col" key={name}>{name}</th>)}</tr></thead>
+        <thead><tr>{['编号','时长','景别','运镜','镜头描述','画面','镜头分析'].map(name => <th scope="col" key={name}>{name}</th>)}</tr></thead>
         <tbody>{table?.rows.map((row, index) => {
           const start = elapsed / 1000;
           elapsed += Math.round(row.duration * 1000);
@@ -44,9 +44,9 @@ export function StoryboardCard({ frames, text, generated, status, awaitingResult
               <span className="board-time" aria-hidden="true"><i style={{left:(start*100000/total)+'%',width:(row.duration*100000/total)+'%'}}/></span></td>
             <td data-field="framing"><div title={row.framing}>{row.framing || '—'}</div></td>
             <td><div title={row.motion}>{row.motion || '—'}</div></td>
-            <td data-field="description"><div title={row.description}>{row.description||'—'}</div></td>
+            <td data-field="description"><div title={row.description}>{row.description||'—'}</div>{row.action&&<small title={row.action}>动作与对白 · {row.action}</small>}</td>
             <td className="board-visual">
-              {frame.asset?.provenance.source==='derived' && <small>上段尾帧</small>}
+              {frame.asset?.provenance.source==='derived' && <small title={tailFrameLabel(frame.asset)}>{tailFrameLabel(frame.asset)}</small>}
               {frame.asset?.provenance.source==='upload' && <small>建模参考图</small>}
               {frame.asset ? <NodeImagePreview compact key={frame.asset.id+frame.asset.uri} uri={frame.asset.uri} title={`画布第 ${index+1} 镜首帧`}/>
                 : <span className="board-pending"><Picture size={16}/>{frame.issue}</span>}

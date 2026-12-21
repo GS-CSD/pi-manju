@@ -1,3 +1,5 @@
+import {createLiblibSigner} from './liblibSigning';
+import {LiblibInputError} from '@jarvis/runtime/videoStudio/providerHub';
 import {decodeOutput} from './media/mediaCodec';
 import {extractShotTail} from './media/shotTail';
 import {acceptsShotFrame,shotStart} from '@jarvis/runtime/videoStudio/browser';
@@ -5,7 +7,7 @@ import {codexImagePrefix,codexImageProvider} from '@jarvis/runtime/videoStudio/b
 import {ProjectDeletionError} from './projects/projectDeletion';
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, open, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
-import { constants } from "node:fs";
+import { constants, type BigIntStats } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -44,9 +46,12 @@ export type VideoStudioJobStore = {
 };
 
 export type VideoStudioExecutionServiceDependencies = {
+  recoverLibTV?:import('@jarvis/runtime/videoStudio/jobs').VideoStudioJobRunnerDependencies['recoverLibTV'];
+  libtv?:import('@jarvis/runtime/videoStudio/jobs').VideoStudioJobRunnerDependencies['libtv'];
   codexImage?:import('@jarvis/runtime/videoStudio/jobs').VideoStudioJobRunnerDependencies['codexImage'];
   cacheVideo?(projectId:string,uri:string):Promise<string>;
   prepareVideoReferences?(variables: import('@jarvis/runtime/videoStudio/browser').JsonObject, adapter?: string): Promise<import('@jarvis/runtime/videoStudio/browser').JsonObject>;
+  prepareLiblibImages?(variables:import('@jarvis/runtime/videoStudio/browser').JsonObject):Promise<import('@jarvis/runtime/videoStudio/browser').JsonObject>;
   prepareJimengImages?(variables: import('@jarvis/runtime/videoStudio/browser').JsonObject): Promise<import('@jarvis/runtime/videoStudio/browser').JsonObject>;
   prepareCodeVideoInputs?(variables: import('@jarvis/runtime/videoStudio/browser').JsonObject): Promise<import('@jarvis/runtime/videoStudio/browser').JsonObject>;
   fetchImpl: typeof fetch;
@@ -77,6 +82,7 @@ export type VideoStudioExecutionService = Omit<CanvasWorkflowService, "isProject
   validateNodeForExecution(project: VideoProject, nodeId: string): Promise<void>;
   submitNode(project: VideoProject, nodeId: string, acknowledgedUnknownJobId?: string, background?: boolean): Promise<VideoStudioJob>;
   pollJob(jobId: string): Promise<VideoStudioJob>;
+  recoverLibTVJob(jobId:string,project:VideoProject,nodeId:string):Promise<VideoStudioJob>;
   resumeNode(jobId: string, project: VideoProject, nodeId: string): Promise<VideoStudioJob>;
   cancelJob(jobId: string): Promise<VideoStudioJob>;
   getJob(jobId: string): Promise<VideoStudioJob | undefined>;
@@ -136,19 +142,46 @@ export function createMemoryVideoStudioJobStore(initial: VideoStudioJob[] = []):
 }
 
 export function createJsonVideoStudioJobStore(directory: string): VideoStudioJobStore {
-  async function records() {
+  // Keep only small terminal records. Every scan still enumerates the directory
+  // and checks each identity. Active jobs and destructive operations use disk.
+  const history = new Map<string, { stat: BigIntStats; job: VideoStudioJob }>();
+  function unchanged(a: BigIntStats, b: BigIntStats) {
+    return a.dev === b.dev && a.ino === b.ino && a.size === b.size &&
+      a.ctimeNs === b.ctimeNs && a.mtimeNs === b.mtimeNs;
+  }
+  async function records(useHistory = false) {
     let names: string[];
     try { if (!(await lstat(directory)).isDirectory()) throw new Error("执行日志目录不安全。"); names = await readdir(directory); } catch (error) { if (isMissing(error)) return []; throw error; }
     const result: { file: string; job: VideoStudioJob }[] = [];
-    for (const name of names.filter(name => /^[A-Za-z0-9][A-Za-z0-9._-]*\.json(?:\.bak)?$/.test(name))) {
+    const files = names.filter(name => /^[A-Za-z0-9][A-Za-z0-9._-]*\.json(?:\.bak)?$/.test(name));
+    if (useHistory && history.size) {
+      const present = new Set(files);
+      for (const name of history.keys()) if (!present.has(name)) history.delete(name);
+    }
+    async function readRecord(name: string) {
       const file = path.join(directory, name);
+      const cached = useHistory && history.get(name);
+      if (cached) {
+        const current = await lstat(file, { bigint: true });
+        if (!current.isFile()) throw new Error("执行日志不是普通文件。");
+        if (unchanged(cached.stat, current)) return { file, job: cloneJob(cached.job) };
+        history.delete(name);
+      }
       const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
       try {
-        if (!(await handle.stat()).isFile()) throw new Error("执行日志不是普通文件。");
+        const stat = await handle.stat({ bigint: true });
+        if (!stat.isFile()) throw new Error("执行日志不是普通文件。");
         const job = parseVideoStudioJob(JSON.parse(await handle.readFile("utf8")));
         if (name !== `${safeId(job.id)}.json` && name !== `${safeId(job.id)}.json.bak`) throw new Error("执行日志身份不匹配。");
-        result.push({ file, job });
+        if (useHistory && history.size < 512 && stat.size <= 32768 && ["succeeded", "cancelled", "failed"].includes(job.status)) {
+          history.set(name, { stat, job: cloneJob(job) });
+        }
+        return { file, job };
       } finally { await handle.close(); }
+    }
+    // Keep the original order and cap open handles, including on large projects.
+    for (let i = 0; i < files.length; i += 8) {
+      result.push(...await Promise.all(files.slice(i, i + 8).map(readRecord)));
     }
     return result;
   }
@@ -157,10 +190,13 @@ export function createJsonVideoStudioJobStore(directory: string): VideoStudioJob
       safeId(projectId);
       const selected = (await records()).filter(record => record.job.projectId === projectId);
       if (selected.some(({ job }) => !["succeeded", "failed", "cancelled"].includes(job.status))) throw new Error("项目仍有未结束的任务。");
-      for (const { file } of selected) await rm(file);
+      for (const { file } of selected) {
+        await rm(file);
+        history.delete(path.basename(file));
+      }
     },
     async list() {
-      return (await records()).map(record => record.job);
+      return (await records(true)).map(record => record.job);
     },
     async load(jobId) {
       const filePath = path.join(directory, `${safeId(jobId)}.json`);
@@ -175,6 +211,7 @@ export function createJsonVideoStudioJobStore(directory: string): VideoStudioJob
       const parsed = parseVideoStudioJob(job);
       const filePath = path.join(directory, `${parsed.id}.json`);
       await atomicWrite(filePath, `${JSON.stringify(parsed, null, 2)}\n`);
+      history.delete(path.basename(filePath));
     }
   };
 }
@@ -321,15 +358,20 @@ export function createVideoStudioExecutionService(
     });
     return result;
   };
+  const signJimeng=createJimengSigner(dependencies.secrets);
+  const signLiblib=createLiblibSigner(dependencies.secrets);
   const runner = createVideoStudioJobRunner({
     cacheVideo:dependencies.cacheVideo,
+    libtv:dependencies.libtv,
+    recoverLibTV:dependencies.recoverLibTV,
     codexImage:dependencies.codexImage,
     fetchImpl: dependencies.fetchImpl,
-    signRequest: createJimengSigner(dependencies.secrets),
+    signRequest: input=>input.operation.responseAdapter==='liblib-media'?signLiblib(input):signJimeng(input),
     async prepareInputVariables(variables, operation) {
+      if(operation.requestAdapter?.startsWith('libtv-'))return variables;
       const contentParams = variables.params;
       if (operation.capability === "image.generate" && contentParams && typeof contentParams === "object" && !Array.isArray(contentParams)
-        && contentParams.endingFrameAssetId && !['seedream-image','jimeng-image','kling-image','vidu-image'].includes(operation.requestAdapter ?? '')) throw new Error("尾帧衔接的参考图需要支持图片输入的适配器；当前支持 Seedream、可灵、Vidu 与即梦官方图片接口，未提交，不能忽略尾帧只用文字生成。");
+        && contentParams.endingFrameAssetId && !['liblib-image','seedream-image','jimeng-image','kling-image','vidu-image'].includes(operation.requestAdapter ?? '')) throw new Error("尾帧衔接的参考图需要支持图片输入的适配器；当前支持 LiblibAI、Seedream、可灵、Vidu 与即梦官方图片接口，未提交，不能忽略尾帧只用文字生成。");
       const raw = variables.inputs;
       const videoInput = raw && typeof raw === "object" && !Array.isArray(raw) && Object.values(raw).some(values => (Array.isArray(values) ? values : [values]).some(asset => asset && typeof asset === "object" && !Array.isArray(asset) && asset.kind === "video"));
       const params = variables.params;
@@ -342,6 +384,8 @@ export function createVideoStudioExecutionService(
         if (localImage) throw new Error('代码视频的参考图片尚未转换为模型可访问地址，未提交；请重新选择本地图片或提供可访问的图片链接。');
         return prepared;
       }
+      if(operation.responseAdapter==='liblib-media')
+        return dependencies.prepareLiblibImages ? dependencies.prepareLiblibImages(variables) : variables;
       if (operation.capability === 'video.generate' && dependencies.prepareVideoReferences) return dependencies.prepareVideoReferences(variables, operation.requestAdapter);
       if (operation.requestAdapter === 'jimeng-image' && dependencies.prepareJimengImages) return dependencies.prepareJimengImages(variables);
       if (operation.id!=="codex.image" && !acceptsShotFrame(operation.requestAdapter) &&
@@ -454,7 +498,7 @@ export function createVideoStudioExecutionService(
           }
         })();
         dispatched = true;
-        return await (background && ["image.generate", "image.edit"].includes(node.capabilityId)
+        return await (background && (["image.generate", "image.edit"].includes(node.capabilityId)||node.providerBinding?.operationId==="libtv.video")
           ? Promise.race([completion, receipt]) : completion);
       } finally { if (!dispatched) pendingNodes.delete(key); }
     },
@@ -468,6 +512,19 @@ export function createVideoStudioExecutionService(
       });
     },
 
+    recoverLibTVJob(jobId,projectInput,nodeId) {
+      const id=safeId(jobId);
+      return enqueueJob(id,async()=>{
+        await workflow.ready();
+        const project=parseVideoProject(projectInput),node=nodeFromProject(project,safeId(nodeId));
+        if(workflow.isProjectActive(project.id)||pendingNodes.has(JSON.stringify([project.id,node.id])))
+          throw Error("Project task still active");
+        const job=await requiredJob(dependencies.jobs,id);
+        if(job.projectId!==project.id||job.nodeId!==node.id||node.jobId!==job.id)throw Error("Mismatched job");
+        const provider=providerForJob(await dependencies.providerStore.load(),job);
+        return runner.resume(job,project,node,provider,{recoverLibTVOnly:true});
+      });
+    },
     resumeNode(jobId, projectInput, nodeId) {
       const id = safeId(jobId);
       return enqueueJob(id, async () => {
@@ -524,7 +581,7 @@ export function createVideoStudioExecutionService(
   const batches=new WeakMap<VideoProject,ReturnType<typeof readBatch>>();
   workflow = createCanvasWorkflowService({ execution,
     scheduling:dependencies.maxPerConnection===undefined ? undefined : {maxPerConnection:dependencies.maxPerConnection},
-    extractTail:(projectId,source,seconds,signal)=>extractShotTail(dependencies.outputDirectory,projectId,source,seconds,signal),
+    extractTail:(projectId,source,signal)=>extractShotTail(dependencies.outputDirectory,projectId,source,signal),
     store: dependencies.workflows, loadJob: id => dependencies.jobs.load(id), async validateNode(project, nodeId) {
       let batch=batches.get(project);
       if(!batch){batch=readBatch(project);batches.set(project,batch);}
@@ -539,7 +596,11 @@ export function createVideoStudioExecutionService(
       if (previous && !["succeeded", "failed", "cancelled"].includes(previous.status)) throw new Error(`Agent ${nodeId} 存在未结束或结果未知的任务。`);
       assertProductionNodeAllowed(project,nodeId);
       const adapter=validateVideoStudioNodeProvider(node,providerForNode(catalog,node)).operation.requestAdapter;
-      if (shotStart(project,node) && !acceptsShotFrame(adapter))
+      const start=shotStart(project,node);
+      if(adapter==='liblib-video' && start && !dependencies.prepareLiblibImages &&
+         (start.kind==='tail'||!start.asset.uri.startsWith('https://')))
+        throw new LiblibInputError('LiblibAI 接续本地尾帧需要先配置公网签名地址，或关闭自动接续并使用公网首帧。未提交本批任务。');
+      if (start && !acceptsShotFrame(adapter))
         throw Error('该模型无法直接接收本地尾帧，请改用逐镜首帧或支持本地图片的视频模型。');
     } });
   autonomy = createAutonomousNodeService({

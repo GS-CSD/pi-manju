@@ -1,4 +1,5 @@
 import http from "node:http";
+import {handleTimelineExport} from "../src/canvas/editing/offlineTimeline.ts";
 import fs from "node:fs/promises";
 import { existsSync } from "node:fs";
 import path from "node:path";
@@ -3936,6 +3937,10 @@ function handleRequest(request, response, expectedHost) {
   }
 
   const modelDiscoveryPath = "/api/jarvis/discover-models";
+  if (request.url === "/api/jarvis/studio-timeline/export") {
+    void handleTimelineExport(request,response,expectedHost);
+    return;
+  }
   if ((request.url ?? "").startsWith("/api/jarvis/studio-media/")) {
     if(request.method==="POST") void storeBrowserPlayback(request,response,path.join(dataDirectory,"outputs"),expectedHost);
     else void serveStudioLocalMedia(request, response, path.join(dataDirectory, "outputs"));

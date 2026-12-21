@@ -1,4 +1,4 @@
-import {setTimeout as delay} from 'node:timers/promises';
+import {createTurnRecovery} from './turnRecovery.mjs';
 import {startCodex} from './client.mjs';
 import {randomBytes} from 'node:crypto';
 import {mkdtemp, rm, realpath, readFile, stat} from 'node:fs/promises';
@@ -10,31 +10,41 @@ import {createPinnedProviderFetch} from '../../pinned-provider-fetch.mjs';
 import {createResponsesAnthropicHandler} from './vendor/responses-anthropic.mjs';
 import {createResponsesChatHandler} from './vendor/responses-chat.mjs';
 
-const readTools=new Set(['studio_capabilities','studio_3d_capabilities','studio_skill_get','studio_node_get']);
-const beforeConnect=new Set(['EAI_AGAIN','ECONNREFUSED','ENETUNREACH','EHOSTUNREACH']);
-function retryDelay(response){
+const beforeConnect=new Set(['EAI_AGAIN','ECONNREFUSED','ENETUNREACH','EHOSTUNREACH',
+  'STUDIO_DNS_TIMEOUT','STUDIO_CONNECT_TIMEOUT','STUDIO_CONNECT_FAILED']);
+function networkFailure(error){
+  // Only inspect bounded, structured causes. Never forward raw provider details.
+  for(let i=0;i<3 && error && typeof error==='object';i++,error=error.cause){
+    const code=error.code;
+    if(typeof code!=='string')continue;
+    if(['ENOTFOUND','EAI_AGAIN','STUDIO_DNS_TIMEOUT'].includes(code))return 'CODEX_DNS_FAILED';
+    if(beforeConnect.has(code))return 'CODEX_CONNECT_FAILED';
+    if(/^(?:ERR_TLS_|ERR_SSL_|CERT_|DEPTH_ZERO_|UNABLE_TO_|SELF_SIGNED_)/.test(code))return 'CODEX_TLS_FAILED';
+    if(['ECONNRESET','EPIPE','ETIMEDOUT','ABORT_ERR'].includes(code))break;
+  }
+  return 'CODEX_NETWORK_FAILED';
+}
+function retryAfter(response){
   const value=response.headers.get('retry-after');
-  if(value===null)return 750;
+  if(!value)return;
   const ms=/^\d+$/.test(value)?Number(value)*1000:Date.parse(value)-Date.now();
-  return Number.isFinite(ms)&&ms<=2000?Math.max(0,ms):undefined;
+  if(Number.isFinite(ms))return Math.max(0,ms);
 }
 
 const failure = () => Error('CODEX_PROVIDER_ERROR');
 
 // The loopback route belongs to one invocation. Codex receives only the short-lived
 // loopback credential. The provider key never enters its environment or config.
-export async function runStudioCodex({model, connection, officialAccount, imageOnly=false, tools, instructions, prompt, images, effort, onTool, onModelRequest, startClient = startCodex, fetchImpl = createPinnedProviderFetch()}) {
+export async function runStudioCodex({model, connection, officialAccount, imageOnly=false, tools, instructions, prompt, images, effort, onTool, onModelRequest, outputSchema, onReconnect=()=>{}, signal, recoveryOptions, startClient = startCodex, fetchImpl = createPinnedProviderFetch({connectTimeoutMs:8000})}) {
   if (imageOnly && (!officialAccount?.getGrant || officialAccount.officialHome || connection || tools.length ||
       images.length>1 || images.some(url=>typeof url!=='string'||url.length>12_000_000||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(url)))) throw failure();
   if (officialAccount && onModelRequest) throw Error('AGENT_ENGINE_UNSUPPORTED');
   const allowed = new Map(tools.map(tool => [tool.name, tool]));
-  // Diagnostics are scoped to one turn. Never retain raw messages or URLs.
-  let relayCode;
-  const report=code=>{relayCode??=code;};
-  // Retry only the next model request, never a turn, tool or budgeted scene.
-  let readCompleted=false, readOnly=true;
-  const canRecover=()=>readCompleted && readOnly && !onModelRequest;
-  const relay = officialAccount ? undefined : createRelay(model, connection, allowed, fetchImpl, onModelRequest, report, canRecover);
+  const lifecycle=new AbortController();
+  const recovery=createTurnRecovery({...recoveryOptions,onReconnect,enabled:!imageOnly && !onModelRequest,
+    signal:signal?AbortSignal.any([lifecycle.signal,signal]):lifecycle.signal});
+  const toolReceipts=new Map();
+  const relay = officialAccount ? undefined : createRelay(model, connection, allowed, fetchImpl, onModelRequest, recovery.reportForRequest, Boolean(outputSchema));
   const server = relay?.server;
   const directory = await mkdtemp(path.join(tmpdir(),'studio-codex-'));
   let client;
@@ -48,16 +58,17 @@ export async function runStudioCodex({model, connection, officialAccount, imageO
     if(server){
       await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
       Object.assign(config,{'model_providers.studio.name':'Studio','model_providers.studio.base_url':'http://127.0.0.1:'+server.address().port+'/v1',
-        'model_providers.studio.wire_api':'responses','model_providers.studio.env_key':'STUDIO_ROUTE_TOKEN',
-        'model_providers.studio.request_max_retries':0,'model_providers.studio.stream_max_retries':0});
+        'model_providers.studio.wire_api':'responses','model_providers.studio.env_key':'STUDIO_ROUTE_TOKEN'});
+      // Budgeted task RPCs require a fresh host reservation per inference.
+      if(onModelRequest)Object.assign(config,{'model_providers.studio.request_max_retries':0,'model_providers.studio.stream_max_retries':0});
     }
     if(imageOnly)config['features.image_generation']=true;
     let imageItem, duplicate=false;
     let grant;
-    let threadId, answer='', finish, stop;
+    let threadId, finish, stop;
     const done=new Promise((resolve,reject)=>{finish=resolve;stop=reject;});
     done.catch(()=>{});
-    client=startClient(directory,{config,env:relay?{STUDIO_ROUTE_TOKEN:relay.token}:officialAccount.officialHome?{CODEX_HOME:officialAccount.officialHome}:{},onExit:()=>stop(failure()),
+    client=startClient(directory,{config,env:relay?{STUDIO_ROUTE_TOKEN:relay.token}:officialAccount.officialHome?{CODEX_HOME:officialAccount.officialHome}:{},onExit:()=>{lifecycle.abort(failure());stop(failure());},
       onRequest:async msg=>{
         if(msg.method==='account/chatgptAuthTokens/refresh' && grant && officialAccount?.getGrant){
           if(msg.params?.previousAccountId!==grant.chatgptAccountId)throw failure();
@@ -67,33 +78,35 @@ export async function runStudioCodex({model, connection, officialAccount, imageO
         }
         const p=msg.params, tool=allowed.get(p?.tool);
         if(msg.method!=='item/tool/call' || !threadId || p.threadId!==threadId || !tool) throw failure();
-        if(!readTools.has(tool.name))readOnly=false;
-        onTool(tool.name);
-        try {
+        if(!recovery.accepts(p.turnId))throw failure();
+        // Studio tools take a flat record of strings. A recovered turn can
+        // repeat a call under a new callId. Return its original receipt.
+        const key=JSON.stringify([p.tool,Object.entries(p.arguments??{}).sort(([a],[b])=>a.localeCompare(b))]);
+        if(recovery.resuming && toolReceipts.has(key))return toolReceipts.get(key);
+        recovery.toolStarted(p.callId);
+        const resultPromise=(async()=>{
+          onTool(tool.name);
           const result=await tool.execute(p.callId,p.arguments);
-          if(!result.isError)readCompleted=true;
           return {success:!result.isError,contentItems:result.content.map(part=>{
             if(part.type==='text')return {type:'inputText',text:part.text};
             if(part.type==='image' && ['image/png','image/jpeg'].includes(part.mimeType) && typeof part.data==='string')return {type:'inputImage',imageUrl:`data:${part.mimeType};base64,${part.data}`};
             throw failure();
           })};
-        } catch {return {success:false,contentItems:[{type:'inputText',text:'Studio 工具调用失败'}]};}
+        })().catch(()=>({success:false,contentItems:[{type:'inputText',text:'Studio 工具调用失败'}]}))
+          .finally(()=>recovery.toolFinished(p.callId));
+        if(!onModelRequest)toolReceipts.set(key,resultPromise);
+        return resultPromise;
       },
       onEvent:msg=>{
         if(!threadId || msg.params?.threadId!==threadId)return;
-        if(imageOnly && msg.method==='item/completed' && msg.params.item.type==='imageGeneration'){
+        if(!imageOnly)return recovery.event(msg);
+        if(msg.method==='item/completed' && msg.params.item.type==='imageGeneration'){
           if(imageItem && imageItem.id!==msg.params.item.id)duplicate=true;
           imageItem=msg.params.item;
         }
-        if(msg.method==='item/completed' && msg.params.item.type==='agentMessage')answer=msg.params.item.text;
         if(msg.method==='turn/completed'){
-          if(imageOnly){
-            if(msg.params.turn.status!=='completed')stop(failure());
-            else finish(!duplicate && imageItem?.status==='completed' && !imageItem.failure ? imageItem : null);
-            return;
-          }
-          if(msg.params.turn.status==='completed' && answer.trim() && Buffer.byteLength(answer)<=1024*1024)finish(answer);
-          else stop(Error(relayCode ?? (msg.params.turn.status==='completed'?'CODEX_INCOMPLETE':'CODEX_PROVIDER_ERROR')));
+          if(msg.params.turn.status!=='completed')stop(failure());
+          else finish(!duplicate && imageItem?.status==='completed' && !imageItem.failure ? imageItem : null);
         }
       }});
     await client.initialize();
@@ -112,9 +125,10 @@ export async function runStudioCodex({model, connection, officialAccount, imageO
     if(thread.model !== model || thread.modelProvider !== provider) throw failure();
     threadId=thread.thread.id;
     const reasoning={off:'none',max:'xhigh',auto:undefined}[effort] ?? (effort==='auto'?undefined:effort);
-    await rpc('turn/start',{threadId,effort:reasoning,input:[{type:'text',text:prompt,text_elements:[]},...images.map(url=>({type:'image',url}))]});
+    const params={threadId,effort:reasoning,...(outputSchema && {outputSchema}),input:[{type:'text',text:prompt,text_elements:[]},...images.map(url=>({type:'image',url}))]};
+    if(!imageOnly)return await recovery.run(rpc,params);
+    await rpc('turn/start',params);
     const result=await done;
-    if(!imageOnly)return result;
     // Only the native completed image item can supply bytes. Do not resolve model text or URLs.
     if(typeof result?.result==='string' && result.result.length>0 && result.result.length<=24*1024*1024)return result.result;
     if(typeof result?.savedPath==='string'){
@@ -127,6 +141,7 @@ export async function runStudioCodex({model, connection, officialAccount, imageO
     }
     return null;
   } finally {
+    lifecycle.abort();
     server?.closeAllConnections(); server?.close(); await client?.close();
     await rm(directory,{recursive:true,force:true,maxRetries:3});
   }
@@ -140,48 +155,31 @@ function upstreamCode(status){
   if(status>=500)return 'CODEX_UPSTREAM_UNAVAILABLE';
   return 'CODEX_PROTOCOL_ERROR';
 }
-function createRelay(model, connection, allowed, fetchImpl, onModelRequest, report, canRecover){
+function createRelay(model, connection, allowed, fetchImpl, onModelRequest, reportForRequest, structured){
   const token = randomBytes(32).toString('hex');
   const headers = () => ({...connection.apiKey ? {Authorization: 'Bearer ' + connection.apiKey} : {}, ...connection.headers});
-  let recovered=false;
-  const upstreamFetch = async (url, init) => {
-    const send=()=>fetchImpl(url,{...init,redirect:'error'});
-    const signal=init.signal;
-    const eligible=()=>!recovered && !signal?.aborted && canRecover() && typeof init.body==='string';
-    let wait;
-    try{
-      const response=await send();
-      if(response.status!==503 || !eligible())return response;
-      wait=retryDelay(response);
-      if(wait===undefined)return response;
-      recovered=true;
-      await response.body?.cancel().catch(()=>{});
-    }catch(error){
-      if(!eligible() || !beforeConnect.has(error?.code)){
-        report('CODEX_NETWORK_FAILED');
-        throw failure();
-      }
-      recovered=true;
-      wait=750;
-    }
-    try{
-      await delay(wait,undefined,{signal});
-      signal?.throwIfAborted();
-      return await send();
-    }catch{
-      report('CODEX_NETWORK_FAILED');
-      throw failure();
-    }
-  };
-  const onUpstreamError=({status})=>report(upstreamCode(status));
-  // This is the Chat Completions wire format, not a claim that a remote model has vision.
-  // Unsupported remote models must reject images; never strip them into a text-only review.
-  const chat = createResponsesChatHandler({onUpstreamError,upstreamBase: connection.baseUrl, capabilities: {imageInput: 'image_url'}, buildHeaders: async () => headers()}, {fetchImpl: upstreamFetch});
-  const anthropic = createResponsesAnthropicHandler({onUpstreamError,upstreamBase:connection.baseUrl, buildHeaders:async () => ({
-    'anthropic-version':'2023-06-01', ...(connection.provider === 'studio-copilot' ? headers() : connection.apiKey ? {'x-api-key':connection.apiKey} : {})
-  })}, {fetchImpl:upstreamFetch});
   const server = createServer(async (req, res) => {
     const controller = new AbortController();
+    const report=reportForRequest();
+    let backoff,networkCode;
+    const upstreamFetch=async(url,init)=>{
+      try{
+        const response=await fetchImpl(url,{...init,redirect:'error'});
+        backoff=retryAfter(response);
+        return response;
+      }catch(error){
+        networkCode=networkFailure(error);
+        report(networkCode);
+        throw failure();
+      }
+    };
+    const onUpstreamError=({status,body})=>report(upstreamCode(status),status,body,backoff);
+    // This is the Chat Completions wire format, not a claim that a remote model has vision.
+    // Unsupported remote models must reject images; never strip them into a text-only review.
+    const chat = createResponsesChatHandler({onUpstreamError,upstreamBase: connection.baseUrl, capabilities: {imageInput: 'image_url',passthroughFields:structured ? ['response_format'] : []}, buildHeaders: async () => headers()}, {fetchImpl: upstreamFetch});
+    const anthropic = createResponsesAnthropicHandler({onUpstreamError,upstreamBase:connection.baseUrl, buildHeaders:async () => ({
+      'anthropic-version':'2023-06-01', ...(connection.provider === 'studio-copilot' ? headers() : connection.apiKey ? {'x-api-key':connection.apiKey} : {})
+    })}, {fetchImpl:upstreamFetch});
     res.on('close', () => controller.abort());
     try {
       if (req.method !== 'POST' || req.url !== '/v1/responses' || req.headers.authorization !== 'Bearer ' + token) {
@@ -199,10 +197,15 @@ function createRelay(model, connection, allowed, fetchImpl, onModelRequest, repo
       // must not bypass Studio's tool allowlist in the protocol translator.
       body.tools = [...allowed.values()].map(tool => ({type:'function',name:tool.name,description:tool.description,parameters:tool.parameters}));
       if (Array.isArray(body.input)) body.input = body.input.filter(item => item?.type !== 'additional_tools');
-      const output = studioResponseStream(res,allowed,report);
+      const output = studioResponseStream(res,allowed,report,code=>networkCode==='CODEX_TLS_FAILED'?400:code);
       // Trusted model-generation boundary, never inferred from tool-call order.
       try { await onModelRequest?.(); }
-      catch { res.writeHead(502).end(); return; }
+      catch {
+        // The local budget or host channel refused the request. No upstream
+        // was contacted and Codex must not retry a failed reservation.
+        report('PI_RUNTIME_ERROR');
+        res.writeHead(400).end();return;
+      }
       if (connection.api === 'anthropic-messages') {
         await anthropic.handle({parsedBody:body,res:output}); return;
       }
@@ -211,13 +214,20 @@ function createRelay(model, connection, allowed, fetchImpl, onModelRequest, repo
       }
       const response = await upstreamFetch(connection.baseUrl + '/responses', {method:'POST', signal: controller.signal,
         headers:{...headers(), 'content-type':'application/json', accept:'text/event-stream'}, body:JSON.stringify(body)});
-      if (!response.ok || !response.body) {report(upstreamCode(response.status));await response.body?.cancel(); res.writeHead(502).end(); return;}
+      if (!response.ok || !response.body) {
+        const status=response.status>=400?response.status:400;
+        const reader=response.body?.getReader();
+        const chunk=await reader?.read().catch(()=>undefined);
+        void reader?.cancel().catch(()=>{});
+        onUpstreamError({status,body:new TextDecoder().decode(chunk?.value?.subarray(0,8192))});
+        res.writeHead(status).end();return;
+      }
       output.writeHead(200);
       for await (const chunk of response.body) if (!output.write(chunk)) break;
       output.end();
     } catch {
-      report(res.headersSent?'CODEX_STREAM_INTERRUPTED':'CODEX_PROTOCOL_ERROR');
-      if (!res.headersSent) res.writeHead(502);
+      if(!networkCode)report(res.headersSent?'CODEX_STREAM_INTERRUPTED':'CODEX_PROTOCOL_ERROR');
+      if (!res.headersSent) res.writeHead(networkCode && networkCode!=='CODEX_TLS_FAILED'?502:400);
       res.end();
     }
   });

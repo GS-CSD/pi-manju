@@ -4,6 +4,7 @@ function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 const fields: Record<string,string> = {
+  modelId:'生成模型',prompt:'创作提示词',imageAssetIdsJson:'参考图',ratio:'画幅',resolution:'分辨率',duration:'时长',kind:'类型',
   nodeId:'节点',id:'目标',jobId:'任务',connectionId:'模型连接',methodId:'导演方法',path:'工作区路径',query:'搜索词',
   proposalJson:'画布方案',planJson:'场景或工作流计划',configJson:'任务配置',analysisJson:'分析结果',shotJson:'镜头设计',nodeIdsJson:'目标节点列表',startLine:'起始行'
 };
@@ -34,6 +35,7 @@ export function outputSummary(tool:string,value:unknown):string {
   if(value==null)return '无返回数据';
   if(Array.isArray(value))return `返回 ${value.length} 项${lists[tool]??'记录'}`;
   const data=record(value),proposal=record(data.proposal);
+  if(tool==='studio_editing_match' && Array.isArray(data.clips))return '已取帧 · '+data.clips.length+' 个片段 · 切点候选待复核';
   if(Array.isArray(proposal.operations))return `生成待审阅方案 · ${proposal.operations.length} 项变更`;
   if(typeof data.status==='string' && Object.hasOwn(states,data.status))return states[data.status];
   if(tool==='studio_node_get' && data.node)return '已读取节点'+(Array.isArray(data.edges)?` · ${data.edges.length} 条连线`:'')+(data.inputStatus==='upstream_not_ready'?' · 上游输入未就绪':'');

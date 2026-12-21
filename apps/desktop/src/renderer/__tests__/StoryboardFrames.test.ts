@@ -18,12 +18,12 @@ function setup(){
   const lookup=()=>frameForRow(indexStoryboardFrames(project).get('board'),2,table.shared,table.rows[1]);
   return {project,lookup,node:project.graph.nodes[0]};
 }
-it('indexes by source and shot, and drops results when the row, shared look, wire or node changes',()=>{
+it('keeps stills across shared notes but drops them if the row, wire or node changes',()=>{
   const {project,lookup,node}=setup();
   const frames=indexStoryboardFrames(project).get('board');
   expect(lookup().asset?.id).toBe('node2');
   expect(frameForRow(frames,1,table.shared,table.rows[0]).asset?.id).toBe('node1');
-  expect(frameForRow(frames,2,'new',table.rows[1]).asset).toBeUndefined();
+  expect(frameForRow(frames,2,'new',table.rows[1]).asset?.id).toBe('node2');
   expect(frameForRow(frames,2,table.shared,table.rows[0]).asset).toBeUndefined();
   node.status='stale';expect(lookup().asset).toBeUndefined();
   node.status='cached';expect(lookup().asset?.id).toBe('node2');

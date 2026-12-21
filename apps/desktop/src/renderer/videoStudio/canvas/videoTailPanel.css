@@ -1,0 +1,41 @@
+.canvas-first.is-node-editing.has-node-composer:has(.media-composer .video-tails) {
+  --node-composer-height:clamp(244px,32dvh,300px)
+}
+.video-tails {display:flex;align-items:stretch;gap:6px;overflow-x:auto;flex:none;max-width:100%;padding:2px;color:#d3ddd9}
+.video-tails>.vt-result,.video-tails>.vt-source,.video-tails>small {display:flex;align-items:center;gap:2px;padding:5px 6px;background:#22282b;border:1px solid #354040;border-radius:10px;flex:1 0 auto}
+.video-tails .vt-result {display:flex;align-items:center;gap:6px}
+.video-tails .vt-state,.video-tails .vt-result>div {display:grid;gap:2px;min-width:0;flex:1}
+.video-tails .vt-state small {max-width:215px;white-space:normal;line-height:1.3}
+.video-tails b {font-size:12px;font-weight:550;color:#e0e8e7;white-space:nowrap}
+.video-tails small {font-size:11px;color:#a9bab9;white-space:nowrap}
+.video-tails .studio-image-result.is-shot {background:transparent;border:none;padding:0;margin:0;width:66px;min-width:66px;height:auto}
+.video-tails .studio-image-result.is-shot .studio-image-result-thumb,.video-tails .studio-image-result.is-shot img {display:block;width:66px;height:39px;object-fit:contain;border:none;padding:0;border-radius:5px;background:#101516}
+.video-tails .vt-source>button,.video-tails a {display:inline-flex;align-items:center;justify-content:center;gap:4px;border:none;background:transparent;color:#9cdece;font-size:11px;cursor:pointer;min-height:28px;min-width:25px;padding:3px;white-space:nowrap}
+.video-tails .vt-source>button:hover,.video-tails a:hover {background:#344440;border-radius:6px}
+.video-tails .vt-source>button {margin-left:auto}
+.video-tails [role=alert]{color:#ffbcaa}
+.mc-stage .mc-input-tail {position:absolute;top:8px;right:8px;pointer-events:none;display:grid;justify-items:center;gap:2px;padding:3px 3px 2px;background:#0c1015cd;border:1px solid #ffffff38;border-radius:6px;font-size:10px;color:#ecf5f2}
+.mc-stage .mc-input-tail img{width:57px;height:32px;border-radius:3px;object-fit:contain;background:#121516}
+
+.video-tails>.vt-result {flex-grow:0}
+.video-tails .vt-source>button span{display:inline}
+.video-tails .vt-source>button:not(:disabled){color:#bce9df}
+.video-tails .vt-source:has([aria-label*="续拍输入"]) {border-color:#40776d;background:#1b302e}
+@container media-input (max-width:620px) {
+  .video-tails{gap:4px}
+  .video-tails>.vt-result,.video-tails>.vt-source {display:grid;grid-template-columns:1fr 1fr;gap:1px;flex:1 0 91px;padding:4px;align-content:start}
+  .video-tails .vt-source>.vt-result{display:contents}
+  .video-tails .studio-image-result.is-shot {grid-column:1/3;width:100%;min-width:0}
+  .video-tails .studio-image-result.is-shot .studio-image-result-thumb,.video-tails .studio-image-result.is-shot img{width:100%;height:38px}
+  .video-tails .vt-result>div,.video-tails .vt-state{grid-column:1/3;gap:0;justify-items:center}
+  .video-tails .vt-result>div small{font-size:10px}
+  .video-tails .vt-result>div b{font-size:11px}
+  .video-tails .vt-source>button,.video-tails a{padding:1px;min-height:21px;min-width:21px;margin:0}
+  .video-tails>.vt-result>a{grid-column:1/3}
+  .video-tails .vt-source>button{justify-self:end}
+  .video-tails .vt-source>button span {display:inline}
+  .video-tails .vt-source>a {justify-self:start}
+}
+@media(max-width:680px){
+  .canvas-first.is-node-editing.has-node-composer:has(.media-composer .video-tails){--node-composer-height:min(334px,54dvh)}
+}

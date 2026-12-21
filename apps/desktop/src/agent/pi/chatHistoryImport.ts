@@ -7,7 +7,7 @@ export function createStudioChatReader(projects: ReturnType<typeof createProject
   const imports = new Map<string, Promise<void>>();
   return async (input: LoadStudioChatInput) => {
     const page = await projects.loadChat(input); // Validate before constructing any filesystem paths.
-    if (page.messages.length || input.before !== undefined || !(await projects.get(input.projectId))) return page;
+    if (input.conversationId || page.messages.length || input.before !== undefined || !(await projects.get(input.projectId))) return page;
     let pending = imports.get(input.projectId);
     if (!pending) {
       pending = (async () => {

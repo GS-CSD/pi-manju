@@ -1,8 +1,11 @@
 import { z } from 'zod';
 
 const messages = {
+  workflow_not_ready:"工作流尚未满足执行条件，未发起审批。请核对当前分镜、执行范围和生成参数。",
+  libtv_duplicate:'本轮已经提交过 LibTV 任务，请查询原流程，勿重复生成。',
   tool_input_invalid: "工具参数未通过校验，请根据 issues 修正字段类型、格式或必填项后重试。",
   tool_execution_failed: "工具执行失败，后端未完成本次操作；请根据当前请求和工具返回的 issues 修正后重试。",
+  canvas_binding_invalid: "模型绑定未通过校验。请从 studio_capabilities 或 studio_libtv_models 复制完整的 connectionId、modelId、operationId，并为目标节点提交 bindProvider。未修改画布。",
   canvas_proposal_invalid: "画布编辑草案格式无效，请根据 issues 修正 ProjectPatchProposal 后重新提交。根对象只能包含 baseRevision、summary、operations、affectedNodeIds、missingInputs 及可选成本字段；sourceRequest 只能放在首个 setBrief 操作中。",
   scene_plan_invalid: "3D 场景参数未通过校验，请根据 issues 中的字段规则修正并重新提交同一建模方案，保留建模与连续运镜。",
   scene_plan_json_invalid: "planJson 必须是合法的 JSON 场景对象；修正 JSON 格式后重新调用 studio_web_scene_draft，不要删掉建模节点。",

@@ -61,3 +61,33 @@ describe("editing node media boundary", () => {
     expect(plan.executeNodeIds).toEqual(["one"]); expect(plan.blockers).toEqual([]);
   });
 });
+
+import {planEditing} from "../../canvas/editing/planEditing";
+import {prepareEditingReview} from "../videoStudio/editing/prepareEditingReview";
+
+describe('Agent editing handoff',()=>{
+  it('uses the supplied node order, skips drafts and does not re-append the cut at export',async()=>{
+    const project=fixture();
+    const signal=new AbortController().signal;
+    const plan=planEditing(project,{nodeIdsJson:'["two","one"]',fps:'24'},false);
+    expect(plan.editing.assetIds).toEqual(['b','a']);
+    expect(plan.connectedCount).toBe(2);
+    expect(project.graph.edges).toHaveLength(0);
+    const check=await prepareEditingReview(project,plan.editing,signal,async uri=>uri.endsWith('b.mp4')?3:2);
+    const next=editTimelineNode(project,'edit',check.proposal.operations,project.headRevision,'reviewed');
+    expect(next.timeline.clips.map(c=>[c.assetId,c.startSeconds,c.sourceOutSeconds])).toEqual([['b',0,3],['a',3,2]]);
+    expect(next.timeline.fps).toBe(24);
+    expect(next.renderSettings.fps).toBe(24);
+    expect(project.timeline.clips).toHaveLength(0);
+    const again=await prepareEditingReview(next,planEditing(next,{},true).editing,signal);
+    expect(again.editing.exportMp4).toBe(true);
+    expect(again.proposal.operations).toEqual([]);
+    await expect(prepareEditingReview(next,plan.editing,signal)).rejects.toThrow('过期');
+  });
+  it('rejects duplicate, unfinished, foreign and self references before changing anything',()=>{
+    const p=fixture();
+    for(const nodeIdsJson of ['["one","one"]','["waiting"]','["unknown"]','["edit"]','[]'])
+      expect(()=>planEditing(p,{nodeIdsJson},true)).toThrow();
+    expect(planEditing(p,{},true).editing.assetIds).toEqual(['a','b']);
+  });
+});

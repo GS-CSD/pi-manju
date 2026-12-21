@@ -96,3 +96,22 @@ it("restores past calls on demand without replaying execution or approval",async
   expect(loadToolHistory).toHaveBeenCalledWith({projectId:'p',requestId:'pi_request_a'});
   expect(screen.queryByRole('button',{name:'批准本次执行'})).toBeNull();
 });
+
+it("shows Codex reconnection before any tool calls and clears it when the turn ends",async()=>{
+  const bridge={getPiToolAudit:vi.fn().mockResolvedValue([]),getCodexReconnect:vi.fn().mockResolvedValue({attempt:1,limit:2})} as unknown as VideoStudioBridge;
+  const view=render(<PiExecutionPanel bridge={bridge} requestId="test" engine="codex" active onExecution={vi.fn()}/>);
+  await screen.findByText(/Codex 正在重连 · 1\/2/);
+  expect(screen.queryByText(/本轮工具执行/)).toBeNull();
+  await act(async()=>{view.rerender(<PiExecutionPanel bridge={bridge} requestId="test" engine="codex" active={false} onExecution={vi.fn()}/>);});
+  expect(screen.queryByText(/Codex 正在重连/)).toBeNull();
+});
+
+it.each([
+  ['resume',4,5,20000,'自动续跑'],
+  ['rate',2,2,29000,'短期限流，等待重试'],
+  ['capacity',3,4,8000,'模型繁忙，等待重试']
+] as const)('shows %s retry progress and delay without a tool call',async(stage,attempt,limit,delayMs,label)=>{
+  const bridge={getPiToolAudit:vi.fn().mockResolvedValue([]),getCodexReconnect:vi.fn().mockResolvedValue({stage,attempt,limit,delayMs})} as unknown as VideoStudioBridge;
+  render(<PiExecutionPanel bridge={bridge} requestId="test" engine="codex" active onExecution={vi.fn()}/>);
+  await screen.findByText(new RegExp(`Codex ${label} · ${attempt}/${limit} · 本次等待 ${delayMs/1000} 秒`));
+});

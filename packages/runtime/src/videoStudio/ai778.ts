@@ -33,7 +33,7 @@ export function normalizeAi778Response(payload: unknown, polling: boolean): Json
   }
   const data = envelope.data && typeof envelope.data === "object" && !Array.isArray(envelope.data) ? envelope.data : envelope;
   if (typeof data.is_final !== "boolean" || typeof data.state !== "string") throw Error("AI778 missing canonical final/state fields");
-  if (!data.is_final) return { state: "running", progress: data.progress ?? 0 };
+  if (!data.is_final) return { state: "running", ...(data.progress != null && {progress: data.progress}) };
   if (["failed", "error", "cancelled", "canceled"].includes(data.state)) return { state: data.state, error: "AI778 task failed or cancelled; check original task" };
   if (data.state !== "success" || typeof data.result_url !== "string" || !data.result_url) throw Error("AI778 final task has no usable success output");
   const url = new URL(data.result_url);

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createDeepSeekTextManifest, applyCanvasJobResult, applyProjectPatch, directVideoShots, createEmptyVideoProject, createMiniMaxImageProviderManifest, createSeedanceProviderManifest,
-  createVideoStudioCapabilityRegistry, formatShotTable, planCanvasWorkflow, readTimedShot, resolveCanvasAgentInputs, splitShotSeconds,
+  createVideoStudioCapabilityRegistry, formatShotTable, planTimedShots, planCanvasWorkflow, readTimedShot, resolveCanvasAgentInputs, splitShotSeconds,
   storyboardOperations, videoDurations, PROVIDER_CONNECTION_SCHEMA_VERSION, type ProjectOperation, type StoryboardRoutes, type StudioNode, type VideoProject } from '../videoStudio/browser';
 import { createVideoStudioJobRunner, type ProviderExecutionContext } from '../videoStudio/jobs';
 
@@ -53,7 +53,7 @@ describe('timed shot graph', () => {
     const second = patch(p,images(p,2));
     expect(second.graph.nodes.map(n=>n.capabilityId)).toEqual(['storyboard.plan','image.generate']);
     const still = second.graph.nodes[1];
-    expect(still).toMatchObject({providerBinding:routes.image,params:{prompt:'雪夜红车\n远处的月球',timedShot:{sequence:2,start:3.5}},status:'draft',approval:'required'});
+    expect(still).toMatchObject({providerBinding:routes.image,params:{prompt:'远处的月球',timedShot:{sequence:2,start:3.5}},status:'draft',approval:'required'});
     expect(planCanvasWorkflow(second,'board',2).blockers.join()).toContain('第 1 镜首帧尚未就绪');
     expect(planCanvasWorkflow(second,'board','all').blockers.join()).toContain('首帧不完整');
     expect(images(second,2)).toEqual([]);
@@ -96,9 +96,9 @@ describe('timed shot graph', () => {
     const job = await runner.submit(next,{...video,approval:'approved'},context('video'));
     expect(job.remoteTaskId).toBe('remote-task');
     const bodies = fetchImpl.mock.calls.map(call => JSON.parse(String(call[1]!.body)));
-    expect(bodies[0].prompt).toBe('雪夜红车\n前轮特写');
+    expect(bodies[0].prompt).toBe('前轮特写');
     expect(bodies[1]).toMatchObject({duration:4,content:[{text:'缓慢推近'},{role:'first_frame',image_url:{url:'https://cdn.example/frame.png'}}]});
-    expect(JSON.stringify(bodies)).not.toMatch(/完整长文|远处的月球|快速拉远|原文秘密|节点说明书|timedShot|镜号/);
+    expect(JSON.stringify(bodies)).not.toMatch(/雪夜红车|完整长文|远处的月球|快速拉远|原文秘密|节点说明书|timedShot|镜号/);
     next.graph.nodes[1].outputAssetIds.push(next.graph.nodes[1].outputAssetIds[0]);
     await expect(runner.submit(next,{...video,approval:'approved'},context('video'))).rejects.toThrow(/唯一/);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
@@ -111,7 +111,7 @@ describe('timed shot graph', () => {
     board.status='succeeded'; board.params.prompt='模型输入要求'; board.providerBinding={connectionId:'text'}; board.outputAssetIds=['table'];
     p.assetIndex.table={id:'table',name:'表格',kind:'text',text:formatShotTable(table),uri:'asset://table',createdAt:now,provenance:{source:'generated',parentAssetIds:[]}};
     const next=patch(p), image=next.graph.nodes[3];
-    expect(resolveCanvasAgentInputs(next,image.id)).toEqual({prompt:[{kind:'text',text:'雪夜红车\n前轮特写'}],characterCards:[{kind:'text',text:'角色卡'}]});
+    expect(resolveCanvasAgentInputs(next,image.id)).toEqual({prompt:[{kind:'text',text:'前轮特写'}],characterCards:[{kind:'text',text:'角色卡'}]});
     const unbound = patch(next,[{type:'bindProvider',nodeId:'board'},...edit('手工新镜头\n第二个镜头')]);
     expect(unbound.graph.nodes[0]).toMatchObject({status:'draft',outputAssetIds:[]});
     expect(unbound.assetIndex.table.text).toBe(formatShotTable(table));
@@ -129,7 +129,7 @@ describe('timed shot graph', () => {
     const rows = [{...table.rows[0],framing:'特写',analysis:'强调车速'}];
     draft.graph.nodes[0].params.prompt = formatShotTable({...table,rows});
     const p = patch(draft);
-    expect(p.graph.nodes.slice(1).map(n=>n.params.prompt)).toEqual(['雪夜红车\n特写\n前轮特写','缓慢推近']);
+    expect(p.graph.nodes.slice(1).map(n=>n.params.prompt)).toEqual(['特写\n前轮特写','缓慢推近']);
     for (const node of p.graph.nodes.slice(1)) node.status = 'succeeded';
     rows[0].analysis = '修改分析';
     const noteOnly = patch(p,edit(formatShotTable({...table,rows})));
@@ -283,6 +283,8 @@ it('uses the connected table only for a blank local board and never forwards the
   expect(inputs).not.toContain('远处的月球');
   const upstream=staged.graph.nodes.find(n=>n.id==='text')!;
   upstream.params.prompt=formatShotTable({...table,shared:'新设定'});
+  expect(resolveCanvasAgentInputs(staged,still.id).prompt).toEqual([{kind:'text',text:'前轮特写'}]);
+  upstream.params.prompt=formatShotTable({...table,rows:[{...table.rows[0],description:'换成别的场景'}]});
   expect(()=>resolveCanvasAgentInputs(staged,still.id)).toThrow(/不一致/);
   text.params.prompt='普通剧本，不是表格';
   expect(()=>ops(p)).toThrow();
@@ -308,4 +310,17 @@ it('sends upstream text and image nodes to the storyboard model as separate mult
       capabilities:[{id:'chat.completions',operationId:'chat.completions',verified:true,source:'manifest'}]}});
   const payload=JSON.parse(String(fetchImpl.mock.calls[0][1]?.body));
   expect(payload.messages[1].content).toEqual([{type:'text',text:expect.stringContaining('驶向山脊')},{type:'image_url',image_url:{url:p.assetIndex.photo.uri}}]);
+});
+
+it('reserves camera directions and dialogue for the video stage',()=>{
+  const script={shared:'',rows:[{duration:5,framing:'中景',description:'阿梨站在窗边',motion:'向右平移',action:'她转身说：“走吧。”',source:''}]};
+  const [still,clip]=planTimedShots('board',script,[5]);
+  expect(still.prompt).toBe('中景\n阿梨站在窗边');
+  expect(clip.prompt).toBe('动作与对白：她转身说：“走吧。”\n运镜：向右平移');
+  const [direct]=planTimedShots('board',script,[5],true);
+  expect(direct.prompt).toBe(still.prompt+'\n'+clip.prompt);
+  script.rows[0].motion='镜头后拉';
+  const [same,changed]=planTimedShots('board',script,[5]);
+  expect(same).toEqual(still);
+  expect(changed.shot.basis).not.toBe(clip.shot.basis);
 });

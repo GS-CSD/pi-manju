@@ -1,3 +1,4 @@
+import {portraitFor} from './ScriptCast';
 import {sceneMovie} from '../modeling/sceneMovie';
 import {indexStoryboardFrames,type StoryboardFrames} from './storyboardFrames';
 import { Handle, MarkerType, Position, useStore, type Connection, type Edge, type Node, type NodeProps } from "@xyflow/react";
@@ -164,7 +165,7 @@ export function flowNodes(project: VideoProject, registry: ReturnType<typeof cre
         capability, node, sceneVideo:sceneMovie(project,node), boardWidth, shotFrames:storyboardFrames.get(child?String(node.params.boardId):node.id), linkedText:child?String(childText||''):linkedStoryboardText(project,node), title: node.title, timeline: project.timeline,
         isConnectionAllowed:actions.isConnectionAllowed,
         preview: outputs.find(asset => ["image", "video", "audio"].includes(asset.kind)) ?? outputs[0],
-        firstFrame: ['video.generate','image.edit','image.generate'].includes(node.capabilityId)?inputPreview:undefined,
+        firstFrame: node.capabilityId==='character.design'?portraitFor(project,node).asset:['video.generate','image.edit','image.generate'].includes(node.capabilityId)?inputPreview:undefined,
         editingSummary: sources && { sources: sources.length, ready: new Set(sources.flatMap(input => input.assets.map(asset => asset.id))).size },
         legacyTimelineOutput, nextPorts, connectedInputs, connectedOutputs, boundInputs:Object.entries(node.inputs).filter(([,bindings])=>bindings.length>0).map(([id])=>id),
         incomingCount: connectedInputs.length, outgoingCount: connectedOutputs.length,

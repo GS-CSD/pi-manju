@@ -139,3 +139,30 @@ it('opens a legacy storyboard with its stills upstream and preserves the linked 
   frames[0].status='paused';
   expect(prepareHistoryProject(p,NOW).graph.edges).toEqual(p.graph.edges);
 });
+
+it("upgrades only generated row prompts, preserving custom wording and the original board",async()=>{
+  const {promptStoryboard,applyProjectPatch,createVideoStudioCapabilityRegistry,readTimedShot,resolveCanvasAgentInputs,shotBasis,formatShotTable}=
+    await import('@jarvis/runtime/videoStudio/browser');
+  const base=project('old_stills');
+  let i=0;
+  const shared='全局信息不应发给图片模型';
+  const rows=['海浪','灯塔'].map(description=>({duration:2,framing:'全景',motion:'推进',analysis:'铺垫',source:'',description}));
+  const request=formatShotTable({shared,rows});
+  const proposal=promptStoryboard(base,request,prefix=>prefix+(++i))!;
+  if(proposal.duplicate)throw Error();
+  const p=applyProjectPatch(base,proposal.proposal,createVideoStudioCapabilityRegistry().asValidationMap(),{now:NOW,revisionId:'r1'}).project;
+  const frames=p.graph.nodes.filter(n=>n.capabilityId==='image.generate');
+  frames.forEach((n,index)=>{
+    const prior=[shared,'全景',rows[index].description].join('\n');
+    n.params.timedShot={...readTimedShot(n)!,basis:shotBasis(prior)};
+    n.params.prompt=index===0 ? prior : '保留手动输入的灯塔构图';
+  });
+  expect(resolveCanvasAgentInputs(p,frames[0].id).prompt).toEqual([{kind:'text',text:'全景\n海浪'}]);
+  const loaded=prepareHistoryProject(p,NOW);
+  const updated=loaded.graph.nodes.filter(n=>n.capabilityId==='image.generate');
+  expect(updated.map(n=>n.params.prompt)).toEqual(['全景\n海浪','保留手动输入的灯塔构图']);
+  expect(loaded.graph.edges).toEqual(p.graph.edges);
+  expect(loaded.graph.nodes.find(n=>n.id===proposal.boardId)?.params.prompt).toBe(request);
+  expect(frames[0].params.prompt).toContain(shared);
+  expect(prepareHistoryProject(loaded,NOW)).toEqual(loaded);
+});

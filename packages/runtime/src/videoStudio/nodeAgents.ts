@@ -1,3 +1,4 @@
+import {continuousInput} from './motionWorkflow';
 import {shotStart,resolvedShotStart} from './shotContinuationFrame';
 import {previousShotImage} from './storyboardModeling';
 import { createVideoStudioCapabilityRegistry } from "./capabilityRegistry";
@@ -59,11 +60,20 @@ export function resolveCanvasAgentInputs(project: VideoProject, nodeId: string):
   const node = nodes.get(nodeId);
   if (!node) throw new Error(`Agent ${nodeId} was not found.`);
   const timed = readTimedShot(node);
-  if (timed) assertTimedShotCurrent(project, node);
+  const local = timed && assertTimedShotCurrent(project, node);
   if(node.capabilityId==='video.generate' && node.params.storyboardInput && !timed)throw Error('请先按视频模型切分分镜表，不能直接发送整表。');
   const inputs = directInputsFor(project, node, nodes);
   // The image owns the reviewed row prompt; the board receives its output.
-  if(timed?.role==='image')inputs.prompt=[{kind:'text',text:String(node.params.prompt)}];
+  if(timed?.role==='image')inputs.prompt=[{kind:'text',text:local!.prompt}];
+  if(node.capabilityId==='video.generate' && node.params.continuousBoardId){
+    const {pictures,prompt}=continuousInput(project,node);
+    inputs.image=pictures.map(({asset,uses})=>{
+      if(!asset)throw Error('请先完成第 '+uses[0].sequence+' 镜画面。');
+      return assetValue(project,asset.id);
+    });
+    inputs.prompt=[{kind:'text',text:prompt}];
+    return inputs;
+  }
   const start=shotStart(project,node);
   if(start) inputs.image=[assetValue(project,resolvedShotStart(project,node,start).id)];
   const explicitFrame = !!start || hasExplicitFirstFrame(node);
@@ -91,7 +101,7 @@ export function resolveCanvasAgentInputs(project: VideoProject, nodeId: string):
       const board=nodes.get(timed.boardId);
       const expected=timed.role==='image'&&board?.params.shotScriptId?board.params.shotScriptId:timed.boardId;
       if ((timed.role !== 'image' && !timed.direct && !board?.params.shotScriptId) || source.id !== expected) throw Error('分镜视频不接受整表提示词，请在分镜行中编辑运镜。');
-      inputs.prompt = [{ kind: 'text', text: String(node.params.prompt) }];
+      inputs.prompt = [{ kind: 'text', text: local!.prompt }];
       continue;
     }
     (inputs[edge.targetPortId] ??= []).push(...structuredClone(values));

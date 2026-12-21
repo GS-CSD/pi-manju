@@ -1,6 +1,11 @@
-import { VIDU_IMAGE_SIZES, VIDU_IMAGE_RATIOS, KLING_IMAGE_SIZES, KLING_IMAGE_RATIOS, JIMENG_IMAGE_MODELS, seedreamOptions, type StudioNode } from '@jarvis/runtime/videoStudio/browser';
+import { LIBLIB_IMAGES, VIDU_IMAGE_SIZES, VIDU_IMAGE_RATIOS, KLING_IMAGE_SIZES, KLING_IMAGE_RATIOS, JIMENG_IMAGE_MODELS, seedreamOptions, type StudioNode } from '@jarvis/runtime/videoStudio/browser';
 export function ImageGenerationParams({ node, onChange, hideSize = false }: { node: StudioNode; hideSize?: boolean; onChange(params: StudioNode['params']): void }) {
   const model = node.providerBinding?.modelId ?? '', jimeng = (JIMENG_IMAGE_MODELS as readonly string[]).includes(model), seedream = /seedream/i.test(model) && !jimeng;
+  if(Object.hasOwn(LIBLIB_IMAGES,model))return <section className="studio-node-execution" aria-label="图片参数">
+    {model!=='liblib-qwen'&&<label>参考图片地址<input key={node.id} aria-label="图片参考地址" type="url" defaultValue={String(node.params.first_frame_url??'')}
+      placeholder="https://…" onBlur={event=>onChange({...node.params,first_frame_url:event.target.value.trim()})}/></label>}
+    <small>{model==='liblib-qwen'?'Qwen Image 仅支持英文文生图。':'LiblibAI 参考图需要公网 HTTPS 地址。'}</small>
+  </section>;
   const kling=model==='kling-image-4.0', vidu=model==='viduq2';
   const options = seedreamOptions(model), sizes = vidu ? VIDU_IMAGE_SIZES : kling ? KLING_IMAGE_SIZES : jimeng ? ['1K','2K','4K'] : options.sizes;
   const value = String(node.params.size ?? '');

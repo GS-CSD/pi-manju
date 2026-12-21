@@ -1,5 +1,5 @@
 import {gatewayPngFixture} from './fixtures/gatewayPng';
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -96,6 +96,33 @@ async function fixture() {
 }
 
 describe("video studio execution service", () => {
+  it("keeps cached job lists isolated and detects replaced, corrupt or redirected records", async () => {
+    const data = await fixture();
+    const dir = path.join(data.outputDirectory, "jobs");
+    const jobs = createJsonVideoStudioJobStore(dir);
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response(JSON.stringify({data:[{url:"https://cdn.example/a.png"}]}),
+      {headers:{"content-type":"application/json"}}));
+    const service = createVideoStudioExecutionService({...data, jobs, fetchImpl});
+    const result = await service.submitNode(data.project, data.node.id);
+    expect(result.status).toBe("succeeded");
+    const file = path.join(dir, result.id + ".json");
+    const first = (await jobs.list!())[0];
+    first.outputs.length = 0;
+    expect((await jobs.list!())[0].outputs).toHaveLength(1);
+    const other = createJsonVideoStudioJobStore(dir);
+    await other.save({...result, outputs:[{uri:"https://cdn.example/b.png"}]});
+    expect((await jobs.list!())[0].outputs[0].uri).toBe("https://cdn.example/b.png");
+    await writeFile(file,"bad data");
+    await expect(jobs.list!()).rejects.toThrow();
+    await other.save(result);
+    await jobs.list!();
+    await rm(file);
+    const target = path.join(data.outputDirectory, "foreign.json");
+    await writeFile(target,JSON.stringify(result));
+    await symlink(target,file);
+    await expect(jobs.list!()).rejects.toThrow();
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
   it("requires a current unknown-job acknowledgement and preserves the old attempt", async () => {
     const data = await fixture();
     const jobs = createMemoryVideoStudioJobStore();

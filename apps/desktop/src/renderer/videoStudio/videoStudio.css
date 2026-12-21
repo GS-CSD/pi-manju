@@ -1999,3 +1999,7 @@
 
 .studio-continuity-panel{display:grid;gap:8px;padding:12px;border:1px solid rgba(120,150,210,.28);border-radius:12px;background:rgba(45,65,105,.16);margin-bottom:12px}.studio-continuity-panel strong{font-size:13px}.studio-continuity-panel small{color:var(--muted,#94a3b8);line-height:1.4}.studio-continuity-panel textarea{min-height:58px}.studio-continuity-actions{display:flex;gap:8px;flex-wrap:wrap}
 .studio-continuity-summary{display:grid;gap:8px;padding:10px 12px;border:1px solid rgba(120,150,210,.24);border-radius:10px;background:rgba(45,65,105,.1)}.studio-continuity-summary header{display:flex;justify-content:space-between;gap:10px}.studio-continuity-summary header span,.studio-continuity-summary div{color:var(--muted,#94a3b8);font-size:12px}.studio-continuity-summary div{display:grid;gap:4px}
+
+.studio-libtv-recovery {display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px;border:1px solid #3d6259;border-radius:10px;background:#1a2b2a;color:#d3ede6}
+.studio-libtv-recovery :is(strong,small) {width:100%;overflow-wrap:anywhere}
+.studio-libtv-recovery small {color:#b1ccc6;font-size:12px}

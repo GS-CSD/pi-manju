@@ -50,6 +50,21 @@ describe("local workflow journal", () => {
     expect(parseStoredWorkflows({ version: 1, runs: [valid] })[0]).toEqual(valid);
     for (const activeNodeIds of [["a", "a"], ["missing"], []]) expect(() => parseStoredWorkflows({ version: 1, runs: [{ ...valid, activeNodeIds }] })).toThrow();
   });
+  it("reuses immutable snapshots without skipping validation of other records or direct edits", async () => {
+    const data = await store();
+    const archived = {...run(), status:"stopped" as const};
+    const live = {...run(),id:"live"};
+    await data.store.save([archived,live],{immutableSnapshots:true});
+    const next = {...live,sequence:2};
+    await data.store.save([archived,next],{immutableSnapshots:true});
+    expect(()=> data.store.save([archived,archived],{immutableSnapshots:true})).toThrow("重复");
+    expect(()=> data.store.save([archived,{...next,projectId:"x"}],{immutableSnapshots:true})).toThrow();
+    expect(await data.store.load()).toEqual([archived,next]);
+    const mutable = run();
+    await data.store.save([mutable]);
+    mutable.projectId="x";
+    expect(()=>data.store.save([mutable])).toThrow();
+  });
   it("does not replace a valid journal with an invalid update", async () => {
     const data = await store(); await data.store.save([run()]);
     expect(() => data.store.save([{ ...run(), projectId: "wrong" }])).toThrow();

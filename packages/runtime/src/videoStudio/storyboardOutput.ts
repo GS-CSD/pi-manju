@@ -50,7 +50,7 @@ export function storyboardScenes(project:VideoProject,boardId:string,selection:n
       `成片时间 ${row.start}–${row.end} 秒，本镜时长 ${row.duration} 秒。输出 ${durationSeconds} 秒，${project.renderSettings.width}×${project.renderSettings.height}，${project.renderSettings.fps} fps。`,
       durationSeconds!==row.duration && '按本镜实际时长完成动作，剩余时间保持末帧，交付时裁去余量。',
       table.shared && '共同设定：'+table.shared, row.framing && '景别：'+row.framing,
-      '画面：'+row.description, row.motion && '运镜：'+row.motion,
+      '画面：'+row.description, row.action && '动作与对白：'+row.action, row.motion && '运镜：'+row.motion,
       row.analysis && '镜头分析：'+row.analysis,
       frameAssetId && '按本镜参考图的主体造型、比例、材质和光线建模。'
     ].filter(Boolean).join('\n');

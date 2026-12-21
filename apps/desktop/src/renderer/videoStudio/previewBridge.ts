@@ -46,11 +46,14 @@ export function createStudioPreviewBridge(): VideoStudioBridge | undefined {
     getPiSystemTools: () => call("getPiSystemTools"),
     getPiWorkspaceStatus: () => call("getPiWorkspaceStatus"),
     loadToolHistory: input=>call('loadToolHistory',input),
+    getCodexReconnect: requestId=>call("getCodexReconnect",requestId),
     getPiToolAudit: requestId => call("getPiToolAudit", requestId),
     getPiToolApprovals: projectId => call("getPiToolApprovals", projectId),
     resolvePiToolApproval: input => call("resolvePiToolApproval", input),
     prepareLocalCodexLink:()=>call('prepareLocalCodexLink'), linkLocalCodexAccount:ticket=>call('linkLocalCodexAccount',ticket),
     getLocalCodexLogin:()=>call('getLocalCodexLogin'),
+    libtvAccount:action=>call('libtvAccount',action),
+    libtvModel:input=>call('libtvModel',input),
     copilotAccount: action=>call('copilotAccount',action),
     listChatGptAccounts: () => call('listChatGptAccounts'), addChatGptAccount:name=>call('addChatGptAccount',name),
     updateChatGptAccount:row=>call('updateChatGptAccount',row), removeChatGptAccount:id=>call('removeChatGptAccount',id),
@@ -91,6 +94,9 @@ export function createStudioPreviewBridge(): VideoStudioBridge | undefined {
     addProviderCredential: input => call("addProviderCredential", input), setProviderCredentialEnabled: input => call("setProviderCredentialEnabled", input),
     deleteProviderCredential: input => call("deleteProviderCredential", input), setModelCapabilityStatus: input => call("setModelCapabilityStatus", input),
     submitNode: input => call("submitNode", input), resumeNode: input => call("resumeNode", input), pollJob: id => call("pollJob", id),
+    getVideoTail: input=>call("getVideoTail",input),
+    inspectLibTVJob: input=>call("inspectLibTVJob",input),
+    recoverLibTVJob: input=>call("recoverLibTVJob",input),
     cancelJob: id => call("cancelJob", id), getJob: id => call("getJob", id)
   };
 }

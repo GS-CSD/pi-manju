@@ -23,7 +23,7 @@ it('keeps plain prompts until a structured field is committed and retimes the fo
   fireEvent.blur(screen.getByLabelText('镜头 1 时长秒'));
   change('共享设定', '冷色');
   fireEvent.blur(screen.getByLabelText('共享设定'));
-  expect(screen.getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['编号','时长','景别','运镜','描述','镜头分析']);
+  expect(screen.getAllByRole('columnheader').map(cell => cell.textContent)).toEqual(['编号','时长','景别','运镜','镜头描述','镜头分析']);
   for (const [field,value] of [['景别','中景'],['运镜','推进'],['镜头分析','聚焦人物反应']]) {
     change(`镜头 1 ${field}`,value);
     fireEvent.blur(screen.getByLabelText(`镜头 1 ${field}`));
@@ -97,7 +97,7 @@ it('keeps images separate from descriptions during edits and expansion', () => {
   const onChange=vi.fn();
   render(<ShotTableEditor value={markdown} disabled={false} onChange={onChange}
     renderImage={()=><img alt="首帧" src="frame.png"/>}/>);
-  expect(screen.getAllByRole('columnheader').map(cell=>cell.textContent)).toEqual(['编号','时长','景别','运镜','描述','画面','镜头分析']);
+  expect(screen.getAllByRole('columnheader').map(cell=>cell.textContent)).toEqual(['编号','时长','景别','运镜','镜头描述','画面','镜头分析']);
   const input=screen.getByLabelText('镜头 1');
   expect(input.closest('td')).toHaveAttribute('data-field','description');
   expect(screen.getByRole('img').closest('td')).toHaveAttribute('data-field','visual');
@@ -136,4 +136,19 @@ it('accepts a timed natural-language paste on a blank sheet without turning head
   expect(screen.getByLabelText('镜头 2 时长秒')).toHaveValue(2.2);
   expect(screen.queryByLabelText('镜头 3')).toBeNull();
   expect(onChange).toHaveBeenCalledOnce();
+});
+
+it('moves an explicit camera cue from the edited description and saves dialogue independently',()=>{
+  const onChange=vi.fn();
+  render(<ShotTableEditor value={formatShotTable({shared:'',rows:[{...row,motion:''}]})} disabled={false} onChange={onChange}/>);
+  change('镜头 1','雨中阿梨抬头，镜头缓慢推近。');
+  fireEvent.blur(screen.getByLabelText('镜头 1'));
+  expect(screen.getByLabelText('镜头 1')).toHaveValue('雨中阿梨抬头');
+  expect(screen.getByLabelText('镜头 1 运镜')).toHaveValue('镜头缓慢推近');
+  fireEvent.click(screen.getByRole('button',{name:'展开镜头 1'}));
+  change('镜头 1 动作与对白','阿梨说：“快走！”');
+  fireEvent.blur(screen.getByLabelText('镜头 1 动作与对白'));
+  expect(parseShotTable(onChange.mock.calls.at(-1)![0])!.rows[0]).toMatchObject({
+    description:'雨中阿梨抬头',motion:'镜头缓慢推近',action:'阿梨说：“快走！”'
+  });
 });

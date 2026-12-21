@@ -57,6 +57,7 @@ export function StudioNodeInspector({ media, node, children, connections, agent,
       {error && <p className="studio-composer-error" role="alert">{error}</p>}
       <div className="studio-composer-content" role="tabpanel" id={`${id}-content-panel`} aria-labelledby={`${id}-content`} hidden={tab !== 'content'}>
         <div className="studio-composer-fields" hidden={settingsOpen}>
+          {media?.tails}
           <div className="studio-composer-workspace">
             {prompt && <div className="studio-composer-prompt">{prompt}</div>}
             {references && <div className="studio-composer-references">{references}{node.capabilityId !== 'video.generate' && <button type="button" className="studio-composer-reference-link" onClick={() => setTab('connections')}><Link2 size={14}/>画布参考</button>}</div>}

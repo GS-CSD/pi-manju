@@ -144,9 +144,9 @@ export function normalizeKlingResponse(payload:unknown,operation:ProviderOperati
   if(code!==0)return {status:'failed',code};
   const poll=operation.method==='GET';
   const item=poll && Array.isArray(data)?data.find(row=>record(row).id===taskId):poll?undefined:data;
-  const {id,status,outputs}=record(item);
+  const {id,status,outputs,progress}=record(item);
   if(typeof id!=='string'||!/^[a-zA-Z0-9_-]{1,500}$/.test(id)||typeof status!=='string')throw Error('未收到可灵原任务的有效结果。');
   const type=operation.capability==='video.generate'?'video':'image';
-  return {id,status,outputs:status==='succeeded' && Array.isArray(outputs)
+  return {id,status,...(progress!=null && {progress}),outputs:status==='succeeded' && Array.isArray(outputs)
     ?outputs.filter(row=>record(row).type===type):[]};
 }

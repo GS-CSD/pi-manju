@@ -1,0 +1,35 @@
+.vg-preview {
+  position:absolute;inset:0;display:grid;align-items:end;overflow:hidden;isolation:isolate;pointer-events:none;
+  background:radial-gradient(ellipse at 76% 10%,#2b4141,transparent 68%),linear-gradient(125deg,#172327,#10171c);
+}
+.vg-preview>img {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.75;z-index:-2}
+.vg-preview::before {content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(transparent 18%,#07101444 46%,#080f14ef 100%)}
+.vg-meter {--vg-accent:#91e9ce;display:grid;gap:7px;min-width:0;width:100%;box-sizing:border-box;flex:1 1 145px;color:#eaf5f4;font-size:12px;line-height:1.3;font-variant-numeric:tabular-nums}
+.vg-preview .vg-meter {padding:16px 6% 7%;font-size:14px;gap:11px}
+.vg-meter[data-retry] {--vg-accent:#f3c588}
+.vg-info {display:flex;align-items:center;gap:7px;min-width:0}
+.vg-info svg,.vg-info strong {color:var(--vg-accent)}
+.vg-info b,.vg-info strong {font:inherit;font-weight:600;white-space:nowrap}
+.vg-info strong {margin-left:auto}
+.vg-time {font-size:.87em;color:#d0dbde}
+.vg-track {height:5px;overflow:hidden;position:relative;background:#d9fff52b;border-radius:5px}
+.vg-fill {height:100%;border-radius:inherit;background:var(--vg-accent);transition:width .42s ease-out}
+.vg-track:not([aria-valuenow]) .vg-fill {
+  width:40%;background:linear-gradient(90deg,transparent,var(--vg-accent),transparent);
+  animation:vg-sweep 1.65s ease-in-out infinite alternate;
+}
+@keyframes vg-sweep {from{transform:translateX(-25%)}to{transform:translateX(175%)}}
+@media (prefers-reduced-motion:reduce) {
+  .vg-track:not([aria-valuenow]) .vg-fill {animation:none;width:100%;background:repeating-linear-gradient(120deg,var(--vg-accent) 0 5px,transparent 5px 10px)}
+  .vg-fill {transition:none}
+}
+@media (prefers-reduced-motion:no-preference) {
+  .vg-preview .vg-meter:not([data-retry]) .vg-track[aria-valuenow] .vg-fill {
+    overflow:hidden;position:relative;
+  }
+  .vg-preview .vg-meter:not([data-retry]) .vg-track[aria-valuenow] .vg-fill::after {
+    content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,#ffffffad 50%,transparent 70%);
+    animation:vg-glint 2.4s ease-in-out infinite;
+  }
+}
+@keyframes vg-glint {from{transform:translateX(-100%)}75%,to{transform:translateX(100%)}}

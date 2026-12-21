@@ -1,0 +1,36 @@
+.studio-chat-panel .studio-chat-commands {
+  flex:none; max-height:min(210px,28vh); overflow:auto; margin:6px 12px 0; padding:4px;
+  border:1px solid #39474d; border-radius:10px; background:#1a2429; overscroll-behavior:contain;
+}
+.studio-chat-panel .studio-chat-commands button {
+  display:flex; width:100%; gap:10px; padding:8px; align-items:center;
+  color:#cadbdc; text-align:left; border:0; background:none; border-radius:6px; font-size:12px;
+}
+.studio-chat-panel .studio-chat-commands span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.studio-chat-panel .studio-chat-commands code { color:#9bd9c7; }
+.studio-chat-panel .studio-chat-commands button:is(:hover,:focus-visible,[aria-current=true]) { background:#293e3c; }
+.studio-chat-panel .studio-chat-commands button:disabled { opacity:.6; }
+.studio-chat-panel .studio-chat-header strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:block; }
+.studio-chat-panel .studio-chat-header div div { min-width:0; }
+.studio-chat-panel .studio-chat-header .studio-icon-button { flex:none; width:28px; height:30px; padding:0; }
+.studio-chat-panel .studio-chat-composer .studio-agent-script-file {
+  display:flex; align-items:center; gap:4px; margin:5px 10px 0; min-width:0; font-size:12px;
+}
+.studio-agent-script-file .studio-agent-script-status { flex:1; }
+.studio-chat-panel .studio-agent-script-file button {
+  border:0; background:none; color:#b6d4cb; display:grid; place-items:center; width:22px; height:22px;
+}
+
+.studio-patch-review .studio-storyboard-preview { margin:10px 0; overflow-wrap:anywhere; }
+.studio-storyboard-preview summary { color:#abe4d4; cursor:pointer; padding:6px 0; }
+.studio-storyboard-preview article { border-top:1px solid #35454a; padding:10px 0; line-height:1.6; }
+.studio-storyboard-preview article p { margin:4px 0; }
+.studio-storyboard-preview small { color:#99afb5; }
+
+.studio-chat-panel .studio-script-recovery {
+  display:grid; gap:8px; min-width:0; padding:12px; border:1px solid #385653;
+  background:#1b2a2c; border-radius:10px; font-size:12px; overflow-wrap:anywhere;
+}
+.studio-script-recovery summary { color:#b3d9d1; cursor:pointer; }
+.studio-script-recovery pre { max-height:180px; overflow:auto; white-space:pre-wrap; font:inherit; line-height:1.6; }
+.studio-script-recovery small { color:#a7bfbb; }

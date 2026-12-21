@@ -181,6 +181,22 @@ function fixtureNode(): StudioNode {
   };
 }
 
+it("records the verified requested duration on generated video assets", () => {
+  const project = fixtureProject();
+  const node: StudioNode = {
+    ...fixtureNode(), id: "node_video", capabilityId: "video.generate", title: "Shot video",
+    params: { prompt: "camera push-in", duration: 5 }, outputAssetIds: []
+  };
+  project.graph.nodes = [node];
+  const job = {
+    projectId: project.id, nodeId: node.id, id: "job_video", status: "succeeded", revisionId: project.headRevision,
+    outputs: [{ uri: "file:///shot.mp4", mimeType: "video/mp4" }], updatedAt: NOW
+  } as unknown as VideoStudioJob;
+  const next = applyCanvasJobResult(project, node.id, job);
+  const outputId = next.graph.nodes[0].outputAssetIds[0];
+  expect(next.assetIndex[outputId]?.durationSeconds).toBe(5);
+});
+
 function fixtureConnection(): ProviderConnection {
   return {
     schemaVersion: PROVIDER_CONNECTION_SCHEMA_VERSION,
@@ -292,6 +308,22 @@ function fixtureProvider(): ProviderExecutionContext {
 }
 
 describe("video studio jobs", () => {
+  it.each([
+    [0,0],[0.42,0.42],[57,0.57],["36.5%",0.365],["1%",0.01],["72",0.72],["0.8",0.8],
+    [100,1],[null,undefined],["",undefined],["x%",undefined],[-1,undefined],[101,undefined]
+  ] as const)("normalizes mapped progress %j without treating it as completion",async(value,expected)=>{
+    const provider=fixtureProvider();
+    provider.manifest.operations["image.poll"].jobMapping!.progressPath="task.progress";
+    const fetchImpl=vi.fn<typeof fetch>().mockResolvedValueOnce(json({task:{id:"remote"}}))
+      .mockResolvedValueOnce(json({task:{status:"processing",progress:value}}));
+    const runner=createVideoStudioJobRunner({fetchImpl,saveJob:vi.fn(),resolveSecret:async()=>"test-only"});
+    const submitted=await runner.submit(fixtureProject(),fixtureNode(),provider);
+    const polled=await runner.poll(submitted,provider);
+    expect(polled.status).toBe("running");
+    expect(polled.progress).toBe(expected);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
   it("persists submit intent and resumes polling without a duplicate submit", async () => {
     const saveJob = vi.fn(async (_job: unknown) => undefined);
     const fetchImpl = vi.fn<typeof fetch>()
@@ -414,6 +446,22 @@ describe("video studio jobs", () => {
     const secondKey = new Headers(fetchImpl.mock.calls[1]?.[1]?.headers).get("Idempotency-Key");
     expect(firstKey).toBeTruthy();
     expect(secondKey).toBe(firstKey);
+  });
+
+  it.each(['75', 'Fri, 10 Jul 2026 00:01:15 GMT', 'invalid'])('schedules 429 retries using Retry-After %s',async header=>{
+    const fetchImpl=vi.fn<typeof fetch>().mockImplementation(async()=>{
+      const response=json({error:'busy'},429);
+      response.headers.set('Retry-After',header);
+      return response;
+    });
+    const runner=createVideoStudioJobRunner({fetchImpl,saveJob:async()=>{},resolveSecret:async()=>'provider-key',
+      now:()=>NOW,pollIntervalMs:2000,createJobId:()=>'job_backoff'});
+    const provider=fixtureProvider();
+    const first=await runner.submit(fixtureProject(),fixtureNode(),provider);
+    expect(first).toMatchObject({status:'retrying',diagnostics:{httpStatus:429},
+      nextPollAt:new Date(Date.parse(NOW)+(header==='invalid'?2000:75000)).toISOString()});
+    const second=await runner.resume(first,fixtureProject(),fixtureNode(),provider);
+    expect(second.nextPollAt).toBe(new Date(Date.parse(NOW)+(header==='invalid'?4000:75000)).toISOString());
   });
 
   it("refuses to resume a retry when project inputs changed", async () => {

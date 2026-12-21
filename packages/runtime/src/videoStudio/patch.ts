@@ -1,3 +1,4 @@
+import {portraitInstruction} from './scriptCast';
 import {editShotText,syncShotRows} from './shotHierarchy';
 import {parseShotTable} from './shotTable';
 import {isRowFrame} from './frameLinks';
@@ -131,7 +132,19 @@ function applyOperation(project: VideoProject, operation: ProjectOperation): Vid
         if(board.params.shotScriptId)return applyOperation(project,{type:'setNodeParams',nodeId:board.id,
           params:{...board.params,prompt:editShotText(board,node,params.prompt)}});
       }
+      // Retire the old auto-copied description on first edit, leaving
+      // manually authored portrait instructions untouched.
+      if(node.capabilityId==='character.design' && node.params.characterRole!==params.characterRole){
+        for(const image of project.graph.nodes){
+          if(image.capabilityId==='image.generate' && image.params.portraitOf===node.id &&
+            image.params.prompt===portraitInstruction+node.params.characterRole)image.params.prompt=portraitInstruction;
+        }
+      }
       let roots = [node.id];
+      // Membership changes are accompanied by explicit graph edits. They do
+      // not change the actor's visual prompt or invalidate its portrait.
+      if(node.capabilityId==='character.design' && node.params.castBoardId && Array.isArray(params.characterShots) &&
+          JSON.stringify({...node.params,characterShots:params.characterShots})===JSON.stringify(params))roots=[];
       if (node.capabilityId==='storyboard.plan' && params.shotModelImages &&
           JSON.stringify({...node.params,shotModelImages:params.shotModelImages})===JSON.stringify(params)) {
         // Revalidate only affected modeling targets and videos that use the override.
@@ -139,6 +152,7 @@ function applyOperation(project: VideoProject, operation: ProjectOperation): Vid
           project.graph.nodes.some(n=>n.id===e.targetNodeId && n.capabilityId==='model.generate')).map(e=>e.targetNodeId);
         const before=node.params.shotModelImages,after=params.shotModelImages;
         for(const video of project.graph.nodes){
+          if(video.params.continuousBoardId===node.id)roots.push(video.id);
           if(video.capabilityId!=='video.generate'||!video.params.chainFromTail)continue;
           const shot=readTimedShot(video);
           if(shot?.boardId!==node.id||shot.part!==1)continue;
@@ -323,6 +337,7 @@ function applyOperation(project: VideoProject, operation: ProjectOperation): Vid
       return project;
     case "setRenderSettings":
       project.renderSettings = { ...project.renderSettings, ...operation.settings };
+      if (operation.settings.fps !== undefined) project.timeline.fps = operation.settings.fps;
       return project;
   }
 }

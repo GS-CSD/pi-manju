@@ -204,3 +204,36 @@ it.each(['running','settling'] as const)('reopens a %s project from the center w
   expect(service.cancelNodeAgentTask).not.toHaveBeenCalled();
   expect((await db.get(original.id))?.project.headRevision).toBe('r');
 });
+
+it("starts a fresh Agent conversation on the same canvas and restores each history independently", async () => {
+  const p=project("test_thread","Shared");
+  await db.save({project:p,expectedVersion:null,makeActive:true});
+  await db.appendChat({projectId:p.id,messages:[{id:"a",role:"user",text:"旧对话的秘密台词"}]});
+  const service={...bridge(),loadStudioChat:vi.fn(input=>db.loadChat(input)),appendStudioChat:vi.fn(input=>db.appendChat(input)),
+    getPiStudioAgentStatus:vi.fn().mockResolvedValue({available:true,configured:true,models:[{provider:"test",id:"fixture",name:"Fixture",engine:"pi"}],model:{provider:"test",id:"fixture",name:"Fixture",engine:"pi"}}),
+    askPiStudioAgent:vi.fn().mockResolvedValue({configured:true,text:'{"kind":"clarification","message":"新的答复"}'})};
+  const app=<VideoStudio askAi={vi.fn()} providerBridge={service as unknown as VideoStudioBridge}/>;
+  const view=render(app);
+  await screen.findByText("旧对话的秘密台词");
+  const button=()=>screen.getByRole("button",{name:"新对话"}) as HTMLButtonElement;
+  await waitFor(()=>expect(button().disabled).toBe(false));
+  fireEvent.click(button());
+  await waitFor(()=>expect(button().disabled).toBe(false));
+  expect(screen.queryByText("旧对话的秘密台词")).toBeNull();
+  expect(screen.getByTestId("database-canvas").textContent).toContain("Shared canvas");
+  fireEvent.change(screen.getByLabelText("Studio prompt"),{target:{value:"设计一段新的对白"}});
+  fireEvent.submit(screen.getByLabelText("Studio planner composer"));
+  await screen.findByText("新的答复");
+  expect(service.askPiStudioAgent).toHaveBeenCalledWith(expect.objectContaining({conversationId:expect.stringMatching(/^chat_/),conversation:[]}));
+  await waitFor(()=>expect(button().disabled).toBe(false));
+  view.unmount();
+  render(app);
+  await screen.findByText("新的答复");
+  expect(screen.queryByText("旧对话的秘密台词")).toBeNull();
+  fireEvent.click(screen.getByRole("button",{name:"对话历史"}));
+  fireEvent.click(within(screen.getByLabelText("项目对话")).getByRole("button",{name:/旧对话的秘密台词/}));
+  await screen.findByText("旧对话的秘密台词");
+  expect(screen.queryByText("新的答复")).toBeNull();
+  expect(service.askPiStudioAgent).toHaveBeenCalledOnce();
+  expect(service.submitNode).not.toHaveBeenCalled();
+});

@@ -1,3 +1,4 @@
+import {buildLiblibRequest,createLiblibManifest,LIBLIB_BASE,LIBLIB_MODELS} from './liblib';
 import { buildViduRequest, createViduManifest, VIDU_BASE_URL, VIDU_MODELS } from './vidu';
 import { buildKlingRequest, createKlingManifest, KLING_BASE_URL, KLING_MODELS } from './kling';
 import { acceptsShotFrame, videoDurations } from './videoDuration';
@@ -69,7 +70,7 @@ export type MediaProviderTemplate = {
   official: boolean;
   legacy?: boolean;
   baseUrl: string;
-  authMode: "api-key" | "volcengine-ak-sk";
+  authMode: "api-key" | "volcengine-ak-sk" | "liblib-ak-sk";
   defaultDiscoveryMode: "remote" | "manual";
   agentProtocol?: "openai-responses" | "openai-completions" | "anthropic-messages";
   defaultModelIds?: readonly string[];
@@ -81,6 +82,10 @@ export type MediaProviderTemplate = {
 // Add channels here; the renderer and local provider catalog consume this same registry.
 export const MEDIA_PROVIDER_PRESETS: MediaProviderTemplate[] = [
   { id: "deepseek-text", label: "DeepSeek 官方 · 文本", category: "官方渠道", official: true, baseUrl: "https://api.deepseek.com", authMode: "api-key", defaultDiscoveryMode: "remote", createManifest: createDeepSeekTextManifest, hint: "此连接同时供 DSH Agent 使用。仅用于文本，不生成图片或视频。" },
+  { id:'liblibai',label:'LibTV · LiblibAI',category:'官方渠道',official:true,baseUrl:LIBLIB_BASE,authMode:'liblib-ak-sk',
+    defaultDiscoveryMode:'manual',defaultModelIds:Object.keys(LIBLIB_MODELS),createManifest:createLiblibManifest,
+    notice:'请使用 LiblibAI 开放平台的 AccessKey 和 SecretKey。API 积分与会员算力分开计算。',
+    hint:'星流、LibDream、Kontext、IMG 1、Qwen Image 和可灵视频。参考素材需要公网 HTTPS 链接。' },
   { id: 'vidu', label: 'Vidu', category: '官方渠道', official: true, baseUrl: VIDU_BASE_URL, authMode: 'api-key',
     defaultDiscoveryMode: 'manual', defaultModelIds: Object.keys(VIDU_MODELS), createManifest: createViduManifest,
     notice: '填写 Vidu 中国区开放平台的 API Key，无需添加 Token 前缀。生成链接有效期为 24 小时，请及时下载。',
@@ -198,6 +203,8 @@ function duration(params: JsonObject, adapter: Adapter, model: string): number {
 }
 
 export function buildMediaProviderRequest(adapter: Adapter, variables: JsonObject): JsonObject {
+  if(adapter==='liblib-image'||adapter==='liblib-video')return buildLiblibRequest(adapter,variables).body;
+  if(adapter==='liblib-poll')throw Error('请通过原任务查询 LiblibAI 结果。');
   if (adapter === 'vidu-video' || adapter === 'vidu-image') return buildViduRequest(adapter,variables).body;
   if (adapter === 'kling-video' || adapter === 'kling-flash' || adapter === 'kling-preview' || adapter === 'kling-image') return buildKlingRequest(adapter, variables);
   if (adapter === "ai778-media") return buildAi778Request(variables);

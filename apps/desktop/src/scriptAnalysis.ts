@@ -1,9 +1,10 @@
+import {descriptionField} from '@jarvis/runtime/videoStudio/browser';
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { VideoProject } from "@jarvis/runtime/videoStudio/browser";
 const evidence = z.object({ lineStart:z.number().int().min(1),lineEnd:z.number().int().min(1),quote:z.string().min(1).max(1500) }).strict();
 const item = z.object({label:z.string().min(1).max(200),description:z.string().max(2000),evidence}).strict();
-export const scriptAnalysisSchema=z.object({sourceHash:z.string().regex(/^[a-f0-9]{64}$/),scope:z.enum(["partial","full"]),coveredLineStart:z.number().int().min(1),coveredLineEnd:z.number().int().min(1),scenes:z.array(item).max(30),characters:z.array(item).max(30),dialogue:z.array(item).max(50),actions:z.array(item).max(50),continuityIssues:z.array(item).max(30),shotSuggestions:z.array(item.extend({durationSeconds:z.number().int().min(2).max(15),inferred:z.literal(true)})).max(24),questions:z.array(z.string().max(1000)).max(20)}).strict();
+export const scriptAnalysisSchema=z.object({sourceHash:z.string().regex(/^[a-f0-9]{64}$/),scope:z.enum(["partial","full"]),coveredLineStart:z.number().int().min(1),coveredLineEnd:z.number().int().min(1),scenes:z.array(item).max(30),characters:z.array(z.preprocess(descriptionField('characterDescription'),item.extend({visual:z.string().trim().max(200).optional()}))).max(30),dialogue:z.array(item).max(50),actions:z.array(item).max(50),continuityIssues:z.array(item).max(30),shotSuggestions:z.array(item.extend({durationSeconds:z.number().int().min(2).max(15),inferred:z.literal(true)})).max(24),questions:z.array(z.string().max(1000)).max(20)}).strict();
 export function scriptSource(project:VideoProject,nodeId:string,selectedNodeId?:string){
   if(nodeId!==selectedNodeId)throw Error("请先在画布选中要分析的剧本节点。");
   const node=project.graph.nodes.find(n=>n.id===nodeId);

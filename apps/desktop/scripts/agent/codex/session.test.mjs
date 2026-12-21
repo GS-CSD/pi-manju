@@ -17,17 +17,27 @@ test('rejects undeclared provider tools before passing them to the native runtim
   assert.equal(closed,true);assert.deepEqual(forwarded,[]);
 });
 
-test('real app-server returns a Studio tool result via Cindy chat translation', {skip:!codexInstalled,timeout:20000}, async()=>{
-let rounds=0,calls=0;
+for(const reset of [false,true])
+test('real app-server returns a Studio tool result via Cindy chat translation'+(reset?' after a native retry':''), {skip:!codexInstalled,timeout:20000}, async()=>{
+let rounds=0,calls=0,turns=0;
 const text=await runStudioCodex({model:'gpt-6.2-astra',connection:{api:'openai-completions',baseUrl:'https://fixture.invalid/v1',apiKey:'fixture'},
 tools:[{name:'studio_title',description:'Return project title',parameters:{type:'object',properties:{},additionalProperties:false},execute:async()=>{calls++;return {content:[{type:'text',text:'Studio fixture'}]}}}],
+startClient:(dir,options)=>{
+  const native=startCodex(dir,options);
+  return {...native,rpc:(method,params)=>{
+    if(method==='turn/start')turns++;
+    return native.rpc(method,params);
+  }};
+},
 instructions:'Use studio_title to answer.',prompt:'What is the project title?',images:[],effort:'low',onTool:()=>{},
 fetchImpl:async (url,init)=>{const body=JSON.parse(init.body);rounds++; assert.equal(url,'https://fixture.invalid/v1/chat/completions');
 assert.equal(body.model,'gpt-6.2-astra'); assert.deepEqual(body.tools.map(t=>t.function.name),['studio_title']);
+if(reset && rounds===2)throw Object.assign(Error('reset'),{code:'ECONNRESET'});
+if(rounds>1)assert.ok(init.body.includes('Studio fixture'));
 let delta=rounds===1?{role:'assistant',tool_calls:[{index:0,id:'call_title',type:'function',function:{name:'studio_title',arguments:'{}'}}]}:{role:'assistant',content:'Studio fixture'};
 const events=[{delta,finish_reason:null},{delta:{},finish_reason:rounds===1?'tool_calls':'stop'}].map(choice=>'data: '+JSON.stringify({id:'reply_'+rounds,model:body.model,choices:[{index:0,...choice}]})+'\n\n').join('');
 return new Response(events+'data: [DONE]\n\n',{headers:{'content-type':'text/event-stream'}})}});
-assert.equal(text,'Studio fixture');assert.equal(calls,1);assert.equal(rounds,2);
+assert.equal(text,'Studio fixture');assert.equal(calls,1);assert.equal(rounds,reset?3:2);assert.equal(turns,1);
 });
 
 for(const protocol of ['openai-responses','anthropic-messages']){
@@ -154,12 +164,21 @@ test('Codex Image accepts only one completed native image in the correct thread,
   }
 });
 
+// Force the daemon to surface its terminal result immediately in these
+// tests, so they exercise Cindy's outer retry policy with no real backoff.
+function noDaemonRetries(directory,options) {
+  return startCodex(directory,{...options,config:{...options.config,
+    'model_providers.studio.request_max_retries':0,'model_providers.studio.stream_max_retries':0}});
+}
+const immediate={random:()=>.5,wait:async()=>{}};
+
 for(const [status,code] of [[401,'CODEX_AUTH_FAILED'],[429,'CODEX_RATE_LIMIT'],[502,'CODEX_HTTP_502'],[500,'CODEX_UPSTREAM_UNAVAILABLE'],[200,'CODEX_STREAM_INTERRUPTED']]){
   test('classifies '+status+' after a successful tool round without leaking provider details',{skip:!codexInstalled,timeout:20000},async()=>{
     let rounds=0,calls=0;
     await assert.rejects(runStudioCodex({model:'gpt-6.2-sol',connection:{api:'openai-completions',baseUrl:'https://fixture.invalid/v1',apiKey:'fixture'},
       tools:[{name:'studio_node_get',description:'Read scene',parameters:{type:'object',properties:{}},execute:async()=>{calls++;return {content:[{type:'text',text:'test scene'}]};}}],
       instructions:'Read the scene.',prompt:'test',images:[],effort:'low',onTool:()=>{},
+      startClient:noDaemonRetries,recoveryOptions:{...immediate,isEnabled:()=>false},
       fetchImpl:async()=>{
         if(++rounds===1){
           const delta={role:'assistant',tool_calls:[{index:0,id:'call_node',type:'function',function:{name:'studio_node_get',arguments:'{}'}}]};
@@ -200,13 +219,21 @@ test('flushes and validates the last Responses event even without a trailing bla
   assert.equal(delivered.length,1);assert.equal(closed,true);
 });
 
-for(const reason of ['503','EAI_AGAIN','reset','busy','scoped','write','twice']){
-  test('only recover a rejected follow-up after read-only tools: '+reason,{skip:!codexInstalled,timeout:15000},async()=>{
+for(const reason of ['503','EAI_AGAIN','reset','scoped','write','twice']){
+  test('Codex resumes with history after a tool: '+reason,{skip:!codexInstalled,timeout:15000},async()=>{
     const names=['studio_capabilities','studio_3d_capabilities',reason==='write'?'studio_canvas_draft':'studio_skill_get'];
-    const calls=[],bodies=[];
+    const calls=[],bodies=[],turns=[];
     let reserved=0;
     const promise=runStudioCodex({model:'gpt-6.3-astra',connection:{api:'openai-completions',baseUrl:'https://fixture.invalid/v1',apiKey:'fixture'},
       instructions:'Inspect the scene.',prompt:'继续生成',images:[],effort:'high',onTool:()=>{},
+      recoveryOptions:immediate,
+      startClient:(directory,options)=>{
+        const native=noDaemonRetries(directory,options);
+        return {...native,rpc:(method,params)=>{
+          if(method==='turn/start')turns.push(params);
+          return native.rpc(method,params);
+        }};
+      },
       ...(reason==='scoped'?{onModelRequest:async()=>{reserved++;}}:{}),
       tools:names.map(name=>({name,description:'Fixture',parameters:{type:'object',properties:{}},execute:async()=>{
         calls.push(name);return {content:[{type:'text',text:'fixture'}]};
@@ -215,19 +242,66 @@ for(const reason of ['503','EAI_AGAIN','reset','busy','scoped','write','twice'])
         const n=bodies.push(init.body)-1;
         if(n===3 || reason==='twice'&&n===4){
           if(reason==='reset'||reason==='EAI_AGAIN')throw Object.assign(Error('private'),{code:reason==='reset'?'ECONNRESET':'EAI_AGAIN'});
-          return new Response('private',{status:503,headers:{'retry-after':reason==='busy'?'60':'0'}});
+          return new Response('private',{status:503,headers:{'retry-after':'0'}});
         }
-        const name=names[n];
+        // On continuation force the model to ask for the same draft again.
+        const name=reason==='write' && n===4 ? names[2] : names[n];
         const delta=name?{role:'assistant',tool_calls:[{index:0,id:'call_'+n,type:'function',function:{name,arguments:'{}'}}]}:{role:'assistant',content:'recovered'};
         const event={id:'msg_'+n,model:'gpt-6.3-astra',choices:[{index:0,delta,finish_reason:name?'tool_calls':'stop'}]};
         return new Response('data: '+JSON.stringify(event)+'\n\ndata: [DONE]\n\n',{headers:{'content-type':'text/event-stream'}});
       }});
-    const success=reason==='503'||reason==='EAI_AGAIN';
-    if(success)assert.equal(await promise,'recovered');
-    else await assert.rejects(promise,{message:reason==='reset'?'CODEX_NETWORK_FAILED':'CODEX_HTTP_503'});
+    if(reason==='scoped'){
+      await assert.rejects(promise,{message:'CODEX_HTTP_503'});
+      assert.equal(reserved,4);assert.equal(turns.length,1);
+    }else{
+      assert.equal(await promise,'recovered');
+      assert.equal(turns.length,reason==='twice'?3:2);
+      for(const follow of turns.slice(1)){
+        assert.equal(follow.threadId,turns[0].threadId);
+        assert.match(follow.input[0].text,/^\[UI_ACTION_TRIGGER\]/);
+        assert.ok(!follow.input[0].text.includes('继续生成'));
+      }
+      assert.ok(bodies.at(-1).includes('fixture'));
+    }
     assert.deepEqual(calls,names);
-    assert.equal(bodies.length,success||reason==='twice'?5:4);
-    if(bodies.length===5)assert.equal(bodies[3],bodies[4]);
-    if(reason==='scoped')assert.equal(reserved,4);
   });
 }
+
+for(const reason of ['connect','dns','exhausted','tls','auth','reset','scoped']){
+  test('Codex first request recovery boundary: '+reason,{skip:!codexInstalled,timeout:15000},async()=>{
+    const bodies=[],reconnects=[];
+    const run=runStudioCodex({model:'gpt-6.3-astra',connection:{api:'openai-completions',baseUrl:'https://fixture.invalid/v1',apiKey:'local-only'},
+      startClient:noDaemonRetries,recoveryOptions:immediate,
+      tools:[],instructions:'Answer briefly',prompt:'test',images:[],effort:'low',onTool:()=>assert.fail(),
+      onReconnect:(attempt,limit,stage,delay)=>{if(attempt)reconnects.push([attempt,limit,stage,delay]);},
+      ...(reason==='scoped'?{onModelRequest:async()=>{}}:{}),
+      fetchImpl:async(url,init)=>{
+        bodies.push(init.body);
+        if(reason==='auth')return new Response('private',{status:401});
+        if(reason==='tls')throw Object.assign(Error('private'),{code:'CERT_HAS_EXPIRED'});
+        if(reason==='reset' && bodies.length===1)throw Object.assign(Error('private'),{code:'ECONNRESET'});
+        if(reason==='dns'&&bodies.length===1)throw Error('wrapped',{cause:{code:'EAI_AGAIN'}});
+        if(reason==='exhausted'||reason==='scoped'||reason==='connect'&&bodies.length<3)throw Object.assign(Error('private'),{code:'STUDIO_CONNECT_TIMEOUT'});
+        const event={id:'msg',model:'gpt-6.3-astra',choices:[{index:0,delta:{role:'assistant',content:'recovered'},finish_reason:'stop'}]};
+        return new Response('data: '+JSON.stringify(event)+'\n\ndata: [DONE]\n\n',{headers:{'content-type':'text/event-stream'}});
+      }});
+    const code={exhausted:'CODEX_RECOVERY_EXHAUSTED',scoped:'CODEX_CONNECT_FAILED',tls:'CODEX_TLS_FAILED',auth:'CODEX_AUTH_FAILED'}[reason];
+    if(code)await assert.rejects(run,{message:code});else assert.equal(await run,'recovered');
+    assert.equal(bodies.length,['dns','reset'].includes(reason)?2:reason==='connect'?3:reason==='exhausted'?6:1);
+    assert.ok(bodies.every(body=>body.includes('test') && !body.includes('UI_ACTION_TRIGGER')));
+    if(reason==='connect')assert.deepEqual(reconnects,[[1,5,'resume',3000],[2,5,'resume',6000]]);
+    if(bodies.length===1)assert.equal(reconnects.length,0);
+  });
+}
+
+test('Responses EOF without a terminal event reports a dropped stream exactly once',()=>{
+  for(const type of ['response.output_text.delta','response.completed','response.incomplete','response.failed']){
+    const res=new EventEmitter(),faults=[];
+    Object.assign(res,{writeHead(){},write(){},end(){}});
+    const stream=studioResponseStream(res,new Map(),code=>faults.push(code));
+    stream.writeHead(200);
+    stream.end('data: '+JSON.stringify({type})+'\n\n');
+    assert.deepEqual(faults,type==='response.completed'?[]:
+      [type==='response.incomplete'?'CODEX_INCOMPLETE':'CODEX_STREAM_INTERRUPTED']);
+  }
+});

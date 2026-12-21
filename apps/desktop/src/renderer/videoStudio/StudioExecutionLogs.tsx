@@ -1,3 +1,4 @@
+import {videoTask,VideoProgressBar} from './canvas/VideoGenerationProgress';
 import { useEffect, useMemo, useState } from "react";
 import type { VideoStudioJob } from "@jarvis/runtime/videoStudio/jobs";
 import type { VideoStudioBridge } from "../../videoStudioBridge";
@@ -58,11 +59,15 @@ export function StudioExecutionLogs({ project, bridge, run, localError, onClose,
     {run?.error && <p role="alert">流程错误：{safeLogText(run.error)}</p>}
     {loading && <p role="status">{loadedScope === scope ? "正在更新任务记录…" : "正在读取后端日志…"}</p>}
     {loadedScope === scope && !filtered.length && <p>{jobs.length ? "没有匹配的执行记录，请调整搜索或状态筛选。" : "暂无任务记录。导入画布不会执行模型；若任务尚未提交，后端没有生成日志。也可切换“全部项目”查看其他项目。"}</p>}
-    {visible.map(job => <article key={job.id} className="studio-history-entry">
-      <strong>{project.id === job.projectId ? project.graph.nodes.find(node => node.id === job.nodeId)?.title ?? job.nodeId : job.nodeId} · {status[job.status] ?? job.status}</strong>
+    {visible.map(job => {
+      const title=project.id === job.projectId ? project.graph.nodes.find(node => node.id === job.nodeId)?.title ?? job.nodeId : job.nodeId;
+      const video=videoTask(job);
+      return <article key={job.id} className="studio-history-entry">
+      <strong>{title}{!video && ' · '+(status[job.status] ?? job.status)}</strong>
+      {video && <VideoProgressBar title={title} task={video}/>}
       <small>{safeLogText(job.connectionId)} / {safeLogText(job.modelId ?? "未记录模型")} · {job.capabilityId}{all ? ` · 项目 ${job.projectId}` : ""}</small>
       <small>开始 {new Date(job.createdAt).toLocaleString()} · 更新 {new Date(job.updatedAt).toLocaleString()}</small>
-      <small>提交尝试 {job.attempts} · 重试 {job.retryCount} · 输出 {job.outputs.length} 项{typeof job.progress === "number" ? ` · 进度 ${Math.round(job.progress * 100)}%` : ""}</small>
+      <small>提交尝试 {job.attempts} · 重试 {job.retryCount} · 输出 {job.outputs.length} 项{!video && typeof job.progress === "number" ? ` · 进度 ${Math.round(job.progress * 100)}%` : ""}</small>
       {job.diagnostics && <small>响应诊断：HTTP {job.diagnostics.httpStatus ?? "未知"} · {job.diagnostics.elapsedMs ?? 0} ms · 结束原因 {safeLogText(job.diagnostics.finishReason ?? "未返回")} · Tokens {job.diagnostics.totalTokens ?? "未知"}{job.diagnostics.failureKind ? ` · ${safeLogText(job.diagnostics.failureKind)}` : ""}</small>}
       {job.textCheckpoint && <details><summary>文本生成 · {job.textCheckpoint.rounds}/4 轮 · {job.textCheckpoint.complete ? "已完成" : "未完成片段（不传给下游）"}</summary><pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{safeLogText(job.textCheckpoint.text)}</pre></details>}
       {job.error && <p role="alert">{safeLogText(job.error.code)}：{safeLogText(job.error.message)}</p>}
@@ -70,7 +75,7 @@ export function StudioExecutionLogs({ project, bridge, run, localError, onClose,
         <p>不展示请求密钥、原始请求正文或带签名的素材链接。</p><ol>{job.agentRun?.events.map((event, index) => <li key={index}>{safeLogText(event.agentId)} · {safeLogText(event.phase)}{event.fromAgentId ? ` ← ${safeLogText(event.fromAgentId)}` : ""}{event.portId ? ` · 端口 ${safeLogText(event.portId)}` : ""}</li>)}</ol>
         {!job.agentRun?.events.length && <p>此任务没有保存 Agent 交互事件。</p>}
       </details>
-    </article>)}
+    </article>;})}
     {filtered.length > 0 && <nav aria-label="执行记录分页"><button type="button" disabled={!safePage} onClick={() => setPage(safePage - 1)}>上一页</button><span> 第 {safePage + 1} / {pages} 页 · {filtered.length} 条 </span><button type="button" disabled={safePage >= pages - 1} onClick={() => setPage(safePage + 1)}>下一页</button></nav>}
     <p>展示任务最新快照与已保存的 Agent 事件，不是完整逐次请求流水；记录保存在本机，不是云日志。</p>
   </section>;

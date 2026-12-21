@@ -37,6 +37,9 @@ export const VIDEO_STUDIO_CHANNELS = {
   pollJob: "jarvis:videoStudio:pollJob",
   resumeNode: "jarvis:videoStudio:resumeNode",
   cancelJob: "jarvis:videoStudio:cancelJob",
+  getVideoTail: "jarvis:videoStudio:getVideoTail",
+  inspectLibTVJob: "jarvis:videoStudio:inspectLibTVJob",
+  recoverLibTVJob: "jarvis:videoStudio:recoverLibTVJob",
   getJob: "jarvis:videoStudio:getJob",
   startWorkflow: "jarvis:videoStudio:startWorkflow",
   getWorkflow: "jarvis:videoStudio:getWorkflow",
@@ -69,12 +72,15 @@ export type VideoStudioBridge = {
   getPiSystemTools?(): Promise<import("./agent/tools/systemTools").PiToolDescriptor[]>;
   getPiWorkspaceStatus?(): Promise<import("./agent/tools/workspaceTools").PiWorkspaceStatus>;
   loadToolHistory?(input:{projectId:string;requestId:string}):Promise<import("./agent/tools/systemTools").PiToolAudit[]>;
+  getCodexReconnect?(requestId:string):Promise<{attempt:number;limit:number;stage?:string;delayMs?:number}|undefined>;
   getPiToolAudit?(requestId?: string): Promise<import("./agent/tools/systemTools").PiToolAudit[]>;
   getPiToolApprovals?(projectId: string): Promise<import("./agent/tools/approvals").PiToolApproval[]>;
   resolvePiToolApproval?(input: import("./agent/tools/approvals").PiToolApprovalDecision): Promise<void>;
   prepareLocalCodexLink?():Promise<{confirmationId:string;accountHint:string}>;
   linkLocalCodexAccount?(ticket:string):Promise<import("./agent/pi/subscriptionAccounts").SubscriptionAccount>;
   getLocalCodexLogin?():Promise<import("./agent/pi/localCodexLogin").LocalCodexLogin>;
+  libtvAccount?(action:'status'|'login'|'refresh'):Promise<import('@jarvis/runtime/videoStudio/browser').LibTVStatus>;
+  libtvModel?(input:{connectionId:string;modelId:string}):Promise<import('@jarvis/runtime/videoStudio/browser').LibTVSpec>;
   copilotAccount?(action:"status"|"start"|"cancel"|"disconnect"):Promise<import("./agent/pi/chatGptAccount").ChatGptAccountState & {catalogNotice?:string}>;
   listChatGptAccounts?(): Promise<import("./agent/pi/subscriptionAccounts").SubscriptionAccount[]>;
   addChatGptAccount?(name:string): Promise<import("./agent/pi/subscriptionAccounts").SubscriptionAccount>;
@@ -142,5 +148,8 @@ export type VideoStudioBridge = {
   pollJob(jobId: string): Promise<VideoStudioJob>;
   resumeNode(input: ResumeVideoStudioNodeInput): Promise<VideoStudioJob>;
   cancelJob(jobId: string): Promise<VideoStudioJob>;
+  getVideoTail?(input:import('./media/videoTailPreview').TailPreviewInput):Promise<import('@jarvis/runtime/videoStudio/browser').StudioAsset>;
+  inspectLibTVJob?(input:{jobId:string;projectId:string;nodeId:string}):Promise<{status:"ready"|"failed"|"pending"}>;
+  recoverLibTVJob?(input:{jobId:string;projectId:string;nodeId:string}):Promise<VideoStudioJob>;
   getJob(jobId: string): Promise<VideoStudioJob | undefined>;
 };

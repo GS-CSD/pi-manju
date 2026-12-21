@@ -57,3 +57,21 @@ it('shows only Preview settings and keeps the frame ratio locked with an image',
   expect(screen.queryByLabelText('视频画幅')).toBeNull();
   expect(screen.getByText('画面比例跟随首帧')).toBeVisible();
 });
+
+it('uses LiblibAI model-specific modes, ratios and durations',()=>{
+  const providers=[{id:'lib',manifestId:'liblibai'}] as Parameters<typeof NodeGenerationControls>[0]['providers'];
+  const onChange=vi.fn();
+  const props={providers,disabled:false,onChange};
+  const image={...node('image.generate'),providerBinding:{connectionId:'lib',modelId:'liblib-dream45',operationId:'image.generate'}};
+  const {rerender}=render(<NodeGenerationControls {...props} node={image}/>);
+  fireEvent.change(screen.getByLabelText('LiblibAI 图片比例'),{target:{value:'9:16'}});
+  expect(onChange).toHaveBeenCalledWith({prompt:'keep',aspect_ratio:'9:16'});
+  const video={...node('video.generate'),providerBinding:{connectionId:'lib',modelId:'liblib-kling-v2-5-turbo',operationId:'video.generate'}};
+  rerender(<NodeGenerationControls {...props} node={video}/>);
+  expect(screen.getByLabelText('LiblibAI 视频模式')).toHaveValue('pro');
+  expect(screen.getByRole('option',{name:'标准'})).toBeDisabled();
+  expect(screen.getByLabelText('视频时长')).toHaveAttribute('step','5');
+  expect(screen.getByLabelText('视频时长')).toHaveAttribute('max','10');
+  expect(screen.queryByLabelText('视频分辨率')).toBeNull();
+  expect(screen.queryByLabelText('可灵动态范围')).toBeNull();
+});

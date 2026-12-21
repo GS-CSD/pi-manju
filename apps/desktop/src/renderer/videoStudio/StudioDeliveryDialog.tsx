@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { productionDeliveryPreflight, type VideoProject } from "@jarvis/runtime/videoStudio/browser";
 import { exportProjectArchive, importProjectArchive } from "./projects/projectArchive";
-import { exportTimelineMp4, validateBrowserExport } from "./editing/exportTimelineMp4";
+import { describeQuality, frameReport, exportTimelineMp4, validateBrowserExport } from "./editing/exportTimelineMp4";
 import { downloadStudioBlob, readStudioAssetFile } from "./studioMediaFiles";
 import { checkExportMedia, type ExportMediaReport } from "./editing/checkExportMedia";
 import { saveLocalAssetFiles } from "./localAssetStore";
@@ -43,7 +43,7 @@ export function StudioDeliveryDialog({ project, close, restore, retain, onRender
     }
   }}>
     <header><div><strong>导出与项目备份</strong><p>成片、原始素材与可迁移的项目文件</p></div><button autoFocus type="button" disabled={busy} aria-label="关闭导出与备份" onClick={close}>×</button></header>
-    <section><h3>导出视频 · MP4 成片</h3><p>{project.renderSettings.width} × {project.renderSettings.height} · {project.renderSettings.fps} FPS · {duration.toFixed(2)} 秒 · {project.timeline.clips.length} 个片段</p><p>沿用项目画幅与帧率；如需修改，请在项目中心编辑信息。不会重新调用视频模型。所有参与导出的素材必须可读取，缺失/过期会停止，不生成残缺成片。</p><p>浏览器实时录制：最长 120 秒、1080p / 60 FPS、100 个片段、素材总计 128 MB。支持基础硬切、音轨与字幕文本；暂不支持转场和专业离线渲染。导出期间请保持页面可见。MP3 编码尾差≤100毫秒补静音，保留剪辑时长；更大差异会停止导出。</p>
+    <section><h3>导出视频 · MP4 成片</h3><p>{project.renderSettings.width} × {project.renderSettings.height} · {project.renderSettings.fps} FPS · {duration.toFixed(2)} 秒 · {project.timeline.clips.length} 个片段</p><p>沿用项目画幅与帧率；如需修改，请在项目中心编辑信息。不会重新调用视频模型。所有参与导出的素材必须可读取，缺失/过期会停止，不生成残缺成片。</p><p>本机 FFmpeg 离线逐帧合成，最长 120 秒、1080p / 60 FPS、100 个片段，素材总计 128 MB。支持切到后台，请勿关闭或刷新本页。完成后自动检查帧数、时间戳和画面连续性。</p>
       {project.production && <div aria-label="生产交付检查"><p>视频素材覆盖率 {(productionCheck.videoCoverage * 100).toFixed(0)}%；这里不是成片视觉质量检测。</p>{!productionCheck.ok && <ul>{productionCheck.issues.map(issue => <li key={issue}>{issue}</li>)}</ul>}</div>}
       {preflightError && <p role="status">暂不可导出：{preflightError}</p>}
       <button type="button" disabled={busy || Boolean(preflightError)} onClick={() => void run(async signal => {
@@ -54,7 +54,7 @@ export function StudioDeliveryDialog({ project, close, restore, retain, onRender
       <button type="button" disabled={busy || Boolean(preflightError) || !project.timeline.clips.length || !productionCheck.ok} onClick={() => void run(async signal => {
         const blob = await exportTimelineMp4(project, signal, (message, value) => { setStatus(message); setProgress(value); });
         signal.throwIfAborted(); await onRendered?.(blob, project, signal);
-        signal.throwIfAborted(); downloadStudioBlob(blob, `${project.title}.mp4`); setStatus("MP4 已生成，已触发浏览器下载。");
+        signal.throwIfAborted(); downloadStudioBlob(blob, `${project.title}.mp4`); setStatus("MP4 已生成，已触发浏览器下载。"+describeQuality(frameReport(blob)));
       })}>导出 MP4</button>
     </section>
     <section><h3>项目 JSON 检查点</h3><p>保存节点、连线、生成结果引用与时间线，不下载媒体。不包含服务商密钥；本地路径和远程素材地址仍可能过期，仅用于当前设备续跑。</p><button type="button" disabled={busy} onClick={() => { downloadStudioBlob(new Blob([JSON.stringify(project, null, 2)], { type: "application/json" }), "jarvis-project-checkpoint.json"); setStatus("项目 JSON 检查点已下载；媒体未打包。"); }}>下载项目 JSON</button></section>

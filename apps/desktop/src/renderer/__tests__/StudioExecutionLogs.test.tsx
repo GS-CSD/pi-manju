@@ -41,3 +41,12 @@ it('does not flash the old project snapshot while a different scope is loading',
  await screen.findByText('node-1 · 成功'); fireEvent.click(screen.getByRole('checkbox'));
  expect(screen.queryByText('node-1 · 成功')).toBeNull();
 });
+
+it('shows active video percentages and keeps missing progress indeterminate',async()=>{
+ const listJobs=vi.fn().mockResolvedValue([job(0),{...job(1),status:'running',progress:.52},{...job(2),status:'queued'}]);
+ render(<StudioExecutionLogs project={project} bridge={{listJobs} as unknown as VideoStudioBridge} localError="" onClose={()=>{}}/>);
+ const bars=await screen.findAllByRole('progressbar');
+ expect(bars).toHaveLength(2);
+ expect(screen.getByRole('progressbar',{name:/node-1/}).getAttribute('aria-valuenow')).toBe('52');
+ expect(screen.getByRole('progressbar',{name:/node-2/}).hasAttribute('aria-valuenow')).toBe(false);
+});

@@ -1,3 +1,4 @@
+import {LIBLIB_VIDEOS} from './liblib';
 import { VIDU_VIDEO_MODELS } from './vidu';
 import {parseTimedPrompt} from './timedPrompt';
 import type { StudioNode, VideoProject } from './model';
@@ -25,7 +26,7 @@ function settingsSignature(project: VideoProject, node: StudioNode) {
 /** A video input can be a linked table, a pasted table, or one long shot. Keep the original node as
  * part one. Extra parts have independent approvals/jobs, never a hidden HTTP loop. */
 export function directVideoShots(project: VideoProject, node: StudioNode, durations: number[], id: (prefix:string) => string, chainFromTail?:boolean) {
-  if (node.capabilityId !== 'video.generate') return;
+  if (node.capabilityId !== 'video.generate' || node.params.continuousBoardId) return;
   const tag = readTimedShot(node);
   if (tag && (!tag.direct || tag.order !== 1)) return;
   const incoming = project.graph.edges.filter(e => e.targetNodeId === node.id);
@@ -39,7 +40,7 @@ export function directVideoShots(project: VideoProject, node: StudioNode, durati
   const model=node.providerBinding?.modelId??'';
   // Standalone Vidu requests have a hard duration limit in the editor. An out-of-range
   // input must fail validation, not turn into several billable requests.
-  const nativeClip = Object.hasOwn(VIDU_VIDEO_MODELS,model) || model==='kling-4.5-preview' ||
+  const nativeClip = model.startsWith('libtv-video-') || Object.hasOwn(LIBLIB_VIDEOS,model) || Object.hasOwn(VIDU_VIDEO_MODELS,model) || model==='kling-4.5-preview' ||
     (['kling-4.0','kling-4.0-flash','jimeng_ti2v_v30_pro'].includes(model) &&
       typeof seconds==='number' && durations.includes(seconds));
   const needsTiming = !nativeClip && typeof seconds === 'number' && seconds > 0 && !!short.length && !short.includes(seconds);

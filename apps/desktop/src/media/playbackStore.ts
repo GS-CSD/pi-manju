@@ -9,7 +9,7 @@ const types = {mp4:'video/mp4',wav:'audio/wav'} as const;
 type Format = keyof typeof types;
 const validProject = /^[\w-]{1,160}$/;
 
-async function writePlayback(outputs:string, projectId:string, format:Format,
+export async function writePlayback(outputs:string, projectId:string, format:Format,
   stream:AsyncIterable<Uint8Array>, expected?:string) {
   if (!validProject.test(projectId)) throw Error('Invalid project');
   await mkdir(outputs,{recursive:true});

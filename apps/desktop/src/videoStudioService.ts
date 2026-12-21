@@ -1,3 +1,5 @@
+import {createLiblibManifest,LIBLIB_BASE,LIBLIB_MODELS,LiblibInputError} from '@jarvis/runtime/videoStudio/providerHub';
+import {serializeLiblibCredentials} from './liblibSigning';
 import cindyModelRoutes from './agent/pi/cindyModelRoutes.json';
 import { serializeJimengCredentials } from "./jimengSigning";
 import { randomUUID } from "node:crypto";
@@ -111,7 +113,7 @@ export type VideoStudioServiceDependencies = {
 };
 
 export type StudioAgentModelMetadata = {input?: Array<'text'|'image'>; reasoning?: boolean; contextWindow?: number; maxTokens?: number};
-export type StudioGptConnection = { modelMetadata?: Record<string, StudioAgentModelMetadata>; provider: string; name: string; baseUrl: string; api: "openai-responses" | "openai-completions" | "anthropic-messages"; models: string[]; apiKey?: string; headers?: Record<string,string>; modelNames?: Record<string,string>; routes?: {api:string; baseUrl:string; models:string[]}[] };
+export type StudioGptConnection = { catalogState?: "loading"|"unavailable"; modelMetadata?: Record<string, StudioAgentModelMetadata>; provider: string; name: string; baseUrl: string; api: "openai-responses" | "openai-completions" | "anthropic-messages"; models: string[]; apiKey?: string; headers?: Record<string,string>; modelNames?: Record<string,string>; routes?: {api:string; baseUrl:string; models:string[]}[] };
 
 export type VideoStudioService = {
   listProviderConnections(): Promise<ProviderConnectionSummary[]>;
@@ -320,7 +322,7 @@ function summarizeProvider(profile: ProviderConnectionProfile, manifest?: Provid
   return {
     ...structuredClone(connection),
     ...(templateId ? { templateId } : {}),
-    ...(isJimengManifest(manifest) ? { credentialType: "access-key" as const } : {}),
+    ...(isJimengManifest(manifest) || manifest?.id==='liblibai' ? { credentialType: "access-key" as const } : {}),
     credentials: credentials.map(({ alias, enabled, health }) => ({
       alias,
       enabled,
@@ -401,6 +403,8 @@ export function createVideoStudioService(
     },
 
     saveProviderConnection(input) {
+      if(input.id.startsWith('libtv-cli-')||input.manifest?.id==='studio-libtv-cli'||Object.values(input.manifest?.operations??{}).some(op=>op.requestAdapter?.startsWith('libtv-')))
+        return Promise.reject(Error('LibTV CLI 仅通过本机登录接入。'));
       return enqueue(async () => {
         const catalog = await dependencies.providerStore.load();
         const existing = catalog.connections.find(item => item.id === input.id);
@@ -423,6 +427,17 @@ export function createVideoStudioService(
           if (input.manualModelIds?.some(id=>!Object.hasOwn(KLING_MODELS,id))) throw Error('请选择可灵内置模型。');
           if (/^Bearer\s/i.test(input.apiKey?.trim()??'')) throw Error('只需填写可灵 API Key，请移除 Bearer 前缀。');
         }
+        const liblib=manifest.id==='liblibai';
+        if(liblib || templateId==='liblibai' || existing?.manifestId==='liblibai' ||
+           Object.values(manifest.operations).some(op=>op.requestAdapter?.startsWith('liblib-')||op.responseAdapter==='liblib-media')){
+          if(!liblib || templateId!=='liblibai' || input.baseUrl.replace(/\/+$/,'')!==LIBLIB_BASE ||
+            !isDeepStrictEqual(manifest,parseProviderManifest(createLiblibManifest())) ||
+            (input.discoveryMode??existing?.discoveryMode)!=='manual' || input.apiKey?.trim() ||
+            Object.keys(input.fixedHeaders??{}).length || Object.keys(input.fixedQuery??{}).length ||
+            input.manualModelIds?.some(id=>!Object.hasOwn(LIBLIB_MODELS,id)))
+            throw new LiblibInputError('请使用 LiblibAI 官方地址、内置模型和 AccessKey、SecretKey。');
+          if(existing && existing.manifestId!=='liblibai')throw new LiblibInputError('请单独创建 LiblibAI 连接。');
+        }
         const unifiedJimeng = manifest.id === 'volcengine-jimeng';
         if (templateId === 'jimeng' || unifiedJimeng) {
           if (!isDeepStrictEqual(manifest, parseProviderManifest(createJimengManifest())) ||
@@ -431,8 +446,10 @@ export function createVideoStudioService(
         const jimeng = isJimengManifest(manifest);
         if (jimeng && (new URL(input.baseUrl).origin !== 'https://visual.volcengineapi.com' || !['','/'].includes(new URL(input.baseUrl).pathname))) throw Error('即梦官方连接必须使用 https://visual.volcengineapi.com。');
         if (jimeng && input.apiKey?.trim()) throw Error('即梦使用 AK/SK，请分别填写 Access Key 和 Secret Key。');
-        if (!jimeng && (input.accessKeyId || input.secretAccessKey)) throw Error('当前接口使用 API Key，不使用即梦 AK/SK。');
-        const newSecretValue = jimeng && (input.accessKeyId || input.secretAccessKey) ? serializeJimengCredentials(input.accessKeyId, input.secretAccessKey) : input.apiKey?.trim();
+        if (!liblib && !jimeng && (input.accessKeyId || input.secretAccessKey)) throw Error('当前接口使用 API Key，不使用即梦 AK/SK。');
+        const newSecretValue = (liblib || jimeng) && (input.accessKeyId || input.secretAccessKey)
+          ? (liblib?serializeLiblibCredentials:serializeJimengCredentials)(input.accessKeyId,input.secretAccessKey)
+          : input.apiKey?.trim();
         if (existing && isJimengManifest(catalog.manifests.find(item=>item.id===existing.manifestId)) !== jimeng && existing.credentials.length && !newSecretValue) throw Error('接口鉴权类型已改变，请填写对应的新凭证。');
         const hasNewApiKey = Boolean(newSecretValue);
         let profile = parseProviderConnectionProfile({
@@ -447,7 +464,7 @@ export function createVideoStudioService(
           allowPrivateNetwork: input.allowPrivateNetwork ?? false,
           fixedHeaders: input.fixedHeaders ?? {},
           fixedQuery: input.fixedQuery ?? {},
-          discoveryMode: input.discoveryMode ?? "remote",
+          discoveryMode: liblib ? "manual" : input.discoveryMode ?? "remote",
           credentials: existing?.credentials ?? []
         });
         const previousModels = catalog.models.filter(model => model.connectionId === profile.id);
@@ -470,7 +487,7 @@ export function createVideoStudioService(
           const previous = sameApi ? previousModels.find(model => model.remoteId === remoteId) : undefined;
           if (previous) return previous;
           const model = classifyModelCapabilities({ connectionId: profile.id, remoteId, displayName: remoteId, rawMetadata: {}, capabilities: [], discoveredAt: now() }, manifest);
-          const names = jimeng ? JIMENG_MODELS : manifest.id==='kling' ? KLING_MODELS : manifest.id==='vidu' ? VIDU_MODELS : undefined;
+          const names = liblib ? LIBLIB_MODELS : jimeng ? JIMENG_MODELS : manifest.id==='kling' ? KLING_MODELS : manifest.id==='vidu' ? VIDU_MODELS : undefined;
           if (names && Object.hasOwn(names,remoteId)) {
             model.displayName=names[remoteId];
             model.capabilities=model.capabilities.filter(cap=>cap.source==='manifest');
@@ -529,6 +546,7 @@ export function createVideoStudioService(
       return enqueue(async () => {
         const catalog = await dependencies.providerStore.load();
         const existing = requireProvider(catalog, input.connectionId);
+        if(existing.manifestId==='liblibai')throw new LiblibInputError('请在连接中更新 LiblibAI 的 AccessKey 和 SecretKey。');
         if (isJimengManifest(catalog.manifests.find(item=>item.id===existing.manifestId))) throw Error('即梦 AK/SK 请在连接配置中更新，不支持 API Key 凭证池。');
         if (existing.credentials.some(item => item.alias === input.alias.trim())) {
           throw new Error(`Provider credential alias ${input.alias.trim()} already exists.`);
@@ -687,6 +705,7 @@ export function createVideoStudioService(
       const decision = routeModelRequest({ ...input, catalog: routeCatalog(catalog) });
       if (!decision.selected) return { decision };
       const profile = requireProvider(catalog, decision.selected.connectionId);
+      if(profile.manifestId==='liblibai')return {decision};
       for (const alias of decision.selected.credentialAliases) {
         const credential = profile.credentials.find(item => item.alias === alias);
         if (!credential) continue;
@@ -746,6 +765,7 @@ export function createVideoStudioService(
         const connection = providerConnectionForExecution(profile);
         const manifest = catalog.manifests.find(item => item.id === profile.manifestId);
         if (!manifest) throw new Error(`Video Studio provider manifest ${profile.manifestId} was not found.`);
+        if(profile.manifestId==='liblibai')return structuredClone(catalog.models.filter(m=>m.connectionId===profile.id));
         const models = await discoverProviderModels(connection, manifest, {
           fetchImpl: profile.agentProtocol === 'anthropic-messages' ? (url, init) => {
             const headers = new Headers(init?.headers);

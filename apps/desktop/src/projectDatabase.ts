@@ -1,3 +1,4 @@
+import { isConversationId } from "./studioConversation";
 import type { PiToolAudit } from "./agent/tools/systemTools";
 import { mkdir, chmod } from "node:fs/promises";
 import { buildScriptWorkflow } from "./scriptWorkflow";
@@ -25,9 +26,10 @@ export type RemoveStoredProjectInput = { id: string; expectedVersion: number };
 export type DeleteStoredProjectInput = RemoveStoredProjectInput & { confirmationTitle: string };
 export type StudioChatMessage = { id: string; role: "user" | "assistant" | "system"; text: string; localCommand?: boolean };
 export type StoredStudioChatMessage = StudioChatMessage & { sequence: number; createdAt: string };
-export type StudioChatPage = { messages: StoredStudioChatMessage[]; hasMore: boolean; nextBefore?: number };
-export type LoadStudioChatInput = { projectId: string; before?: number; limit?: number };
-export type AppendStudioChatInput = { projectId: string; messages: StudioChatMessage[] };
+export type StudioConversation = { id: string; title: string };
+export type StudioChatPage = { conversations?: StudioConversation[]; messages: StoredStudioChatMessage[]; hasMore: boolean; nextBefore?: number };
+export type LoadStudioChatInput = { conversationId?: string; projectId: string; before?: number; limit?: number };
+export type AppendStudioChatInput = { conversationId?: string; projectId: string; messages: StudioChatMessage[] };
 export class ProjectDatabaseError extends Error {
   constructor(public readonly code: "PROJECT_CONFLICT" | "PROJECT_ARCHIVED" | "PROJECT_INVALID" | "PROJECT_ACTIVE" | "PROJECT_DATABASE_VERSION" | "CHAT_CONFLICT", message: string) { super(message); }
 }
@@ -74,6 +76,16 @@ export function createProjectDatabase(filename: string) {
         "CREATE TABLE IF NOT EXISTS script_planning_ledgers (project_id TEXT NOT NULL, source_node_id TEXT NOT NULL, source_hash TEXT NOT NULL, snapshot TEXT NOT NULL, PRIMARY KEY(project_id,source_node_id,source_hash))",
         "PRAGMA user_version=1"
       ], "write");
+      // Old messages retain the original project conversation and sequence numbers.
+      const migration = await db.transaction("write");
+      try {
+        const columns = await migration.execute("PRAGMA table_info(studio_chat_messages)");
+        if (!columns.rows.some(row => row.name === "conversation_id")) {
+          await migration.execute("ALTER TABLE studio_chat_messages ADD COLUMN conversation_id TEXT NOT NULL DEFAULT ''");
+        }
+        await migration.execute("CREATE INDEX IF NOT EXISTS studio_chat_threads ON studio_chat_messages(project_id,conversation_id,sequence DESC)");
+        await migration.commit();
+      } finally { migration.close(); }
       return db;
     } catch (error) { db.close(); client = undefined; ready = undefined; throw error; }
   })();
@@ -206,7 +218,7 @@ export function createProjectDatabase(filename: string) {
         const repository=scriptPlanningRepository(async operation=>operation(tx));
         const ledger=await repository.startScriptPlanning(key);
         const batchId=createHash('sha256').update(JSON.stringify(proposal)).digest('hex');
-        const progress=await repository.recordScriptPlanningBatch({...key,batchId,lineStart:report.coveredLineStart,lineEnd:report.coveredLineEnd,shotCount:(input.plan as {shots:unknown[]}).shots.length,expectedVersion:ledger.version});
+        const progress=report.characters.length?ledger:await repository.recordScriptPlanningBatch({...key,batchId,lineStart:report.coveredLineStart,lineEnd:report.coveredLineEnd,shotCount:(input.plan as {shots:unknown[]}).shots.length,expectedVersion:ledger.version});
         const next=applyProjectPatch(current,proposal,createVideoStudioCapabilityRegistry().asValidationMap(),{revisionId:`planning_${randomUUID()}`,now:new Date().toISOString()}).project;
         const stored=await store(tx,{project:next,expectedVersion:input.expectedVersion});
         return {project:stored,ledger:progress};
@@ -396,17 +408,23 @@ export function createProjectDatabase(filename: string) {
       return rows.rows.map(row=>JSON.parse(String(row.record)) as PiToolAudit);
     },
     async loadChat(input: LoadStudioChatInput): Promise<StudioChatPage> {
-      if (!input || Object.keys(input).some(key => !["projectId", "before", "limit"].includes(key))) throw invalid();
+      if (!input || (input.conversationId !== undefined && !isConversationId(input.conversationId)) || Object.keys(input).some(key => !["projectId", "conversationId", "before", "limit"].includes(key))) throw invalid();
       const id = identifier(input.projectId), limit = input.limit ?? 50;
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 || input.before !== undefined && (!Number.isSafeInteger(input.before) || input.before < 1)) throw invalid();
       const db = await initialize();
-      const rows = (await db.execute({ sql: `SELECT * FROM studio_chat_messages WHERE project_id=?${input.before === undefined ? "" : " AND sequence<?"} ORDER BY sequence DESC LIMIT ?`, args: input.before === undefined ? [id, limit + 1] : [id, input.before, limit + 1] })).rows;
+      const args = [id, input.conversationId ?? "", ...(input.before === undefined ? [] : [input.before]), limit + 1];
+      const conversations = input.before === undefined ? (await db.execute({ sql: `SELECT c.conversation_id, substr(m.text,1,42) AS title
+        FROM (SELECT conversation_id, min(CASE WHEN role='user' THEN sequence END) AS first_user, max(sequence) AS last_message
+          FROM studio_chat_messages WHERE project_id=? GROUP BY conversation_id) c
+        LEFT JOIN studio_chat_messages m ON m.sequence=c.first_user ORDER BY c.last_message DESC`, args: [id] })).rows
+        .map(row => ({ id: String(row.conversation_id), title: String(row.title ?? "").replace(/\s+/g, " ").trim() })) : undefined;
+      const rows = (await db.execute({ sql: `SELECT * FROM studio_chat_messages WHERE project_id=? AND conversation_id=?${input.before === undefined ? "" : " AND sequence<?"} ORDER BY sequence DESC LIMIT ?`, args })).rows;
       const messages = rows.slice(0, limit).reverse().map(row => ({ id: String(row.id), role: String(row.role) as StudioChatMessage["role"], text: String(row.text), ...(Number(row.local_command) ? { localCommand: true } : {}), sequence: Number(row.sequence), createdAt: String(row.created_at) }));
-      return { messages, hasMore: rows.length > limit, ...(messages.length ? { nextBefore: messages[0].sequence } : {}) };
+      return { ...(conversations?.length && { conversations }), messages, hasMore: rows.length > limit, ...(messages.length ? { nextBefore: messages[0].sequence } : {}) };
     },
     appendChat(input: AppendStudioChatInput): Promise<void> {
-      if (!input || Object.keys(input).some(key => !["projectId", "messages"].includes(key)) || !Array.isArray(input.messages) || !input.messages.length || input.messages.length > 100) return Promise.reject(invalid());
-      const projectId = identifier(input.projectId);
+      if (!input || (input.conversationId !== undefined && !isConversationId(input.conversationId)) || Object.keys(input).some(key => !["projectId", "conversationId", "messages"].includes(key)) || !Array.isArray(input.messages) || !input.messages.length || input.messages.length > 100) return Promise.reject(invalid());
+      const projectId = identifier(input.projectId), conversationId = input.conversationId ?? "";
       const messages = input.messages.map(message => {
         if (!message || Object.keys(message).some(key => !["id", "role", "text", "localCommand"].includes(key)) || !["user", "assistant", "system"].includes(message.role) || typeof message.text !== "string" || !message.text.trim() || message.text.length > 64_000 || message.localCommand !== undefined && typeof message.localCommand !== "boolean") throw invalid();
         return { id: identifier(message.id), role: message.role, text: message.text, localCommand: Boolean(message.localCommand) };
@@ -417,12 +435,12 @@ export function createProjectDatabase(filename: string) {
         if (!project) throw invalid();
         if (project.archived_at) throw new ProjectDatabaseError("PROJECT_ARCHIVED", "项目已归档，未追加聊天消息。");
         for (const message of messages) {
-          const previous = (await tx.execute({ sql: "SELECT role,text,local_command FROM studio_chat_messages WHERE project_id=? AND id=?", args: [projectId, message.id] })).rows[0];
+          const previous = (await tx.execute({ sql: "SELECT role,text,local_command,conversation_id FROM studio_chat_messages WHERE project_id=? AND id=?", args: [projectId, message.id] })).rows[0];
           if (previous) {
-            if (previous.role !== message.role || previous.text !== message.text || Number(previous.local_command) !== Number(message.localCommand)) throw new ProjectDatabaseError("CHAT_CONFLICT", "聊天记录 ID 冲突，原记录未覆盖，请备份当前消息。");
+            if (previous.conversation_id !== conversationId || previous.role !== message.role || previous.text !== message.text || Number(previous.local_command) !== Number(message.localCommand)) throw new ProjectDatabaseError("CHAT_CONFLICT", "聊天记录 ID 冲突，原记录未覆盖，请备份当前消息。");
             continue;
           }
-          await tx.execute({ sql: "INSERT INTO studio_chat_messages(project_id,id,role,text,local_command,created_at) VALUES(?,?,?,?,?,?)", args: [projectId, message.id, message.role, message.text, Number(message.localCommand), new Date().toISOString()] });
+          await tx.execute({ sql: "INSERT INTO studio_chat_messages(project_id,id,role,text,local_command,created_at,conversation_id) VALUES(?,?,?,?,?,?,?)", args: [projectId, message.id, message.role, message.text, Number(message.localCommand), new Date().toISOString(), conversationId] });
         }
       });
     },

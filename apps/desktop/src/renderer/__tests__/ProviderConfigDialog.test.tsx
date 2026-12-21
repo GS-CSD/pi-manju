@@ -409,3 +409,32 @@ it('configures Vidu through one API key and four built-in models',async()=>{
     baseUrl:'https://api.vidu.cn',manualModelIds:['viduq4-preview','viduq3-pro','viduq3-turbo','viduq2']})));
   expect(props.onDiscover).not.toHaveBeenCalled();
 });
+
+it('configures LibTV with the LiblibAI AK/SK pair and built-in image and video routes',async()=>{
+  const props=fixture([]);render(<ProviderConfigDialog {...props}/>);
+  fireEvent.click(screen.getByRole('button',{name:/^官方渠道/}));
+  fireEvent.click(screen.getByRole('button',{name:'配置 LibTV · LiblibAI'}));
+  expect(screen.queryByLabelText('连接 API Key')).toBeNull();
+  for(const name of ['LibDream 4.5','可灵 O1 · LiblibAI'])
+    expect(screen.getByRole('button',{name})).toHaveAttribute('aria-pressed','true');
+  fireEvent.change(screen.getByLabelText('LiblibAI Access Key'),{target:{value:'test-ak'}});
+  fireEvent.change(screen.getByLabelText('LiblibAI Secret Key'),{target:{value:'test-secret'}});
+  fireEvent.click(screen.getByRole('button',{name:'保存连接'}));
+  await waitFor(()=>expect(props.onSave).toHaveBeenCalledWith(expect.objectContaining({templateId:'liblibai',baseUrl:'https://openapi.liblibai.cloud',
+    accessKeyId:'test-ak',secretAccessKey:'test-secret',manualModelIds:expect.arrayContaining(['liblib-dream45','liblib-kling-video-o1'])})));
+  expect(props.onDiscover).not.toHaveBeenCalled();
+});
+
+it('offers CLI browser login in model providers without API credentials or a duplicate connection',async()=>{
+  const libtvAccount=vi.fn().mockResolvedValueOnce({installed:true,loggedIn:false,version:'1.2.1',images:0,videos:0})
+    .mockResolvedValue({installed:true,loggedIn:true,version:'1.2.1',images:27,videos:43,connectionId:'account'});
+  const changed=vi.fn();
+  render(<ProviderConfigDialog {...fixture([])} storageBridge={{libtvAccount} as unknown as import('../../videoStudioBridge').VideoStudioBridge} onCatalogChanged={changed}/>);
+  fireEvent.click(screen.getByRole('button',{name:/LibTV CLI 登录/}));
+  await screen.findByText('等待登录');
+  expect(screen.queryByLabelText('连接 API Key')).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'浏览器登录'}));
+  expect(await screen.findByText(/已登录 · 27 个图片模型 · 43 个视频模型/)).toBeVisible();
+  expect(libtvAccount).toHaveBeenCalledWith('login');
+  expect(changed).toHaveBeenCalledOnce();
+});

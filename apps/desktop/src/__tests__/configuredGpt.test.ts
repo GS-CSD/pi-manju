@@ -29,3 +29,19 @@ it('loads the saved desktop GPT for the default Studio profile without listing i
    expect(changed).not.toHaveProperty('apiKey');
  }finally{await rm(root,{recursive:true,force:true})}
 });
+
+it('returns the configured route while a slow probe runs and reuses its actual result',async()=>{
+  let resolve!:(rows:{id:string;name:string}[])=>void;
+  const discover=vi.fn(()=>new Promise<{id:string;name:string}[]>(r=>{resolve=r;}));
+  const read=createConfiguredGptReader(discover,5);
+  const root=await mkdtemp(path.join(tmpdir(),'studio-catalog-'));
+  try{
+    await writeFile(path.join(root,'.jarvis-model-config.json'),JSON.stringify({model:'gpt-5',apiKey:'fixture',baseUrl:'https://relay.example'}));
+    const pending=await read(root,root);
+    expect(pending).toMatchObject({catalogState:'loading',models:['gpt-5']});
+    expect(pending).not.toHaveProperty('apiKey');
+    resolve([{id:'gpt-latest',name:'current'}]);
+    expect((await read(root,root))?.models).toEqual(['gpt-latest']);
+    expect(discover).toHaveBeenCalledOnce();
+  }finally{await rm(root,{recursive:true,force:true});}
+});

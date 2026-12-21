@@ -25,6 +25,8 @@ const brands: Record<string, ModelBrand> = {
   meta: { key: 'meta', label: 'Meta', logoKind: 'meta' },
   xai: { key: 'xai', label: 'xAI', logoKind: 'xai' },
   jimeng: { key: 'jimeng', label: '即梦 Jimeng AI', logoKind: 'volcengine' },
+  'libtv-cli':{key:'libtv-cli',label:'LibTV CLI',logoKind:'libtv-cli'},
+  liblibai: {key:'liblibai',label:'LibTV · LiblibAI',logoKind:'liblibai'},
   vidu: { key: 'vidu', label: 'Vidu', logoKind: 'vidu' },
   kling: { key: 'kling', label: '可灵 Kling AI', logoKind: 'kling' },
   minimax: { key: 'minimax', label: 'MiniMax', logoKind: 'minimax' },
@@ -63,6 +65,8 @@ export function modelBrand(model: Pick<CatalogModel, 'id'>): ModelBrand | undefi
   }
   const families: Array<[RegExp, string]> = [
     [/^jimeng_/, 'jimeng'],
+    [/^libtv-/, 'libtv-cli'],
+    [/^liblib-/, 'liblibai'],
     [/^viduq/, 'vidu'],
     [/^kling-/, 'kling'],
     [/^(?:minimax-|image-01|speech-2)/, 'minimax'],

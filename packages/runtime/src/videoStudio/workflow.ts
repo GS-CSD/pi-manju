@@ -1,3 +1,7 @@
+import {portraitBatch} from './portraitPlan';
+import {codexImagePrefix} from './codexImage';
+import {libtvConnection} from './libtvCli';
+import {continuousInput} from './motionWorkflow';
 import {shotDependencies} from './graphDependencies';
 import {outputsFor} from './nodeOutputs';
 import {continuationPlan,previousSegmentVideo,shotStart} from './shotContinuationFrame';
@@ -55,9 +59,74 @@ export type CanvasWorkflowRun = {
 export function canvasWorkflowActiveNodeIds(run: CanvasWorkflowRun): string[] {
   return run.activeNodeIds ?? (run.activeNodeId ? [run.activeNodeId] : []);
 }
-export type StartCanvasWorkflowInput = { project: VideoProject; approvedNodeIds: string[]; targetNodeId?: string; storyboardId?: string; storyboardImages?: StoryboardImages };
+export type StartCanvasWorkflowInput = { portraitGroup?:string; project: VideoProject; approvedNodeIds: string[]; targetNodeId?: string; storyboardId?: string; storyboardImages?: StoryboardImages };
 export function isCanvasWorkflowActive(run: CanvasWorkflowRun): boolean {
   return ["queued", "running", "stopping"].includes(run.status);
+}
+
+export function workflowRateLimited(job: VideoStudioJob) {
+  return job.status === 'retrying' && (job.diagnostics?.httpStatus === 429 ||
+    (job.diagnostics?.httpStatus == null && job.error?.message.includes('HTTP 429.')));
+}
+
+// The host supplies all runs. The status panel can explain local contention
+// with the same rules without exposing other projects' jobs.
+export function workflowCapacity(runs: Iterable<CanvasWorkflowRun>, limits: CanvasWorkflowScheduling, now = Date.now()) {
+  let nextRelease = Infinity;
+  let total = 0, codex = 0;
+  const busy = new Map<string, number>();
+  const throttled = new Set<string>();
+  const canvases = new Set<string>();
+  const canvasKey = (projectId: string, connection: string) => JSON.stringify([projectId, connection]);
+  function occupy(projectId: string, connection?: string) {
+    total++;
+    if (!connection) return;
+    busy.set(connection, (busy.get(connection) ?? 0) + 1);
+    if (connection.startsWith(codexImagePrefix)) codex++;
+    if (libtvConnection(connection)) canvases.add(canvasKey(projectId, connection));
+  }
+  for (const run of runs) {
+    const active = new Set(canvasWorkflowActiveNodeIds(run));
+    for (const [id, job] of Object.entries(run.jobs)) {
+      if (!['succeeded', 'failed', 'cancelled'].includes(job.status)) active.add(id);
+      else if (!isCanvasWorkflowActive(run)) active.delete(id);
+    }
+    if (!active.size) continue;
+    const bindings = new Map(run.project.graph.nodes.map(n => [n.id, n.providerBinding?.connectionId]));
+    for (const id of active) {
+      const job = Object.hasOwn(run.jobs, id) ? run.jobs[id] : undefined;
+      const connection = bindings.get(id) ?? job?.connectionId;
+      occupy(run.projectId, connection);
+      if (connection && job && workflowRateLimited(job)) {
+        // An inactive run has no retry worker. Retain its reservation but
+        // release the connection-wide cooldown when the provider allows it.
+        if (!isCanvasWorkflowActive(run)) {
+          const due = Date.parse(job.nextPollAt ?? "");
+          if (!(due > now)) continue;
+          nextRelease = Math.min(nextRelease, due);
+        }
+        throttled.add(connection);
+      }
+    }
+  }
+  function blockedBy(projectId: string, connection?: string) {
+    if (connection) {
+      if (throttled.has(connection)) return '连接限流';
+      if (libtvConnection(connection) && canvases.has(canvasKey(projectId, connection))) return '等待同一 LibTV 画布';
+      if ((busy.get(connection) ?? 0) >= limits.maxPerConnection) return '连接并发已满';
+      if (connection.startsWith(codexImagePrefix) && codex >= 2) return 'Codex 生图并发已满';
+    }
+    if (total >= limits.maxActiveNodes) return '服务并发已满';
+  }
+  return {
+    blockedBy, nextRelease,
+    full: () => total >= limits.maxActiveNodes,
+    reserve(projectId: string, connection?: string) {
+      if (blockedBy(projectId, connection)) return false;
+      occupy(projectId, connection);
+      return true;
+    }
+  };
 }
 
 function storyboardTargets(project: VideoProject, boardId: string, images?: StoryboardImages) {
@@ -125,6 +194,9 @@ export function workflowBranch(project:VideoProject,targetNodeId:string) {
     if(!node)throw Error('上游节点已不存在，请检查连线。');
     if((node.status==='succeeded'||node.status==='cached'||!node.providerBinding) &&
         Object.values(outputsFor(project,node)).some(values=>values.length))continue;
+    if(node.params.continuousBoardId){
+      for(const frame of continuousInput(project,node).frames)if(!frame.asset)branch.add(frame.id);
+    }
     const start=shotStart(project,node);
     if(start?.kind==='tail')branch.add(start.previous.id);
     const shot=readTimedShot(node);
@@ -143,13 +215,27 @@ export function workflowBranch(project:VideoProject,targetNodeId:string) {
 }
 
 /** Read-only plan. Merely inspecting the canvas never grants execution approval. */
-export function planCanvasWorkflow(project: VideoProject, storyboardId?: string, storyboardImages?: StoryboardImages, targetNodeId?:string): CanvasWorkflowPlan {
+export function planCanvasWorkflow(project: VideoProject, storyboardId?: string, storyboardImages?: StoryboardImages, targetNodeId?:string,portraitGroup?:string): CanvasWorkflowPlan {
   const plan: CanvasWorkflowPlan = { executeNodeIds: [], reusedNodeIds: [], blockers: [] };
   if (!project.graph.nodes.length) { plan.blockers.push("画布为空，请先创建节点。"); return plan; }
   try {
     if(targetNodeId!==undefined && (storyboardId!==undefined || storyboardImages!==undefined))
       throw Error('不能同时指定目标节点和分镜范围。');
-    const branch=targetNodeId===undefined?undefined:workflowBranch(project,targetNodeId);
+    let branch=targetNodeId===undefined?undefined:workflowBranch(project,targetNodeId);
+    let portraits:Set<string>|undefined;
+    if(portraitGroup!==undefined){
+      if(typeof portraitGroup!=='string'||!portraitGroup||targetNodeId!==undefined||storyboardId!==undefined||storyboardImages!==undefined)
+        throw Error('角色定妆图必须单独审批。');
+      const batch=portraitBatch(project,portraitGroup);
+      portraits=new Set(batch.entries.map(e=>e.picture.id));
+      branch=new Set(batch.entries.flatMap(({card,picture})=>[card.id,picture.id]));
+      branch.add(batch.script.id);
+      for(const {card,picture} of batch.entries){
+        if(card.providerBinding && !outputsFor(project,card).card?.length ||
+          project.graph.edges.some(e=>e.targetNodeId===picture.id && e.sourceNodeId!==card.id))
+          throw Error('请先核对角色卡及定妆图输入。');
+      }
+    }
     plan.blockers.push(...validateShotContinuity(project,branch));
     const graph = buildCanvasAgentGraph(project, targetNodeId??project.graph.nodes[0].id,branch);
     const manualNodes = new Set<string>();
@@ -191,6 +277,10 @@ export function planCanvasWorkflow(project: VideoProject, storyboardId?: string,
         plan.reusedNodeIds.push(node.id);
         continue;
       }
+      if (node.capabilityId==="video.generate" && node.params.storyboardInput && !node.params.timedShot) {
+        plan.blockers.push("「"+node.title+"」是未分段的分镜视频，不能按一次生成审批。请在右侧核对分段用量，或在分镜表配置分段。");
+        continue;
+      }
       if (["running", "retrying", "paused"].includes(node.status) || (node.jobId && node.status === "queued")) {
         plan.blockers.push(`「${node.title}」存在未结束或结果未知的任务，请先处理原任务。`);
       } else if (!node.providerBinding) {
@@ -222,7 +312,14 @@ export function planCanvasWorkflow(project: VideoProject, storyboardId?: string,
       if(shot?.role==='image' && shot.sequence>1 && !pendingFrames.has(JSON.stringify([shot.boardId,shot.sequence-1])))
         previousShotImage(project,node);
     }
+    if(portraits && plan.executeNodeIds.some(id=>!portraits.has(id)))
+      throw Error('角色批次包含其他任务，已阻止提交。');
     const execute = new Set(plan.executeNodeIds), reused = new Set(plan.reusedNodeIds);
+    for(const id of execute){
+      const node=nodes.get(id)!;
+      if(node.params.continuousBoardId && continuousInput(project,node).frames.some(f=>!f.asset&&!execute.has(f.id)))
+        throw Error('连续运镜缺少分镜画面，请先补齐参考图。');
+    }
     for(const [id,start] of starts) {
       if(!execute.has(id) || start.kind!=='tail')continue;
       if(!execute.has(start.previous.id))previousSegmentVideo(project,start.previous);
@@ -254,6 +351,10 @@ export function applyCanvasJobResult(project: VideoProject, nodeId: string, job:
     const parents = [...new Set(next.graph.edges.filter(edge => edge.targetNodeId === nodeId)
       .flatMap(edge => next.graph.nodes.find(source => source.id === edge.sourceNodeId)?.outputAssetIds ?? []))];
     const priorOutputs = node.outputAssetIds;
+    if(node.capabilityId==='video.generate' && node.params.continuousBoardId){
+      const frames=continuousInput(next,node).pictures;
+      parents.splice(0,parents.length,...frames.flatMap(f=>f.asset?[f.asset.id]:[]));
+    }
     if(node.capabilityId==='video.generate' && node.params.timedShot && job.previousFrameId){
       parents.splice(0,parents.length,job.previousFrameId);
       if(job.identityFrameId && job.identityFrameId!==job.previousFrameId)parents.push(job.identityFrameId);
@@ -262,12 +363,21 @@ export function applyCanvasJobResult(project: VideoProject, nodeId: string, job:
       // Legacy jobs may have been generated out of order without a reference.
       if(job.previousFrameId && !parents.includes(job.previousFrameId))parents.push(job.previousFrameId);
     }
+    // Generated video providers return the requested duration in the node
+    // contract even when their media response omits container metadata. Keep
+    // that verified contract on the asset so the Agent and timeline editor can
+    // compose clips without asking the user to restate it or guessing.
+    const rawDuration = node.params.duration ?? node.params.durationSeconds;
+    const requestedDuration = node.capabilityId === "video.generate" &&
+      typeof rawDuration === "number" && Number.isFinite(rawDuration) && rawDuration > 0
+      ? rawDuration : undefined;
     node.outputAssetIds = job.outputs.map((output, index) => {
       const id = `${job.id}_output_${index + 1}`;
       next.assetIndex[id] = { id, kind: output.text ? "text" : kind, name: `${node.title} 结果 ${index + 1}`, uri: output.uri,
         ...(output.localVideoUri ? {localVideoUri:output.localVideoUri} : {}),
         ...(output.text ? { text: output.text } : {}),
         ...(output.checksum ? { checksum: output.checksum } : {}), ...(output.mimeType ? { mimeType: output.mimeType } : {}),
+        ...(requestedDuration !== undefined ? { durationSeconds: requestedDuration } : {}),
         provenance: { source: "generated", nodeId, revisionId: job.revisionId, providerConnectionId: job.connectionId,
           ...(job.modelId ? { modelId: job.modelId } : {}), ...(job.remoteTaskId ? { providerTaskId: job.remoteTaskId } : {}),
           ...(typeof node.params.prompt === "string" ? { prompt: node.params.prompt } : {}), params: structuredClone(node.params), parentAssetIds: parents },
@@ -277,6 +387,8 @@ export function applyCanvasJobResult(project: VideoProject, nodeId: string, job:
     if (node.capabilityId === 'image.generate' && node.params.timedShot && priorOutputs.length &&
         JSON.stringify(priorOutputs) !== JSON.stringify(node.outputAssetIds)) {
       const children = new Set(next.graph.edges.filter(e => e.sourceNodeId === node.id && !isRowFrame(e,node)).map(e => e.targetNodeId));
+      const boardId=readTimedShot(node)?.boardId;
+      if(boardId)for(const n of next.graph.nodes)if(n.params.continuousBoardId===boardId)children.add(n.id);
       invalidateDraftPath(next, next.graph.nodes.filter(n => children.has(n.id) && ['succeeded','cached'].includes(n.status)).map(n => n.id));
     }
     if (node.capabilityId === "video.generate") {

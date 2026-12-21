@@ -1,7 +1,15 @@
-import {storyboardSource,storyboardTable,shotBranches,readTimedShot, shotBasis, shotImagePrompt, type ShotTableRow, type StudioAsset, type StudioNode, type VideoProject} from '@jarvis/runtime/videoStudio/browser';
+import {storyboardSource,storyboardTable,shotBranches,readTimedShot, shotBasis, shotImagePrompt, matchesImageBasis, type ShotTableRow, type StudioAsset, type StudioNode, type VideoProject} from '@jarvis/runtime/videoStudio/browser';
 
 type Frame = {tail?:boolean;node:StudioNode; basis:string; asset?:StudioAsset; issue?:string};
 export type StoryboardFrames = Map<number,Frame>;
+
+export function tailFrameLabel(asset:StudioAsset|undefined){
+  const meta=asset?.provenance.params;
+  if(meta?.selection==='decoded_last_frame' && typeof meta.frameIndex==='number' &&
+     typeof meta.sampledAtSeconds==='number' && meta.frameIndex+1===meta.decodedFrameCount)
+    return '原片末帧 · '+meta.decodedFrameCount+'/'+meta.decodedFrameCount+' · '+meta.sampledAtSeconds.toFixed(3)+' 秒';
+  return typeof meta?.outSeconds==='number'?'历史剪辑取帧':'上段参考图';
+}
 
 /** Never pair by graph order, a reference input or the position of an asset in the project. */
 export function indexStoryboardFrames(project:VideoProject,showUploads=false) {
@@ -82,6 +90,6 @@ export function indexStoryboardFrames(project:VideoProject,showUploads=false) {
 export function frameForRow(frames:StoryboardFrames|undefined,sequence:number,shared:string,row:ShotTableRow): {issue?:string;node?:StudioNode;asset?:StudioAsset} {
   const frame=frames?.get(sequence);
   if(!frame)return {issue:'待生图'};
-  if(frame.basis!==shotBasis(shotImagePrompt(shared,row)))return {issue:'首帧已过期'};
+  if(!matchesImageBasis(frame.basis,shared,row))return {issue:'首帧已过期'};
   return frame;
 }

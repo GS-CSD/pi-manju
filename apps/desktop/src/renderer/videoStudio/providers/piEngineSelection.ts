@@ -30,7 +30,9 @@ export function initialEngineSelection(): EngineSelection {
       if (typeof key === 'string' && key.length <= 2048) choices[engine] = key;
     }
   } catch { /* Corrupt or inaccessible preferences never select a model. */ }
-  return { engine: isStudioEngine(saved) ? saved : "pi", choice: "", initialized: false, explicit: isStudioEngine(saved), choices };
+  // Codex is the planning authority. Pi and DSH remain available as explicit
+  // user-selected engines for specialized sessions.
+  return { engine: isStudioEngine(saved) ? saved : "codex", choice: "", initialized: false, explicit: isStudioEngine(saved), choices };
 }
 
 function available(status: PiStudioStatus | undefined, engine: StudioEngine, choice: string) {
@@ -39,14 +41,28 @@ function available(status: PiStudioStatus | undefined, engine: StudioEngine, cho
 
 export function reconcileEngineSelection(current: EngineSelection, status: PiStudioStatus): EngineSelection {
   if (!status.available) return current;
-  const engine = !current.initialized && !current.explicit ? status.model?.engine ?? status.engine ?? "pi" : current.engine;
+  const first = !current.initialized && !current.explicit;
+  const codex = compatibleModels(status, "codex");
+  const engine = first && !codex.length && !current.choices.codex
+    ? status.model?.engine ?? status.engine ?? (status.model ? "pi" : current.engine)
+    : current.engine;
   const choices = {...current.choices};
+  const partial = (key:string|undefined) => !!status.partialCatalog && !!key &&
+    key.startsWith("["+JSON.stringify(status.partialCatalog.provider)+",");
+  if (partial(current.choice) && choices[current.engine]===undefined)choices[current.engine]=current.choice;
+  if (!current.initialized && !current.explicit && status.model) {
+    const preferredKey = modelKey(status.model);
+    for (const candidate of engines) {
+      if (compatibleModels(status, candidate).some(model => modelKey(model) === preferredKey) && choices[candidate] === undefined) choices[candidate] = preferredKey;
+    }
+  }
   // Empty is an intentional selection after removal. Never substitute a same-ID model from another supplier.
   for (const key of engines) {
-    if (choices[key] !== undefined) choices[key] = available(status, key, choices[key]!);
+    if (choices[key] !== undefined && !partial(choices[key])) choices[key] = available(status, key, choices[key]!);
   }
   const preferred = !current.initialized && status.model ? modelKey(status.model) : current.choice;
-  const choice = available(status, engine, choices[engine] ?? preferred);
+  const choice = available(status, engine, choices[engine] ?? preferred) ||
+    (first && engine==="codex" && !status.partialCatalog && choices.codex===undefined && codex.length===1 ? modelKey(codex[0]) : "");
   return { ...current, engine, initialized: true, choice, choices };
 }
 

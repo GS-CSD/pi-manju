@@ -1,3 +1,6 @@
+import {VideoProgressScope} from '../videoStudio/canvas/VideoGenerationProgress';
+import type {CanvasWorkflowRun} from '@jarvis/runtime/videoStudio/browser';
+import type {VideoStudioJob} from '@jarvis/runtime/videoStudio/jobs';
 import "@testing-library/jest-dom/vitest";
 import { fireEvent, render, screen, within, cleanup } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +15,42 @@ describe("type-specific studio nodes", () => {
     render(<StudioNodeContent node={node('video.generate')} firstFrame={{ id: 'frame', kind: 'image', name: 'Uploaded frame', uri: 'https://cdn.example/frame.png', createdAt: '2026-11-16T00:00:00Z', provenance: { source: 'upload', parentAssetIds: [] } }} />);
     expect(screen.getByAltText('Uploaded frame')).toBeVisible();
     expect(screen.getByText('首帧参考 · 尚未生成视频')).toBeVisible();
+  });
+  it('shows only real progress on an active video and restores the player on completion',()=>{
+    const target=node('video.generate');
+    const job={id:'j',projectId:'p',nodeId:target.id,capabilityId:target.capabilityId,status:'queued'} as VideoStudioJob;
+    const show=(single:VideoStudioJob)=><VideoProgressScope projectId="p" single={single}>
+      <StudioNodeContent node={target} preview={{id:'movie',kind:'video',name:'原视频',uri:'https://cdn.example/video.mp4',
+        createdAt:'2026-11-16T00:00:00Z',provenance:{source:'upload',parentAssetIds:[]}}}/>
+    </VideoProgressScope>;
+    const view=render(show(job));
+    expect(screen.getByRole('progressbar',{name:/平台排队中/})).not.toHaveAttribute('aria-valuenow');
+    expect(screen.queryByLabelText('原视频')).toBeNull();
+    view.rerender(show({...job,status:'running',progress:.42}));
+    expect(screen.getByRole('progressbar',{name:/视频生成中/})).toHaveAttribute('aria-valuenow','42');
+    expect(screen.getByText('42%')).toBeVisible();
+    for(const status of ['succeeded','cancelled','paused','failed'] as const){
+      view.rerender(show({...job,status}));
+      expect(screen.queryByRole('progressbar')).toBeNull();
+      expect(screen.getByLabelText('原视频')).toBeVisible();
+    }
+    view.rerender(show({...job,projectId:'other'}));
+    expect(screen.queryByRole('progressbar')).toBeNull();
+  });
+  it('separates parallel video tasks, preparation and stopped workflow snapshots',()=>{
+    const target=node('video.generate');
+    const run={id:'w',projectId:'p',status:'running',activeNodeIds:['test','second'],jobs:{
+      test:{nodeId:'test',projectId:'p',capabilityId:'video.generate',status:'submitting',manifestId:'studio-libtv-cli'}
+    }} as unknown as CanvasWorkflowRun;
+    const show=(snapshot:CanvasWorkflowRun)=><VideoProgressScope projectId="p" run={snapshot}>
+      <StudioNodeContent node={target}/>
+      <StudioNodeContent node={{...target,id:'second',title:'Second'}}/>
+    </VideoProgressScope>;
+    const view=render(show(run));
+    expect(screen.getByRole('progressbar',{name:/LibTV 处理中/})).not.toHaveAttribute('aria-valuenow');
+    expect(screen.getByRole('progressbar',{name:/Second · 准备素材中/})).toBeVisible();
+    view.rerender(show({...run,status:'stopped'}));
+    expect(screen.queryByRole('progressbar')).toBeNull();
   });
   it("avoids occupied node footprints without moving existing nodes", () => {
     const existing = [{ ...node("image.generate"), position: { x: 100, y: 100 } }, { ...node("video.generate"), id: "second", position: { x: 530, y: 100 } }];
@@ -120,7 +159,7 @@ it('separates descriptions and images on the canvas and counts only actual shots
   const view = render(<StudioNodeContent node={board} />);
   const check = () => {
     const sheet = within(screen.getByRole('table',{name:'分镜表'}));
-    expect(sheet.getAllByRole('columnheader').map(h=>h.textContent)).toEqual(['编号','时长','景别','运镜','描述','画面','镜头分析']);
+    expect(sheet.getAllByRole('columnheader').map(h=>h.textContent)).toEqual(['编号','时长','景别','运镜','镜头描述','画面','镜头分析']);
     expect(sheet.getAllByRole('rowheader')).toHaveLength(2);
     expect(sheet.getByText('4–12s')).toBeVisible();
     expect(sheet.getByText('交代重量')).toBeVisible();

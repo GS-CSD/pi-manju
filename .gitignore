@@ -65,3 +65,6 @@ output/
 /.claude/
 /.tmp-tests/
 /.jarvis-universe-reference.png
+
+# Local LibTV CLI account and canvas bindings
+.libtv/

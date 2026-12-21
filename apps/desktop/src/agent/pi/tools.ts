@@ -1,3 +1,8 @@
+import {continuousPreview,pictureToken} from '@jarvis/runtime/videoStudio/browser';
+import {matchCuts} from '../../canvas/editing/matchCuts';
+import {planEditing} from "../../canvas/editing/planEditing";
+import {PiToolValidationError} from "../tools/errors";
+import {libtvTools} from '../../libtv/tools';
 import { buildCodeMotionDraft } from '../../canvas/drafts/codeMotionDraft';
 import { getScriptPlanningProgress } from "../../scriptPlanningProgress";
 import { z } from "zod";
@@ -16,11 +21,15 @@ import type { createProjectDatabase } from "../../projectDatabase";
 import type { createVideoStudioService } from "../../videoStudioService";
 import type { createVideoStudioExecutionService } from "../../videoStudioExecutionService";
 import type { DiscoveredModel } from "@jarvis/runtime/videoStudio/providerHub";
+import { groupAgentTools } from "../tools/agentToolCatalog";
 
 export function createPiStudioTools(services: {
   projects: ReturnType<typeof createProjectDatabase>;
   providers: ReturnType<typeof createVideoStudioService>;
   execution: ReturnType<typeof createVideoStudioExecutionService>;
+  libtv?:import('../../libtv/client').LibTVClient;
+  getVideoTail?:import('../../videoStudioBridge').VideoStudioBridge['getVideoTail'];
+  editingOutputs?:string;
   workspaceRoot?: string;
   workspaceExcludedRoots?: string[];
   blenderGatewayStatus?: () => Promise<import('../../canvas/scene/blenderGatewayTypes').BlenderGatewayStatus>;
@@ -61,13 +70,36 @@ export function createPiStudioTools(services: {
     const runtimeDiscovered = runtimeModels.map(model => ({ connectionId: `pi:${model.provider}`, remoteId: model.id, displayName: model.name, rawMetadata: { source: "pi-runtime", provider: model.provider }, discoveredAt: new Date().toISOString(), capabilities: [{ id: "chat.completions" as const, operationId: "chat.completions", verified: true, status: "confirmed" as const, source: "manual" as const }] })) as DiscoveredModel[];
     return [...providerModels, ...runtimeDiscovered];
   };
-  const registry = createPiSystemToolRegistry({
+  function workflowScope(input:Record<string,string>,context:PiToolContext) {
+    const ids = z.array(z.string().min(1).max(200)).min(1).max(500).parse(JSON.parse(input.nodeIdsJson));
+    const plan = planCanvasWorkflow(context.project,undefined,undefined,input.targetNodeId);
+    const scope = new Set(ids);
+    if (plan.blockers.length || ids.length!==plan.executeNodeIds.length || scope.size!==ids.length ||
+        plan.executeNodeIds.some(id=>!scope.has(id))) {
+      throw new PiToolValidationError([{path:"nodeIdsJson",code:"workflow_scope",
+        message:plan.blockers.length ? "工作流有阻塞项，请先用 studio_workflow_plan 核对并处理。" : "节点清单与当前工作流计划不一致。"}],"workflow_not_ready");
+    }
+    return ids;
+  }
+  let registry: ReturnType<typeof createPiSystemToolRegistry>;
+  const skillCli: PiToolHandler = async (input, context) => {
+    const skill = getStudioSkill(input.skillId, registry.list());
+    if (!skill.requiredTools.includes(input.command as never)) throw new Error(`Skill ${input.skillId} does not expose ${input.command}.`);
+    let args: unknown;
+    try { args = JSON.parse(input.argsJson); } catch { throw new Error("Skill CLI 参数必须是 JSON 对象。"); }
+    if (!args || typeof args !== "object" || Array.isArray(args)) throw new Error("Skill CLI 参数必须是 JSON 对象。");
+    return registry.execute(input.command, args, context);
+  };
+  registry = createPiSystemToolRegistry({
     ...systemHandlers,
+    studio_skill_cli: skillCli,
+    ...(services.libtv?libtvTools(services.libtv,services.execution,currentProject):{}),
     ...workspace,
     system_workspace_get: async () => services.workspaceRoot ? getPiWorkspaceStatus(services.workspaceRoot, true) : getPiWorkspaceStatus(undefined, false),
     studio_capabilities: async () => {
       const models = await allModels();
       return {
+        libtv:services.libtv?{skill:'libtv-cli',catalog:'studio_libtv_models',binding:'将型号详情中的 binding 原样交给 bindProvider，图片用 libtv.image，视频用 libtv.video。',generate:'studio_libtv_generate',requiresApproval:true}:undefined,
         nodes: createVideoStudioCapabilityRegistry().list().map(({ definition }) => ({
           id: definition.id, title: definition.title, manual: definition.manual, inputPorts: definition.inputPorts, outputPorts: definition.outputPorts,
           executionMode: definition.id === "model.generate" ? "reviewed_scene_editor_and_isolated_blender" : ["asset.import", "timeline.compose", "preview.local"].includes(definition.id) ? "browser_action" : ["document.extract", "subtitle.generate", "quality.evaluate", "blender.render", "blender.video"].includes(definition.id) ? "manual_or_legacy_only" : "confirmed_model_required",
@@ -75,13 +107,14 @@ export function createPiStudioTools(services: {
             .map(capability => ({ connectionId: model.connectionId, modelId: model.remoteId, operationId: capability.operationId })))
         })),
         codeMotion: { tool: 'studio_code_motion_draft', contract: { title: 'string', durationSeconds: 'sum of scenes, <=96', scenes: [{version:1,kind:'canvas-motion',title:'string',durationSeconds:'1..8, decimal allowed',html:'self-contained HTML Canvas; window.renderFrame(timeSeconds), absolute seconds, no own animation loop or network'}] }, maxScenes:12, sourceOnly:true, export:'code.video page starts durable headless task → FFmpeg MP4 → project assets; page visibility not required' },
-        editing: { tool: "studio_canvas_draft", contracts: OPERATION_CONTRACTS, reviewRequired: true, unavailableOperations: ["upsertAsset（必须来自真实上传或任务产物）"] },
+        editing: { skill: "studio-editing", prepare:"studio_editing_prepare", export:"studio_editing_export", tool: "studio_canvas_draft", contracts: OPERATION_CONTRACTS, reviewRequired: true, unavailableOperations: ["upsertAsset（必须来自真实上传或任务产物）"] },
         workflow: { inspect: "studio_workflow_plan", start: "studio_workflow_start", approvalRequired: true },
         tools: registry.list().filter(tool => ["ready", "approval_ready"].includes(tool.availability)).map(({ name, label, availability }) => ({ name, label, availability })),
+        toolGroups: groupAgentTools(registry.list().filter(tool => ["ready", "approval_ready"].includes(tool.availability))),
         pageActions: [
           { action: "import", entry: "素材库 → 上传文件", reason: "本地文件选择由用户完成" },
           { action: "scenePreview", entry: "建模节点 → 打开 3D 场景 → 播放", reason: "Three.js / Rapier 在浏览器运行" },
-          { action: "export", entry: "建模或剪辑节点 → 导出 MP4", reason: "浏览器录制、解码与下载；后台工具不代替页面导出" },
+          { action: "export", entry: "建模或剪辑节点 → 导出 MP4", reason: "studio_editing_export 可发起浏览器编排和导出，用户确认后执行" },
           { action: "productionApproval", entry: "项目操作 → 生产看板", reason: "用户确认内容、预算与生产阶段" },
           { action: "credentials", entry: "项目操作 → 模型与中转配置", reason: "用户管理凭据和模型能力确认" },
           { action: "autonomous", entry: "节点 → 自主 Agent", reason: "也可用 studio_autonomous_start 提交明确目标、模型与预算后逐次审批" }
@@ -102,13 +135,56 @@ export function createPiStudioTools(services: {
       catch { inputStatus = "upstream_not_ready"; }
       return { node, inputs, inputStatus, edges: context.project.graph.edges.filter(edge => edge.sourceNodeId === node.id || edge.targetNodeId === node.id) };
     },
-    studio_workflow_plan: async (_input, context) => planCanvasWorkflow(context.project),
+    studio_workflow_plan: async (input, context) => {
+      const plan=planCanvasWorkflow(context.project,undefined,undefined,input.targetNodeId);
+      const picturePlans=context.project.graph.nodes.flatMap(node=>{
+        if(!node.params.continuousBoardId||node.capabilityId!=='video.generate'||
+          (input.targetNodeId&&input.targetNodeId!==node.id&&!plan.executeNodeIds.includes(node.id)))return [];
+        try{
+          const {pictures,prompt,limit,issues}=continuousPreview(context.project,node);
+          return [{nodeId:node.id,limit,issues,prompt,pictures:pictures.map(p=>({placeholder:pictureToken(p.number),
+            status:p.asset?'ready':'pending',assetId:p.asset?.id,uses:p.uses}))}];
+        }catch{return [];}
+      });
+      const result=picturePlans.length?{...plan,picturePlans}:plan;
+      if(!input.targetNodeId)return result;
+      const byId=new Map(context.project.graph.nodes.map(node=>[node.id,node]));
+      return {...result,targetNodeId:input.targetNodeId,steps:plan.executeNodeIds.map(id=>{
+        const n=byId.get(id)!;
+        return {id,title:n.title,model:n.providerBinding?.modelId,capability:n.capabilityId,duration:n.params.duration};
+      })};
+    },
+    ...(services.editingOutputs?{studio_editing_match:async(input:Record<string,string>,context:PiToolContext)=>{
+      await currentProject(context);
+      const ids=input.clipIdsJson===undefined?undefined:z.array(z.string().min(1).max(200)).min(2).max(12).parse(JSON.parse(input.clipIdsJson));
+      const sheets=await matchCuts(services.editingOutputs!,context.project,ids,context.signal);
+      await currentProject(context);
+      return sheets;
+    }}:{}),
+    ...(services.getVideoTail?{studio_video_tail:async(input:Record<string,string>,context:PiToolContext)=>{
+      const node=context.project.graph.nodes.find(n=>n.id===input.nodeId && n.capabilityId==='video.generate');
+      const ids=node?.outputAssetIds.filter(id=>context.project.assetIndex[id]?.kind==='video');
+      if(!node || ids?.length!==1)throw new PiToolValidationError([{path:'nodeId',code:'missing_video',message:'请选择有唯一已完成视频的节点。'}],'tool_input_invalid');
+      const projectId=context.project.id,nodeId=node.id;
+      const tail=await services.getVideoTail!({projectId,nodeId,assetId:ids[0],refresh:true});
+      return {projectId,nodeId,id:tail.id,sourceAssetId:ids[0],checksum:tail.checksum,...tail.provenance.params,
+        message:'原片末帧已提取，在视频节点查看。本次只获取本机元数据，未将图片发给模型。'};
+    }}:{}),
+    studio_editing_prepare: async (input, context) => {
+      await currentProject(context);
+      return planEditing(context.project,input,false);
+    },
+    studio_editing_export: async (input, context) => {
+      await currentProject(context);
+      return planEditing(context.project,input,true);
+    },
     studio_workflow_start: async (input, context) => {
       await currentProject(context);
-      const ids = z.array(z.string().min(1).max(200)).min(1).max(500).parse(JSON.parse(input.nodeIdsJson));
-      const plan = planCanvasWorkflow(context.project);
-      if (plan.blockers.length || ids.length !== plan.executeNodeIds.length || new Set(ids).size !== ids.length || plan.executeNodeIds.some(id => !ids.includes(id))) throw new Error("Execution scope does not match the inspected workflow");
-      return services.execution.startWorkflow({ project: context.project, approvedNodeIds: ids });
+      const ids=workflowScope(input,context);
+      const run=await services.execution.startWorkflow({project:context.project,approvedNodeIds:ids,
+        ...(input.targetNodeId && {targetNodeId:input.targetNodeId})});
+      return input.targetNodeId ? {id:run.id,projectId:run.projectId,status:run.status,targetNodeId:input.targetNodeId,
+        executeNodeIds:ids,message:'Studio 已登记分支任务，请以工作流实际进度为准，不要重复提交。'} : run;
     },
     studio_autonomous_start: async (input, context) => {
       const config = autonomousRequestSchema.omit({ project: true, approved: true }).parse(JSON.parse(input.configJson));
@@ -190,7 +266,8 @@ export function createPiStudioTools(services: {
     },
     studio_script_workflow: async (input, context) => {
       if (!context.sourceRequest) throw Error("Missing trusted current user request");
-      return {proposal:buildScriptWorkflow(context.project,input.nodeId,context.selectedNodeId,JSON.parse(input.planJson),context.sourceRequest),reviewOnly:true,applied:false,executed:false};
+      const plan=JSON.parse(input.planJson);
+      return {proposal:buildScriptWorkflow(context.project,input.nodeId,context.selectedNodeId,plan,context.sourceRequest),reviewOnly:true,applied:false,executed:false};
     },
     studio_script_progress: async (input,context)=>{if(input.nodeId!==context.selectedNodeId)throw Error('请先选中原剧本节点');return getScriptPlanningProgress(context.project,input.nodeId,services.projects)},
     studio_script_read: async (input, context) => readScriptPage(context.project,input.nodeId,context.selectedNodeId,Number(input.startLine)),
@@ -218,16 +295,23 @@ export function createPiStudioTools(services: {
     studio_node_history_get: async (input, context) => services.projects.loadNodeHistory({ projectId: context.project.id, nodeId: input.nodeId, limit: 20 }),
     studio_jobs_list: async (_input, context) => {
       const jobs = await services.execution.listJobs(context.project.id);
-      return { total: jobs.length, statuses: jobs.reduce<Record<string, number>>((counts, job) => { counts[job.status] = (counts[job.status] ?? 0) + 1; return counts; }, {}), jobs: jobs.slice(0, 100).map(job => ({ id: job.id, nodeId: job.nodeId, status: job.status })), listed: Math.min(jobs.length, 100), truncated: jobs.length > 100 };
+      return { total: jobs.length, statuses: jobs.reduce<Record<string, number>>((counts, job) => { counts[job.status] = (counts[job.status] ?? 0) + 1; return counts; }, {}), jobs: jobs.slice(0, 100).map(job => ({
+        id: job.id, nodeId: job.nodeId, status: job.status,
+        ...(job.progress !== undefined ? { progress: job.progress } : {}),
+        ...(job.remoteTaskId ? { remoteTaskId: job.remoteTaskId } : {}),
+        ...(job.nextPollAt ? { nextPollAt: job.nextPollAt } : {}),
+        outputCount: job.outputs.length,
+        ...(job.error ? { error: job.error } : {})
+      })), listed: Math.min(jobs.length, 100), truncated: jobs.length > 100 };
     },
     studio_job_get: async (input, context) => scoped(await services.execution.getJob(input.id), context.project.id),
     studio_workflow_get: async (input, context) => scoped(await services.execution.getWorkflow(input.id), context.project.id),
     studio_autonomous_list: async (_input, context) => services.execution.listAutonomousNodes(context.project.id),
     studio_autonomous_get: async (input, context) => scoped(await services.execution.getAutonomousNode(input.id), context.project.id),
-    studio_assets_list: async (_input, context) => Object.values(context.project.assetIndex).map(({ id, kind, name, width, height, durationSeconds }) => ({ id, kind, name, width, height, durationSeconds })),
+    studio_assets_list: async (_input, context) => Object.values(context.project.assetIndex).map(({ id, kind, name, width, height, durationSeconds, mimeType, checksum, localVideoUri }) => ({ id, kind, name, width, height, durationSeconds, mimeType, checksum, ...(localVideoUri ? { hasLocalVideo: true } : {}) })),
     studio_asset_get: async (input, context) => {
       const asset = Object.hasOwn(context.project.assetIndex, input.id) ? context.project.assetIndex[input.id] : undefined;
-      return asset ? { id: asset.id, kind: asset.kind, name: asset.name, width: asset.width, height: asset.height, durationSeconds: asset.durationSeconds } : { status: "not_found_in_current_project" };
+      return asset ? { id: asset.id, kind: asset.kind, name: asset.name, width: asset.width, height: asset.height, durationSeconds: asset.durationSeconds, mimeType: asset.mimeType, checksum: asset.checksum, ...(asset.provenance.params?.frameQuality && {frameQuality:asset.provenance.params.frameQuality}), ...(asset.localVideoUri ? { hasLocalVideo: true } : {}) } : { status: "not_found_in_current_project" };
     },
     studio_timeline_get: async (_input, context) => context.project.timeline,
     studio_node_submit: async (input, context) => {
@@ -244,6 +328,10 @@ export function createPiStudioTools(services: {
     studio_job_cancel: async (input, context) => { owned(await services.execution.getJob(input.id), context); return services.execution.cancelJob(input.id); },
     studio_workflow_stop: async (input, context) => { owned(await services.execution.getWorkflow(input.id), context); return services.execution.stopWorkflow(input.id); },
     studio_autonomous_stop: async (input, context) => { owned(await services.execution.getAutonomousNode(input.id), context); return services.execution.stopAutonomousNode(input.id); },
-  }, { archive: services.projects?.archiveToolCall, approve: (name, label, input, context) => approvals.request(name, label, input, context) });
+  }, { archive: services.projects?.archiveToolCall, approve: (name, label, input, context) => {
+    // Validate before showing a billable request, then again at dispatch.
+    if(name==="studio_workflow_start")workflowScope(input,context);
+    return approvals.request(name,label,input,context);
+  } });
   return Object.assign(registry, { approvals });
 }

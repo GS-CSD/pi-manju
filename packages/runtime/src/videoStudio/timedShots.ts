@@ -1,9 +1,10 @@
+import {shotCardEdges} from './scriptCast';
 import {shotBranches,isFrameInput,legacyFrameLink,isRowFrame} from './frameLinks';
 import {parseTimedPrompt} from './timedPrompt';
 import { sha256 } from '@noble/hashes/sha256';
 import { z } from 'zod';
 import { inputText, linkedStoryboardText } from './nodeOutputs';
-import type { StudioNode, VideoProject } from './model';
+import type { StudioAsset, StudioNode, VideoProject } from './model';
 import { formatShotTable,parseShotTable, timeShotTable, type ShotTable } from './shotTable';
 import { shortShotDurations, splitShotSeconds } from './videoDuration';
 
@@ -50,7 +51,7 @@ export function storyboardSource(project: VideoProject, board: StudioNode) {
       const branch=branches.get(i+1);
       if(!branch)throw Error('缺少第 '+(i+1)+' 镜子节点。');
       const p=branch.child.params;
-      return {description:String(branch.text.params.prompt??''),duration:Number(p.duration),motion:String(p.motion??''),framing:String(p.framing??''),analysis:String(p.analysis??''),source:String(p.source??'')};
+      return {description:String(branch.text.params.prompt??''),duration:Number(p.duration),motion:String(p.motion??''),...(typeof p.action==='string'&&p.action&&{action:p.action}),framing:String(p.framing??''),analysis:String(p.analysis??''),source:String(p.source??'')};
     });
     return {text:formatShotTable(table),generated:false};
   }
@@ -60,13 +61,27 @@ export function storyboardSource(project: VideoProject, board: StudioNode) {
 }
 
 type Row = ReturnType<typeof timeShotTable>[number];
-export function shotImagePrompt(shared: string, row: ShotTable['rows'][number]) {
-  return [shared.trim(), row.framing?.trim(), row.description.trim()].filter(Boolean).join('\n');
+// Old projects fingerprinted the entire shared paragraph. Accept only exact
+// historical fingerprints, never guess which text in a custom prompt to remove.
+function legacyImagePrompt(shared:string,row:ShotTable['rows'][number]) {
+  const visual=shared.replace(/(?:^|\n)运镜规则[^：:\n]*[：:][ \t]*(?:\n)?[^\n]*/g,'');
+  return [visual.trim(),row.framing?.trim(),row.description.trim()].filter(Boolean).join('\n');
 }
-function videoPrompt(shared: string, row: Row, part: number, parts: number, direct = false) {
-  const motion = [row.motion.trim() || row.description.trim(), parts > 1 ? `镜内第 ${part}/${parts} 段，保持首帧主体与场景一致。` : ''].filter(Boolean).join('\n');
-  // Without a generated first frame the model also needs the visual description.
-  return direct ? [shared.trim(), row.framing?.trim(), row.motion.trim() ? row.description.trim() : '', motion].filter(Boolean).join('\n') : motion;
+
+export function shotImagePrompt(_shared:string,row:ShotTable['rows'][number]) {
+  // Some older sheets put the shot number and time range in the framing cell.
+  const framing=row.framing?.trim().replace(/^\d+\s*[｜|]\s*[\d.:]+\s*[-–—~至]\s*[\d.:]+\s*(?:秒|s)?\s*[｜|]\s*/i,'');
+  return [framing?.split('→')[0].trim(),row.description.trim()].filter(Boolean).join('\n');
+}
+
+export function matchesImageBasis(basis:unknown,shared:string,row:ShotTable['rows'][number]){
+  return basis===shotBasis(shotImagePrompt(shared,row)) || basis===shotBasis(legacyImagePrompt(shared,row));
+}
+
+function videoPrompt(row: Row, part: number, parts: number, direct = false) {
+  const movement=row.action?.trim() ? ['动作与对白：'+row.action.trim(),row.motion.trim()&&'运镜：'+row.motion.trim()].filter(Boolean).join('\n') : row.motion.trim();
+  const motion = [movement || row.description.trim(), parts > 1 ? `镜内第 ${part}/${parts} 段，保持首帧主体与场景一致。` : ''].filter(Boolean).join('\n');
+  return direct ? [row.framing?.trim(), movement ? row.description.trim() : '', motion].filter(Boolean).join('\n') : motion;
 }
 export type ShotDraft = { shot: TimedShot; prompt: string };
 function imageDraft(boardId: string, table: ShotTable, row: Row): ShotDraft {
@@ -91,7 +106,7 @@ export function planShotImages(boardId: string, table: ShotTable, selection: Sto
 /** Zero request seconds marks an unbound draft, never an executable provider request. */
 export function planUnboundShots(boardId:string,table:ShotTable):ShotDraft[] {
   return timeShotTable(table).flatMap(row=>{
-    const prompt=videoPrompt(table.shared,row,1,1);
+    const prompt=videoPrompt(row,1,1);
     return [imageDraft(boardId,table,row),{prompt,shot:{boardId,role:'video' as const,sequence:row.sequence,
       order:row.sequence,total:table.rows.length,part:1,start:row.start,duration:row.duration,request:0,basis:shotBasis(prompt)}}];
   });
@@ -110,7 +125,7 @@ export function planTimedShots(boardId: string, table: ShotTable, options: numbe
     let offset = Math.round(start * 1000);
     const parts = segments[sequence - 1];
     parts.forEach(({duration,request}, i) => {
-      const prompt = videoPrompt(table.shared,row,i+1,parts.length,direct);
+      const prompt = videoPrompt(row,i+1,parts.length,direct);
       drafts.push({ prompt, shot: { ...(direct && {direct:true as const}), boardId, sequence, role:'video', part:i+1, order:++order, total, start:offset/1000, duration, request, basis:shotBasis(prompt) } });
       offset += Math.round(duration * 1000);
     });
@@ -119,9 +134,10 @@ export function planTimedShots(boardId: string, table: ShotTable, options: numbe
 }
 
 export function assertShotCards(project: VideoProject, board: StudioNode, image: StudioNode) {
+  const selected=shotCardEdges(project,board.id,readTimedShot(image)!.sequence);
   for (const port of ['characterCards','sceneCards']) {
     const cards = (n: StudioNode) => JSON.stringify([
-      n.inputs[port] ?? [], project.graph.edges.filter(e => e.targetNodeId === n.id && e.targetPortId === port)
+      n.inputs[port] ?? [], (n===board?selected:project.graph.edges).filter(e => e.targetNodeId === n.id && e.targetPortId === port)
         .map(e => JSON.stringify([e.sourceNodeId,e.sourcePortId])).sort()
     ]);
     if (cards(board) !== cards(image)) throw Error(`「${image.title}」的角色卡或场景卡与分镜表不同，请核对两处的连线与输入后同步。`);
@@ -140,7 +156,7 @@ export function readyShotFrame(project:VideoProject,board:StudioNode,table:ShotT
   const node=candidates[0], row=table.rows[sequence-1];
   if(!node || !row || !['succeeded','cached'].includes(node.status))return;
   const tag=readTimedShot(node);
-  if(tag?.basis!==shotBasis(shotImagePrompt(table.shared,row)) ||
+  if(!matchesImageBasis(tag?.basis,table.shared,row) ||
     !(board.params.shotScriptId ? shotBranches(project,board)?.get(sequence)?.image.id===node.id :
       project.graph.edges.some(e=>isFrameInput(e,node.id,board.id)||legacyFrameLink(e,node.id,board.id))))return;
   assertShotCards(project,board,node);
@@ -152,8 +168,19 @@ export function readyShotFrame(project:VideoProject,board:StudioNode,table:ShotT
   return {nodeId:node.id,assetId:asset.id};
 }
 
+// A cut-point JPEG from a historical export is not a verified source EOF.
+export function isDecodedTail(asset:StudioAsset,source:StudioAsset|undefined):boolean{
+  const meta=asset.provenance.params;
+  return !!source && source.kind==='video' && meta?.selection==='decoded_last_frame' &&
+    typeof meta.decodedFrameCount==='number' && Number.isSafeInteger(meta.decodedFrameCount) && meta.decodedFrameCount>0 &&
+    meta.frameIndex===meta.decodedFrameCount-1 && typeof meta.sampledAtSeconds==='number' &&
+    Number.isFinite(meta.sampledAtSeconds) && meta.sampledAtSeconds>=0 &&
+    typeof meta.sourceChecksum==='string' && /^[0-9a-f]{64}$/.test(meta.sourceChecksum) &&
+    (!source.checksum || source.checksum===meta.sourceChecksum);
+}
+
 /** Verify the actual source and schedule, not just a display label. No provider or network access. */
-export function assertTimedShotCurrent(project: VideoProject, node: StudioNode): void {
+export function assertTimedShotCurrent(project: VideoProject, node: StudioNode) {
   const shot = readTimedShot(node);
   if (!shot) return;
   if (shot.role==='video' && !shot.request) throw Error('请先在分镜表选择图片与视频模型，按模型支持的时长同步分段。');
@@ -175,7 +202,9 @@ export function assertTimedShotCurrent(project: VideoProject, node: StudioNode):
       const prev=prior&&readTimedShot(prior);
       if(!prior||!prev||prev.role!=='video'||prev.order!==shot.order-1||prev.boardId!==shot.boardId||
          !['succeeded','cached'].includes(prior.status)||prior.outputAssetIds.length!==1||
-         asset.provenance.source!=='derived'||asset.provenance.params?.outSeconds!==prev.duration||
+         asset.provenance.source!=='derived'||
+         !(isDecodedTail(asset,project.assetIndex[prior.outputAssetIds[0]]) ||
+           (asset.provenance.params?.selection===undefined && asset.provenance.params?.outSeconds===prev.duration))||
          asset.provenance.parentAssetIds[0]!==prior.outputAssetIds[0])throw Error('上一段视频已变化，请重新接续尾帧。');
     } else {
       const refs=board.params.shotModelImages;
@@ -196,9 +225,17 @@ export function assertTimedShotCurrent(project: VideoProject, node: StudioNode):
         shot.request < shot.duration || node.params.continuity || node.params.frameGuidedContent) throw Error(changed);
   } else {
     assertFrameLink(project, node, board, table, row, shot);
-    if (shot.role === 'image') return;
+    if (shot.role === 'image') {
+      const local=shotImagePrompt(table.shared,row);
+      const prompt=shotBasis(node.params.prompt)===shot.basis ? local : node.params.prompt;
+      return {prompt,basis:shotBasis(local)};
+    }
   }
-  assertSegmentTiming(project, node, board, table, row, shot);
+  const parts=assertSegmentTiming(project, node, board, table, row, shot);
+  const local=videoPrompt(row,shot.part,parts,shot.direct);
+  const note=shot.direct ? String(node.params.shotNote??'') : '';
+  const body=note && node.params.prompt.startsWith(note+'\n') ? node.params.prompt.slice(note.length+1) : node.params.prompt;
+  return {prompt:shotBasis(body)===shot.basis ? [note,local].filter(Boolean).join('\n') : node.params.prompt,basis:shotBasis(local)};
 }
 
 function assertFrameLink(project:VideoProject, node:StudioNode, board:StudioNode, table:ShotTable, row:Row, shot:TimedShot) {
@@ -210,7 +247,7 @@ function assertFrameLink(project:VideoProject, node:StudioNode, board:StudioNode
   if (!image || !imageShot || imageShot.role !== 'image' || imageShot.boardId !== board.id || imageShot.sequence !== shot.sequence ||
       (board.params.shotScriptId ? shotBranches(project,board)?.get(shot.sequence)?.image.id!==image.id : link ? !legacyFrameLink(link,image.id,board.id) : !project.graph.edges.some(e=>isFrameInput(e,image.id,board.id))) ||
       image.inputs.prompt?.length ||
-      imageShot.basis !== shotBasis(shotImagePrompt(table.shared,row))) throw Error(changed);
+      !matchesImageBasis(imageShot.basis,table.shared,row)) throw Error(changed);
   assertShotCards(project,board,image);
   if (imageShot.total !== table.rows.length || imageShot.start !== row.start || imageShot.duration !== row.duration) throw Error(changed);
   if (shot.role === 'image') return;
@@ -240,10 +277,13 @@ function assertSegmentTiming(project:VideoProject, node:StudioNode, board:Studio
   let offset = Math.round(row.start*1000);
   if (!peers.includes(shot)) throw Error(changed);
   for (const [i, peer] of peers.entries()) {
-    if (peer.start !== offset/1000 || peer.part !== i+1 || peer.direct !== shot.direct || peer.basis !== shotBasis(videoPrompt(table.shared,row,i+1,peers.length,shot.direct))) throw Error(changed);
+    const local=videoPrompt(row,i+1,peers.length,shot.direct);
+    const legacy=shot.direct && table.shared.trim() && peer.basis===shotBasis(table.shared.trim()+'\n'+local);
+    if (peer.start !== offset/1000 || peer.part !== i+1 || peer.direct !== shot.direct || (!legacy && peer.basis !== shotBasis(local))) throw Error(changed);
     offset += Math.round(peer.duration * 1000);
   }
   if (offset !== Math.round(row.end*1000)) throw Error(changed);
+  return peers.length;
 }
 
 /** An edit to a hand-written table must not invalidate unrelated paid images. */
@@ -273,8 +313,8 @@ export function storyboardEditRoots(project: VideoProject, board: StudioNode, te
       if(shot?.role==='video'&&!shot.direct&&shot.boardId===board.id&&board.params.shotScriptId)continue;
       if (!shot || shot.boardId !== board.id || (shot.role !== 'image' && !shot.direct)) { roots.add(target); continue; }
       const row = rows[shot.sequence-1], old = oldRows[shot.sequence-1];
-      if (!row || !old || before.shared !== after.shared || row.framing !== old.framing || row.description !== old.description) roots.add(target);
-      else if (row.motion !== old.motion || row.duration !== old.duration) {
+      if (!row || !old || row.framing !== old.framing || row.description !== old.description) roots.add(target);
+      else if (row.motion !== old.motion || row.action !== old.action || row.duration !== old.duration) {
         if (shot.direct) { roots.add(target); continue; }
         for (const video of outgoing.get(target) ?? []) if (readTimedShot(byId.get(video)!)?.boardId === board.id) roots.add(video);
       }

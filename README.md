@@ -89,6 +89,8 @@ output/             本机交付文件，如成片和字幕
 - [配置文件说明](doc/CONFIGURATION.zh-CN.md)
 - [Pi 工具与审批边界](doc/PI_SYSTEM_TOOL_BUS.zh-CN.md)
 - [网页建模与 MP4 导出](doc/VIDEO_EXPORT_MODELING_MP4.zh-CN.md)
+- [LibTV CLI 本机登录与 Agent 直连](doc/LIBTV_CLI.zh-CN.md)
+- [LibTV · LiblibAI 图像和视频接入](doc/LIBLIB_API.zh-CN.md)
 - [Seedream 与即梦官方 API 配置](doc/SEEDREAM_JIMENG_API.zh-CN.md)
 - [视频工作室数据库](doc/VIDEO_STUDIO_DATABASE.zh-CN.md)
 - [贡献指南](doc/CONTRIBUTING.md)

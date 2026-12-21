@@ -193,6 +193,8 @@ export function affectedCanvasNodes(next: VideoProject, rootNodeIds: Iterable<st
   const affected = new Set(rootNodeIds);
   const nodes=new Map(next.graph.nodes.map(n=>[n.id,n]));
   const edges=next.graph.edges.filter(e=>!isRowFrame(e,nodes.get(e.sourceNodeId)));
+  for(const link of shotDependencies(next.graph.nodes))if(nodes.get(link.targetNodeId)?.params.continuousBoardId)
+    edges.push({...link,id:'phase-'+link.sourceNodeId,sourcePortId:'image',targetPortId:'image'});
   // A sampled frame is a materialized dependency, even though no graph edge
   // points backwards from one branch into the storyboard.
   for(const node of next.graph.nodes){

@@ -92,3 +92,54 @@ describe("Pi approval UI", () => {
     await waitFor(() => expect(resolve).toHaveBeenCalledWith({ id: "approval", projectId: "project", baseRevision: "new", decision: "reject" }));
   });
 });
+
+it("keeps long workflow decisions outside a collapsed composer and initially focuses the title",async()=>{
+  const row={...item,tool:"studio_workflow_start",label:"启动工作流",input:{nodeIdsJson:JSON.stringify(Array.from({length:13},(_,i)=>"node_"+i))}};
+  const resolve=vi.fn().mockResolvedValue(undefined);
+  const bridge={getPiToolApprovals:vi.fn().mockResolvedValue([row]),resolvePiToolApproval:resolve} as unknown as VideoStudioBridge;
+  render(<aside hidden><form><PiApprovalsPanel bridge={bridge} projectId="project" revision="rev" active requestId="request"/></form></aside>);
+  const popup=await screen.findByRole("dialog",{name:"Pi 工具执行审批"});
+  const button=screen.getByRole("button",{name:"批准本次执行"});
+  expect(popup.parentElement).toBe(document.body);
+  expect(document.activeElement?.tagName).toBe("H3");
+  expect(button.closest("footer")).toBeTruthy();
+  expect(button.closest(".tool-approval-card")).toBeNull();
+  expect(resolve).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  await waitFor(()=>expect(resolve).toHaveBeenCalledOnce());
+});
+
+it("shows the entire paid media scope once, without treating chat as approval",async()=>{
+  const {createEmptyVideoProject}=await import('@jarvis/runtime/videoStudio/browser');
+  const project=createEmptyVideoProject({id:'project',title:'Test',prompt:'A',initialRevisionId:'rev',createdAt:'2026-01-01T00:00:00Z'});
+  project.graph.nodes=['image.generate','video.generate','video.generate','audio.tts','audio.music'].map((capabilityId,i)=>({
+    id:'n'+i,title:'title'+i,capabilityId,capabilityVersion:'1',position:{x:0,y:0},params:{duration:3},inputs:{},approval:'required',status:'draft',outputAssetIds:[],
+    providerBinding:{connectionId:'abc',modelId:capabilityId.split('.')[0]}
+  }));
+  const pending={...item,tool:'studio_workflow_start',input:{nodeIdsJson:JSON.stringify(['n0','n1','n2','n3'])}};
+  const resolve=vi.fn().mockResolvedValue(undefined);
+  const bridge={getPiToolApprovals:vi.fn().mockResolvedValue([pending]),resolvePiToolApproval:resolve} as unknown as VideoStudioBridge;
+  render(<PiApprovalsPanel project={project} bridge={bridge} projectId="project" revision="rev" active requestId="request"/>);
+  await screen.findByText(/整批共 4 个节点/);
+  expect(screen.getByText('视频 · video × 2 次 · 6 秒')).toBeTruthy();
+  expect(screen.getByText('图片 · image × 1 次')).toBeTruthy();
+  expect(screen.getByText('音频 · audio × 1 次')).toBeTruthy();
+  expect(resolve).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button',{name:'拒绝'}));
+  await waitFor(()=>expect(resolve).toHaveBeenCalledWith(expect.objectContaining({decision:'reject'})));
+  expect(resolve).toHaveBeenCalledTimes(1);
+});
+
+it('lists the individual Seedance placeholders and matching images before a paid approval',async()=>{
+  const {createEmptyVideoProject}=await import('@jarvis/runtime/videoStudio/browser');
+  const project=createEmptyVideoProject({id:'project',title:'Test',prompt:'A',initialRevisionId:'rev',createdAt:'2026-01-01T00:00:00Z'});
+  for(const id of ['sea','pilot'])project.assetIndex[id]={id,name:id,kind:'image',uri:id+'.png',createdAt:project.createdAt,provenance:{source:'upload',parentAssetIds:[]}};
+  const pending={...item,tool:'studio_libtv_generate',input:{modelId:'libtv-video-star-video2.6',prompt:'{{图1}} 驾驶员 {{图2}} 海面',imageAssetIdsJson:'["pilot","sea"]'}};
+  const resolve=vi.fn();
+  const bridge={getPiToolApprovals:vi.fn().mockResolvedValue([pending]),resolvePiToolApproval:resolve} as unknown as VideoStudioBridge;
+  render(<PiApprovalsPanel project={project} bridge={bridge} projectId="project" revision="rev" active requestId="request"/>);
+  const list=await screen.findByLabelText('批准上传的图片');
+  expect([...list.querySelectorAll('.ref-number')].map(n=>n.textContent)).toEqual(['01','02']);
+  expect([...list.querySelectorAll('img')].map(n=>n.getAttribute('src'))).toEqual(['pilot.png','sea.png']);
+  expect(resolve).not.toHaveBeenCalled();
+});

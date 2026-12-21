@@ -1,3 +1,4 @@
+import {CastCanvasPage} from './videoStudio/canvas/CastCanvasPage';
 import { useEffect, useReducer, useState } from "react";
 import { createInitialWorkspaceState, reduceWorkspaceState } from "@jarvis/runtime/workspaces";
 import type { JarvisState } from "@jarvis/runtime/state";
@@ -207,6 +208,11 @@ function compressCurrentContext(messages: CompressibleMessage[], locale: "zh" | 
 }
 
 export function App(): JSX.Element {
+  if(new URLSearchParams(window.location.search).get("cast")==="1")return <CastCanvasPage bridge={studioBridge}/>;
+  return <WorkspaceApp/>;
+}
+
+function WorkspaceApp(): JSX.Element {
   const [workspaceState, dispatchWorkspace] = useReducer(
     reduceWorkspaceState,
     undefined,

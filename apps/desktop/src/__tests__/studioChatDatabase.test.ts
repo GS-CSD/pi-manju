@@ -53,3 +53,20 @@ describe("SQLite Studio conversations", () => {
     await expect(db.appendChat({ projectId: "b", messages: [m("one")] })).rejects.toMatchObject({ code: "PROJECT_ARCHIVED" });
   });
 });
+
+it("keeps the original thread, scopes pagination and lists new threads after restart", async () => {
+  const db = open(), projectId = "a", conversationId = "chat_2";
+  await db.save({project:p(projectId),expectedVersion:null});
+  await db.appendChat({projectId,messages:[m("old")]});
+  await db.appendChat({projectId,conversationId,messages:[m("new"),m("next")]});
+  await db.appendChat({projectId,messages:[m("last")]});
+  await expect(db.appendChat({projectId,conversationId,messages:[m("old")]})).rejects.toMatchObject({code:"CHAT_CONFLICT"});
+  await db.close();
+  const store = open();
+  const page = await store.loadChat({projectId, conversationId, limit:1});
+  expect(page.conversations).toEqual([{id:"",title:"old"},{id:conversationId,title:"new"}]);
+  expect(page.messages.map(m=>m.id)).toEqual(["next"]);
+  expect((await store.loadChat({projectId,conversationId,before:page.nextBefore})).messages.map(m=>m.id)).toEqual(["new"]);
+  expect((await store.loadChat({projectId})).messages.map(m=>m.id)).toEqual(["old","last"]);
+  await expect(store.loadChat({projectId,conversationId:"../bad"})).rejects.toMatchObject({code:"PROJECT_INVALID"});
+});

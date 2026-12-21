@@ -93,6 +93,7 @@ export function normalizeJimengResponse(value: unknown, polling: boolean, taskId
   if (!polling && (typeof data.task_id !== 'string' || !data.task_id.trim())) throw Error('即梦未返回任务 ID。');
   if (polling && taskId && data.task_id != null && data.task_id !== taskId) throw Error('即梦查询结果与原任务不符。');
   const result: JsonObject = { task_id: polling && taskId ? taskId : data.task_id ?? '', status: typeof data.status === 'string' ? data.status : polling ? 'unknown' : 'in_queue' };
+  if (data.progress != null) result.progress = data.progress;
   // Outputs are only trusted after the business success code and terminal state both agree.
   if (result.status === 'done') {
     if (Array.isArray(data.image_urls)) result.image_urls = data.image_urls;

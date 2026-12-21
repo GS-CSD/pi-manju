@@ -175,3 +175,27 @@ it('uses the selected script node and connects every pair without duplicating it
   expect(shotBranches(next,board)?.size).toBe(6);
   expect(next.graph.nodes.every(n=>!n.providerBinding && !n.jobId)).toBe(true);
 });
+
+it('uses a Markdown table inside a script, honors the current direction, and rejects multiple tables',()=>{
+  const p=createEmptyVideoProject({id:'test',title:'Test',prompt:'video',initialRevisionId:'r',createdAt:now});
+  const table='| 时间 | 画面 | 运镜 |\n|---|---|---|\n|0-2s|灯塔|上摇|\n|2-5s|海浪|后拉|';
+  const source='# 《灯塔》\n共同设定：夜色\n\n'+table+'\n\n## 配乐\n安静';
+  p.graph.nodes.push({id:'script',capabilityId:'script.write',capabilityVersion:'1',inputs:{},params:{prompt:source},title:'灯塔',status:'draft',approval:'required',position:{x:0,y:0},outputAssetIds:[]});
+  const result=promptStoryboard(p,source,id,undefined,'script',{direction:'使用 LibTV 一镜到底'})!;
+  if(result.duplicate)throw Error('unexpected duplicate');
+  expect(result.table.shared).toBe('夜色');
+  expect(result.table.rows.map(row=>row.motion)).toEqual(['上摇','后拉']);
+  const next=apply(p,result.proposal.operations);
+  expect(next.graph.nodes.filter(n=>n.capabilityId==='video.generate')).toHaveLength(1);
+  expect(next.graph.nodes.find(n=>n.capabilityId==='video.generate')?.params.duration).toBe(5);
+  expect(()=>promptStoryboard(p,source+'\n'+table,id,undefined,'script')).toThrow('多张分镜表');
+});
+it('keeps motion out of the first frame for both inline and titled script imports',()=>{
+  const t=parseTimedPrompt('#### 1. 雨夜（0-2 秒）\n阿梨站在门前，摄影机向右平移。\n动作与对白：她抬手敲门\n#### 2. 室内（2-4 秒）\n镜头描述：老周在窗边 运镜：固定机位')!;
+  expect(t.rows[0]).toMatchObject({motion:'摄影机向右平移',action:'她抬手敲门'});
+  expect(t.rows[0].description).not.toContain('平移');
+  expect(t.rows[1]).toMatchObject({description:'老周在窗边',motion:'固定机位'});
+  expect(parseShotTable(formatShotTable(t))).toEqual(t);
+  const inline=parseTimedPrompt('0-2秒 阿梨抬头 运镜：缓慢拉远\n2-4秒 天空')!;
+  expect(inline.rows[0]).toMatchObject({description:'阿梨抬头',motion:'缓慢拉远'});
+});

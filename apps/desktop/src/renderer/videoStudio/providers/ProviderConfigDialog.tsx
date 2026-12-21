@@ -1,3 +1,4 @@
+import {LibTVPanel} from './LibTVPanel';
 import {RenameProvider} from './cindy/RenameProvider';
 import type {LayoutController} from './cindy/useProviderLayout';
 import {ProviderRail} from './cindy/ProviderRail';
@@ -26,6 +27,7 @@ type Save = Parameters<VideoStudioBridge['saveProvider']>[0];
 type Props = {
   storageBridge?: VideoStudioBridge;
   onAgentChanged?: () => void;
+  onCatalogChanged?:()=>void;
   bridgeAvailable: boolean;
   busy: boolean;
   error?: string;
@@ -96,7 +98,9 @@ function ConnectionForm({ config, selected, preset, close, back, saved, deleted,
   const remote = mode === 'remote';
   const defaults = remote || (selected && selected.manifestId !== template?.createManifest().id) ? [] : template?.defaultModelIds ?? [];
   const picks = choices ?? defaults;
-  const jimeng = template?.authMode === 'volcengine-ak-sk' || selected?.credentialType === 'access-key';
+  const liblib=template?.id==='liblibai';
+  const keyLabel=liblib?'LiblibAI':'即梦';
+  const keyPair = liblib || template?.authMode === 'volcengine-ak-sk' || selected?.credentialType === 'access-key';
   const configured = selected && hasKey(selected);
   const local = isLocal(address);
   const official = template?.official;
@@ -121,8 +125,8 @@ function ConnectionForm({ config, selected, preset, close, back, saved, deleted,
       return;
     }
     if (!template && !selected) return setError('请先选择接入渠道。');
-    if (jimeng && (!configured || access.trim() || secret.trim()) && (!access.trim() || !secret.trim())) return setError('请同时填写 Access Key 和 Secret Key。');
-    if (!jimeng && !local && !configured && !key.trim()) return setError('请填写此连接的 API Key，当前没有可用凭据。');
+    if (keyPair && (!configured || access.trim() || secret.trim()) && (!access.trim() || !secret.trim())) return setError('请同时填写 Access Key 和 Secret Key。');
+    if (!keyPair && !local && !configured && !key.trim()) return setError('请填写此连接的 API Key，当前没有可用凭据。');
     if (template?.id==='vidu' && /^(Token|Bearer)\s/i.test(key.trim())) return setError('请移除 Token 或 Bearer 前缀，只填写 Vidu API Key。');
     if (template?.id==='kling' && /^Bearer\s/i.test(key.trim())) return setError('只需填写可灵 API Key，请移除 Bearer 前缀。');
     if (!selected && defaults.length && !picks.length) return setError('请至少选择一个模型。');
@@ -139,8 +143,8 @@ function ConnectionForm({ config, selected, preset, close, back, saved, deleted,
         ...(!selected && template && {manifest: template.createManifest()}),
         ...(!selected && defaults.length > 0 && {manualModelIds: [...picks]}),
         ...(selected && includeMissing && {includePresetModels:true}),
-        ...(jimeng && access.trim() ? {accessKeyId: access.trim(), secretAccessKey: secret.trim()} : {}),
-        ...(!jimeng && key.trim() ? {apiKey: key.trim()} : {})
+        ...(keyPair && access.trim() ? {accessKeyId: access.trim(), secretAccessKey: secret.trim()} : {}),
+        ...(!keyPair && key.trim() ? {apiKey: key.trim()} : {})
       });
       setKey(''); setAccess(''); setSecret(''); setIncludeMissing(false);
       if(changedName && !await rename()){
@@ -168,9 +172,9 @@ function ConnectionForm({ config, selected, preset, close, back, saved, deleted,
   return <>
     {selected && <>
       <ProviderAccountHeader icon={<ProviderLogoMark id={template?.id} size={20}/>} title={title}
-        subtitle={serviceOrigin(selected.baseUrl)} badges={<span className="cy-badge">{local ? '本机服务' : jimeng ? 'AK / SK' : 'API key'}</span>}
+        subtitle={serviceOrigin(selected.baseUrl)} badges={<span className="cy-badge">{local ? '本机服务' : keyPair ? 'AK / SK' : 'API key'}</span>}
         actions={<>
-          <span className="cy-status" data-ready={usable}>{usable && <Check size={13}/>}{configured?(jimeng?'已保存 AK/SK':'已保存 Key'):local?'本机连接':'需要凭据'}</span>
+          <span className="cy-status" data-ready={usable}>{usable && <Check size={13}/>}{configured?(keyPair?'已保存 AK/SK':'已保存 Key'):local?'本机连接':'需要凭据'}</span>
           <ProviderUsage key={selected.id} bridge={config.storageBridge} id={selected.id}/>
           <button className={usable?'cy-button':'cy-button primary'} type="button" disabled={disabled}
             onClick={()=>{setNameEdited(false);setName(title);setEditing(true);}}>{usable?'编辑连接':'配置连接'}</button>
@@ -185,11 +189,11 @@ function ConnectionForm({ config, selected, preset, close, back, saved, deleted,
           <button type="button" disabled={disabled} onClick={async () => { if(await onDelete(selected.id)!==false)deleted(); }}>确认删除连接</button>
         </div>}
         {!editing && config.error && <p className="cy-error" role="alert">{config.error}</p>}
-        {jimeng && catalog.some(m=>m.remoteId==='jimeng_ti2v_v30_pro') && <p className="studio-provider-endpoint">即梦视频 3.0 Pro 正在下线，仅适用于仍有权限的账号。</p>}
+        {keyPair && catalog.some(m=>m.remoteId==='jimeng_ti2v_v30_pro') && <p className="studio-provider-endpoint">即梦视频 3.0 Pro 正在下线，仅适用于仍有权限的账号。</p>}
         {modelList}
         {includeMissing && <button className="cy-button primary cy-append" disabled={disabled} type="button"
           onClick={()=>{if(usable)void submit();else setEditing(true);}}>保存连接</button>}
-        {!jimeng && <CredentialPool config={config} selected={selected}/>}
+        {!keyPair && <CredentialPool config={config} selected={selected}/>}
       </div>
     </>}
     {(!selected || editing) && <ProviderModal busy={busy} title={selected?'编辑连接':'添加 · '+title}
@@ -197,7 +201,7 @@ function ConnectionForm({ config, selected, preset, close, back, saved, deleted,
       <form className="studio-provider-form cy-connection-form" onSubmit={submit} onChange={() => setError('')}>
         <div className="cy-form-body">
         {draft?.protocol && <small>导入协议 · {draft.protocol}</small>}
-        <div className="cy-provider-kind"><ProviderLogoMark id={template?.id} size={18}/><strong>{local ? '本机模型' : jimeng ? 'AK / SK' : 'API key'}</strong>
+        <div className="cy-provider-kind"><ProviderLogoMark id={template?.id} size={18}/><strong>{local ? '本机模型' : keyPair ? 'AK / SK' : 'API key'}</strong>
           <span>{official ? serviceOrigin(address) : local?'本机服务':'兼容接口'}</span></div>
     {(selected||showProtocol||custom) && (template || selected) && <label>连接名称<input aria-label="连接名称" maxLength={160} value={editing && config.layout && !nameEdited ? title : name} disabled={busy||nameLocked} onChange={e => {setNameEdited(true);setName(e.target.value);}}/></label>}
     {!official && (template || selected) && <label>API 地址<input aria-label="API 地址" type="url" required disabled={busy || !!selected?.credentials.length} value={address} onChange={e => {setAddress(e.target.value);setDetected(undefined);setAccepted(false);}} placeholder="https://服务商地址/v1"/></label>}
@@ -210,9 +214,9 @@ function ConnectionForm({ config, selected, preset, close, back, saved, deleted,
       <div><strong>DSH Agent</strong><span>{dsh ? '已连接 DeepSeek，后续规划使用 DSH' : configured ? 'Key 已保存，刷新 Agent 状态后使用 DSH' : '保存 DeepSeek Key 后启用 DSH'}</span></div>
       <em className={dsh ? 'is-ready' : ''}>{dsh ? '已就绪' : '待检查'}</em>
     </div>}
-    {jimeng ? <>
-      <label><span>Access Key {configured && <small>留空保留现有凭证</small>}</span><input aria-label="即梦 Access Key" disabled={busy} type="password" autoComplete="new-password" value={access} onChange={e => setAccess(e.target.value)} placeholder="火山引擎 Access Key ID"/></label>
-      <label>Secret Key<input aria-label="即梦 Secret Key" disabled={busy} type="password" autoComplete="new-password" value={secret} onChange={e => setSecret(e.target.value)} placeholder="火山引擎 Secret Access Key"/></label>
+    {keyPair ? <>
+      <label><span>Access Key {configured && <small>留空保留现有凭证</small>}</span><input aria-label={keyLabel+" Access Key"} disabled={busy} type="password" autoComplete="new-password" value={access} onChange={e => setAccess(e.target.value)} placeholder={liblib?'LiblibAI AccessKey':'火山引擎 Access Key ID'}/></label>
+      <label>Secret Key<input aria-label={keyLabel+" Secret Key"} disabled={busy} type="password" autoComplete="new-password" value={secret} onChange={e => setSecret(e.target.value)} placeholder={liblib?'LiblibAI SecretKey':'火山引擎 Secret Access Key'}/></label>
     </> : (template || selected) && <label><span>API Key {configured && <small>留空保留现有密钥</small>}</span>
       <div className="studio-provider-key-input"><KeyRound size={15}/><input aria-label="连接 API Key" disabled={busy} type="password" autoComplete="new-password" value={key} onChange={e => setKey(e.target.value)}
         placeholder={configured ? '已配置，输入新 Key 可更新' : local ? '本机服务未启用鉴权时可留空' : '填写该平台的 API Key'}/></div>
@@ -281,10 +285,12 @@ export function ProviderConfigDialog(props: Props) {
 // bridge and its credential boundary, media adapters and capability decisions.
 function ProviderSettings(config:Props) {
   const {providers,models,piModels=[],storageBridge,onAgentChanged,onClose,busy,initialTemplateId}=config;
+  const cli=providers.find(p=>p.manifestId==='studio-libtv-cli');
   const find=(id:string)=>providers.find(p=>matchMediaProviderTemplate(p)?.id===id);
   const [chosen,setView]=useState<View>();
   const view:View=chosen ?? (() => {
     const match=initialTemplateId ? find(initialTemplateId) : providers[0];
+    if(match?.manifestId==='studio-libtv-cli')return {preset:'libtv-cli'};
     return match ? {connection:match.id} : {preset:initialTemplateId ?? (piModels.some(m=>m.provider.startsWith('studio-config-'))?'configured':'routes')};
   })();
   const [importDraft,setImportDraft]=useState<ImportDraft>();
@@ -350,8 +356,10 @@ function ProviderSettings(config:Props) {
             <label className="cy-search cy-rail-search"><Search size={14}/><input aria-label="筛选我的供应商" type="search" placeholder="搜索已接入的供应商" value={filter} onChange={e=>setFilter(e.target.value)}/></label>
             <ProviderRail layout={config.layout} filtered={!!filter.trim()} items={[
               ...(configured.length&&matches(configuredTitle)?[{id:'configured',row:row('configured',configuredTitle,undefined,configured.length,preset==='configured','已配置',()=>choose('configured'))}]:[]),
-              ...providers.filter(p=>matches(aliases['connection:'+p.id]??p.name)).map(p=>({id:'connection:'+p.id,row:row(p.id,aliases['connection:'+p.id]??p.name,matchMediaProviderTemplate(p)?.id,models.filter(m=>m.connectionId===p.id).length,current?.id===p.id,
+              ...providers.filter(p=>p.manifestId!=='studio-libtv-cli' && matches(aliases['connection:'+p.id]??p.name)).map(p=>({id:'connection:'+p.id,row:row(p.id,aliases['connection:'+p.id]??p.name,matchMediaProviderTemplate(p)?.id,models.filter(m=>m.connectionId===p.id).length,current?.id===p.id,
                 hasKey(p)?'已配置':isLocal(p.baseUrl)?'本机服务':'需要凭据',()=>navigate({connection:p.id}))})),
+              ...(storageBridge?.libtvAccount&&matches('LibTV CLI 登录')?[{id:'connection:libtv-cli',row:row('libtv-cli','LibTV CLI 登录','libtv-cli',
+                models.filter(m=>m.connectionId===cli?.id).length,preset==='libtv-cli',cli?'已配置':'本机登录',()=>navigate({preset:'libtv-cli'}))}]:[]),
               ...(storageBridge?.listChatGptAccounts&&matches(subscriptionTitle)?[{id:'subscription',row:row('subscription',subscriptionTitle,'chatgpt-subscription',accounts.length,subscription,accounts.length?'已配置':'订阅账号',()=>choose('chatgpt-subscription'))}]:[]),
               ...(storageBridge?.copilotAccount&&matches(copilotTitle)?[{id:'copilot',row:row('copilot',copilotTitle,'github-copilot',copilot.length,preset==='github-copilot',copilot.length?'已配置':'设备授权',()=>choose('github-copilot'))}]:[])
             ]}/>
@@ -370,7 +378,8 @@ function ProviderSettings(config:Props) {
         <div className="cy-detail" key={current?.id ?? preset} onChange={()=>setSavedId('')}>
           {!config.bridgeAvailable && <p className="cy-error" role="alert">模型连接服务暂不可用，请检查本机服务状态。</p>}
           <button className="cy-return" type="button" onClick={()=>setMobileDetail(false)}><ArrowLeft size={14}/>供应商列表</button>
-          {current ? <>
+          {preset==='libtv-cli' && storageBridge?.libtvAccount ?
+            <LibTVPanel models={models} account={storageBridge.libtvAccount} refresh={config.onCatalogChanged}/> : current ? <>
             {savedId===current.id && <p role="status" className="cy-toast"><Check size={14}/>{hasKey(current)||isLocal(current.baseUrl)?'连接已保存':'连接已保存，但凭据不可用，请重新填写。'}</p>}
             <ConnectionForm config={config} selected={current} preset="" close={()=>{}} saved={saved} deleted={()=>navigate({preset:'routes'})}/>
           </> : accountPane ? <>

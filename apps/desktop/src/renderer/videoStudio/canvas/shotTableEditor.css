@@ -143,3 +143,6 @@ tr[data-expanded=false] .shot-value { display:-webkit-box; -webkit-line-clamp:5;
   .shot-table-scroll td[data-field=visual]{display:block}
   .shot-table-scroll td[data-field=visual]::before{display:none}
 }
+.shot-table .shot-action{border-top:1px solid #32484b;margin-top:6px;padding-top:6px;white-space:pre-wrap;overflow-wrap:anywhere}
+.shot-table .shot-action>span{display:block;color:#a0beba;font-size:11px;margin-bottom:3px}
+.shot-table.studio-shot-editor .shot-table-scroll td .shot-action textarea{height:auto;min-height:3em}

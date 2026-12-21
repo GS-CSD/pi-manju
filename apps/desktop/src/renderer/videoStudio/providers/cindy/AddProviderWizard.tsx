@@ -8,7 +8,7 @@ import { ProviderLogoMark } from './ProviderLogoMark';
 
 const entries=MEDIA_PROVIDER_PRESETS.filter(t=>!t.legacy).map(t=>({
   id:t.id,name:t.label,host:t.baseUrl?new URL(t.baseUrl).hostname:'',
-  meta:t.authMode==='volcengine-ak-sk'?'Access Key · Secret Key':'API key',
+  meta:t.authMode!=='api-key'?'Access Key · Secret Key':'API key',
   local:t.baseUrl.startsWith('http://127.0.0.1:')
 }));
 const local=entries.filter(t=>t.local);

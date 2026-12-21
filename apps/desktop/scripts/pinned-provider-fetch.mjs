@@ -133,7 +133,7 @@ function assertHostnameAllowed(hostname) {
   }
 }
 
-async function resolvePinnedAddress(hostname, lookupImpl, signal) {
+async function resolvePinnedAddress(hostname, lookupImpl, signal, failed) {
   const normalized = normalizedHostname(hostname);
   const literalFamily = isIP(normalized);
   if (literalFamily) {
@@ -179,7 +179,7 @@ async function resolvePinnedAddress(hostname, lookupImpl, signal) {
     }
   }
 
-  const selected = addresses[0];
+  const selected = addresses.find(item => !failed?.has(item.address)) ?? addresses[0];
   return { address: selected.address, family: isIP(selected.address) };
 }
 
@@ -254,9 +254,13 @@ function defaultRequestImpl(url, options, onResponse) {
 
 export function createPinnedProviderFetch({
   publicMedia = false,
+  connectTimeoutMs = 0,
   lookupImpl = dnsLookup,
   requestImpl = defaultRequestImpl
 } = {}) {
+  // Used by a single Codex turn. Re-resolve and validate the complete DNS
+  // answer on every attempt, preferring an address not yet tried on failure.
+  const failed = new Map();
   return async function pinnedProviderFetch(input, init = {}) {
     const fetchRequest = new Request(input, init);
     const url = new URL(fetchRequest.url);
@@ -271,7 +275,16 @@ export function createPinnedProviderFetch({
     assertHostnameAllowed(url.hostname);
     if (fetchRequest.signal.aborted) throw abortError();
 
-    const selected = await resolvePinnedAddress(url.hostname, lookupImpl, fetchRequest.signal);
+    const timeout = connectTimeoutMs > 0 ? AbortSignal.timeout(connectTimeoutMs) : undefined;
+    const connecting = timeout ? AbortSignal.any([timeout, fetchRequest.signal]) : fetchRequest.signal;
+    const timeoutError = phase => Object.assign(new Error("Provider connection timed out"), {code:phase});
+    let selected;
+    try {
+      selected = await resolvePinnedAddress(url.hostname, lookupImpl, connecting, failed.get(url.origin));
+    } catch (error) {
+      if (timeout?.aborted && !fetchRequest.signal.aborted) throw timeoutError("STUDIO_DNS_TIMEOUT");
+      throw error;
+    }
     if (publicMedia && addressKind(selected.address) !== 'public') throw new Error('Invalid media host.');
     if (fetchRequest.signal.aborted) throw abortError();
     const headers = Object.fromEntries(fetchRequest.headers.entries());
@@ -282,13 +295,31 @@ export function createPinnedProviderFetch({
       let upstream;
       let settled = false;
       let request;
-      const cleanup = () => fetchRequest.signal.removeEventListener("abort", onAbort);
+      let dispatched = false;
+      const cleanup = () => {
+        fetchRequest.signal.removeEventListener("abort", onAbort);
+        timeout?.removeEventListener("abort", onTimeout);
+      };
       const fail = error => {
         if (!settled) {
           settled = true;
           cleanup();
+          if (timeout && !dispatched && !fetchRequest.signal.aborted) {
+            const addresses = failed.get(url.origin) ?? new Set();
+            addresses.add(selected.address);
+            failed.set(url.origin, addresses);
+            if (["ECONNRESET","EPIPE","ETIMEDOUT"].includes(error?.code)) {
+              error = Object.assign(new Error("Connection failed before dispatch"), {code:"STUDIO_CONNECT_FAILED"});
+            }
+          }
           reject(error);
         }
+      };
+      const onTimeout = () => {
+        if (settled || dispatched) return;
+        const error = timeoutError("STUDIO_CONNECT_TIMEOUT");
+        fail(error);
+        request?.destroy(error);
       };
       const onAbort = () => {
         const error = abortError();
@@ -301,7 +332,7 @@ export function createPinnedProviderFetch({
         request = requestImpl(url, {
           method: fetchRequest.method,
           headers,
-          ...(publicMedia ? {agent:false} : {}),
+          ...(publicMedia || timeout ? {agent:false} : {}),
           lookup: pinnedLookup(originalHostname, selected),
           ...(url.protocol === "https:" && !isIP(originalHostname)
             ? { servername: originalHostname }
@@ -329,7 +360,24 @@ export function createPinnedProviderFetch({
         });
         request.once("error", fail);
         fetchRequest.signal.addEventListener("abort", onAbort, { once: true });
-        request.end(body);
+        if (fetchRequest.signal.aborted) return onAbort();
+        if (!timeout) { request.end(body); return; }
+        // No body is queued before TCP/TLS succeeds. A later reset is
+        // ambiguous and must not be labelled a pre-dispatch failure.
+        const dispatch = () => {
+          if (settled || dispatched || request.destroyed) return;
+          timeout.removeEventListener("abort", onTimeout);
+          dispatched = true;
+          failed.delete(url.origin);
+          request.end(body);
+        };
+        timeout.addEventListener("abort", onTimeout, {once:true});
+        if (timeout.aborted) return onTimeout();
+        request.once("socket", socket => {
+          if (url.protocol === "https:") socket.once("secureConnect",dispatch);
+          else if (socket.connecting) socket.once("connect",dispatch);
+          else dispatch();
+        });
       } catch (error) {
         fail(error);
       }

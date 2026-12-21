@@ -1,5 +1,5 @@
 import { fullSceneCreationGoal } from '../scene/fullSceneCreation';
-import { motionProgramSchema } from '@jarvis/runtime/videoStudio/browser';
+import { motionProgramSchema, providerOnly, mentionsLibTV } from '@jarvis/runtime/videoStudio/browser';
 import { applyProjectPatch, collectDescendantNodeIds, createVideoStudioCapabilityRegistry, parseVideoStudioPatchProposal, supportsNodeCapability, type DiscoveredModel, type VideoProject } from "@jarvis/runtime/videoStudio/browser";
 import { assertRenderableScenePlan, parseStudioScenePlan } from '../scene/studioSceneValidation';
 import { PiToolValidationError, type PiToolValidationIssue } from '../../agent/tools/errors';
@@ -27,7 +27,18 @@ export function buildStudioCanvasDraft(project: VideoProject, request: string, p
   } catch (error) {
     const issues = proposalIssues(error);
     if (issues) throw new PiToolValidationError(issues, 'canvas_proposal_invalid');
+    const detail=error instanceof Error?error.message:"";
+    const mismatch=detail.includes("source request") ? ["operations.0.sourceRequest","必须原样复制本轮用户请求。"] :
+      detail.includes("base revision") ? ["baseRevision","画布版本已变化，请用当前版本重新规划。"] :
+      detail.includes("setBrief") ? ["operations.0","首项必须是唯一的 setBrief。"] : undefined;
+    if(mismatch)throw new PiToolValidationError([{path:mismatch[0],code:"mismatch",message:mismatch[1]}],"canvas_proposal_invalid");
     throw error;
+  }
+  if ((providerOnly(request) || (mentionsLibTV(request) && /绑定|更换模型/.test(request))) &&
+      project.graph.nodes.some(node=>["image.generate","video.generate"].includes(node.capabilityId)) &&
+      proposal.operations.length===1) {
+    throw new PiToolValidationError([{path:"operations",code:"missing_bindings",
+      message:"仅修改简报没有绑定节点。请为已有目标逐个提交 bindProvider。型号或范围不明确时请澄清。"}],"canvas_binding_invalid");
   }
   // Assets are produced by uploads/jobs, never fabricated by the planner.
   if (proposal.operations.some(operation => operation.type === "upsertAsset")) throw new Error("Use existing asset IDs; importing media requires the file picker or an actual job result");
@@ -64,12 +75,20 @@ export function buildStudioCanvasDraft(project: VideoProject, request: string, p
   const authored = new Set(project.graph.nodes.filter(node => node.params.modelingPlan !== undefined).map(node => node.id));
   for (const [index, operation] of proposal.operations.entries()) {
     if (operation.type === "bindProvider" && operation.binding) {
-      const node = next.graph.nodes.find(item => item.id === operation.nodeId)!;
+      const node = next.graph.nodes.find(item => item.id === operation.nodeId);
       const binding = operation.binding;
       const model = models.find(item => item.connectionId === binding.connectionId && item.remoteId === binding.modelId);
-      if (!model?.capabilities.some(capability => capability.verified && capability.status !== "rejected" &&
-        capability.operationId && capability.operationId === binding.operationId && supportsNodeCapability(node.capabilityId, capability.id))) {
-        throw new Error("Model binding requires a confirmed compatible operation");
+      const compatible = model?.capabilities.filter(c=>node && c.verified && c.status!=="rejected" &&
+        c.operationId && supportsNodeCapability(node.capabilityId,c.id)) ?? [];
+      if (!compatible.some(c=>c.operationId===binding.operationId)) {
+        const known=models.some(item=>item.connectionId===binding.connectionId);
+        const field=!known ? "connectionId" : !model || !compatible.length ? "modelId" : "operationId";
+        const expected=compatible.map(c=>c.operationId).filter(id=>/^libtv\.(image|video)$/.test(id!));
+        const message=!known ? "当前连接不存在或账号已切换，请重新查询连接。" :
+          !model ? "请使用该连接目录的完整 modelId，不能使用短 key 或展示名。" :
+          !compatible.length ? "型号与节点类型不兼容或能力未验证。" :
+          expected.length ? "请使用 "+expected[0]+"。" : "请使用目录中与节点兼容的 operationId。";
+        throw new PiToolValidationError([{path:"operations."+index+".binding."+field,code:"binding_mismatch",message}],"canvas_binding_invalid");
       }
     }
     const node = operation.type === "addNode" ? operation.node : operation.type === "setNodeParams" ? next.graph.nodes.find(item => item.id === operation.nodeId) : undefined;

@@ -30,6 +30,12 @@ it("distinguishes ready nodes waiting for capacity from nodes waiting for upstre
   run.project.graph.edges = [{ id: "a-d", sourceNodeId: "a", sourcePortId: "image", targetNodeId: "d", targetPortId: "reference" }];
   render(<StudioWorkflowStatus run={run} busy connection="live" canStop onStop={vi.fn()} onClose={vi.fn()} />);
   expect(screen.getByText("就绪等待 1 · 依赖等待 1")).toBeInTheDocument();
+  expect(screen.queryByRole('list',{name:'等待队列'})).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:/查看队列/}));
+  expect(screen.getByText('等待上游 a')).toBeVisible();
+  expect(screen.getByText('本流程并发已满')).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:/收起队列/}));
+  expect(screen.queryByRole('list',{name:'等待队列'})).toBeNull();
 });
 it("shows unresolved siblings after stopping and does not call them cancelled", () => {
   const run = fixture(); run.status = "paused"; run.jobs = {}; run.error = "请核对原任务";
@@ -53,4 +59,21 @@ it('shows implicit dependencies as waiting and ignores replaced image wires',()=
   run.project.graph.edges=[{id:'edge',sourceNodeId:'a',sourcePortId:'image',targetNodeId:'b',targetPortId:'image'}];
   view.rerender(<StudioWorkflowStatus run={run} busy connection="live" canStop onStop={vi.fn()} onClose={vi.fn()}/>);
   expect(screen.getByText('就绪等待 1 · 依赖等待 0')).toBeVisible();
+});
+
+it('explains serialized LibTV jobs and rate limits without leaking provider errors',()=>{
+  const run=fixture();
+  run.activeNodeIds=['a'];
+  delete run.jobs.b;
+  for(const node of run.project.graph.nodes)node.providerBinding={connectionId:'libtv-cli-'+'0'.repeat(24),modelId:'image',operationId:'libtv.image'};
+  const panel=()=> <StudioWorkflowStatus run={run} busy connection="live" canStop onStop={vi.fn()} onClose={vi.fn()}/>;
+  const view=render(panel());
+  fireEvent.click(screen.getByRole('button',{name:/查看队列/}));
+  expect(screen.getByText('等待同一 LibTV 画布')).toBeVisible();
+  run.jobs.a={...run.jobs.a,status:'retrying',nextPollAt:'2026-12-21T12:10:40Z',retryCount:2,diagnostics:{httpStatus:429},
+    error:{code:'provider_unavailable',message:'private details',retryable:true}};
+  view.rerender(panel());
+  expect(screen.getByText('连接限流')).toBeVisible();
+  expect(screen.getByText(/第 2 次重试 · 最早/)).toBeVisible();
+  expect(screen.queryByText(/private details/)).toBeNull();
 });

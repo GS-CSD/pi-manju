@@ -1,11 +1,13 @@
+import {LIBTV_CLI,cliVideoSeconds} from './libtvCli';
+import {LIBLIB_VIDEOS,liblibEndFrame} from './liblib';
 import { viduDurations } from './vidu';
 import type { ProviderOperation } from './providerModel';
 
-// Adapters that can consume a decoded JPEG as the actual start of a clip.
+// Adapters that accept the actual starting frame, inline or via a media URL.
 // A separately specified end image is a different, optional capability.
 const frameAdapters = [
   'vidu-video', 'kling-video', 'kling-flash', 'kling-preview', 'seedance-video', 'jimeng-video',
-  'minimax-hailuo', 'minimax-h3', 'wan27-i2v'
+  'minimax-hailuo', 'minimax-h3', 'wan27-i2v', 'liblib-video', 'libtv-video'
 ] as const satisfies readonly ProviderOperation['requestAdapter'][];
 export type ShotVideoAdapter = typeof frameAdapters[number];
 
@@ -13,7 +15,9 @@ export function acceptsShotFrame(adapter?: string): adapter is ShotVideoAdapter 
   return frameAdapters.some(value => value === adapter);
 }
 
-export function acceptsEndFrame(adapter?: string) {
+export function acceptsEndFrame(adapter?: string,model?:string) {
+  if(adapter==='libtv-video')return !!cliVideoSeconds(model??'').length;
+  if(adapter==='liblib-video')return liblibEndFrame(model);
   return adapter === 'seedance-video' || adapter === 'kling-video' || adapter === 'kling-preview' ||
     adapter === 'vidu-video' || adapter === 'wan27-i2v';
 }
@@ -29,7 +33,8 @@ export function videoDurations(adapter: ProviderOperation['requestAdapter'], mod
     case 'kling-preview': return range(3,45);
     case 'kling-flash': return range(3,20);
     case 'seedance-video': return range(2, isSeedance25(model) ? 30 : 15);
-    case 'jimeng-video': return [5, 10];
+    case 'libtv-video':return cliVideoSeconds(model);
+    case 'liblib-video': case 'jimeng-video': return [5, 10];
     case 'minimax-hailuo': return [6];
     case 'minimax-h3': return range(/h3-max/i.test(model) ? 5 : 4, 15);
     case 'wan27-i2v': case 'wan27-t2v': return range(2, 15);
@@ -43,6 +48,8 @@ export function videoSubmissionDurations(manifestId: string, model: string, dire
 
 export function shotVideoAdapter(manifestId: string, model: string): ShotVideoAdapter | undefined {
   switch (manifestId) {
+    case LIBTV_CLI:return cliVideoSeconds(model).length?'libtv-video':undefined;
+    case 'liblibai': return Object.hasOwn(LIBLIB_VIDEOS,model)?'liblib-video':undefined;
     case 'vidu': return viduDurations(model).length?'vidu-video':undefined;
     case 'kling': return model==='kling-4.5-preview'?'kling-preview':model==='kling-4.0-flash'?'kling-flash':model==='kling-4.0'?'kling-video':undefined;
     case 'volcengine-seedance': return 'seedance-video';

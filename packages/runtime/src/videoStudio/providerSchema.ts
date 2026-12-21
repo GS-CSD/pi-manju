@@ -245,13 +245,13 @@ const operationSchema = z.object({
   path: safeOperationPathSchema,
   requestKind: z.enum(["json", "multipart"]),
   responseKind: z.enum(["json", "binary"]),
-  requestAdapter: z.enum(["ai778-media", "seedance-video", "seedream-image", "minimax-image", "minimax-h3", "minimax-hailuo", "minimax-tts", "wan27-t2v", "wan27-i2v", "jimeng-image", "jimeng-video", "jimeng-poll", "kling-video", "kling-flash", "kling-preview", "kling-image", "vidu-image", "vidu-video"]).optional(),
-  responseAdapter: z.enum(["minimax-hailuo", "ai778-media", "jimeng-media", "kling-media", "vidu-media"]).optional(),
+  requestAdapter: z.enum(["ai778-media", "seedance-video", "seedream-image", "minimax-image", "minimax-h3", "minimax-hailuo", "minimax-tts", "wan27-t2v", "wan27-i2v", "jimeng-image", "jimeng-video", "liblib-image", "liblib-video", "libtv-video", "libtv-image", "liblib-poll", "jimeng-poll", "kling-video", "kling-flash", "kling-preview", "kling-image", "vidu-image", "vidu-video"]).optional(),
+  responseAdapter: z.enum(["minimax-hailuo", "ai778-media", "jimeng-media", "liblib-media", "kling-media", "vidu-media"]).optional(),
   requestFields: z.array(requestFieldSchema).max(100).optional(),
   jobMapping: jobMappingSchema.optional()
 }).strict().superRefine((operation, context) => {
-  const adapterCapability = ["seedream-image", "minimax-image", "jimeng-image", "kling-image", "vidu-image"].includes(operation.requestAdapter ?? "") ? "image.generate" : operation.requestAdapter === "minimax-tts" ? "audio.tts" : "video.generate";
-  if (operation.requestAdapter && (operation.method !== "POST" || (operation.requestAdapter === "ai778-media" ? !["image.generate", "video.generate", "audio.tts", "audio.music"].includes(operation.capability) : operation.requestAdapter === "jimeng-poll" ? !["image.generate", "video.generate"].includes(operation.capability) : operation.capability !== adapterCapability) || operation.requestKind !== "json")) {
+  const adapterCapability = ["libtv-image", "liblib-image", "seedream-image", "minimax-image", "jimeng-image", "kling-image", "vidu-image"].includes(operation.requestAdapter ?? "") ? "image.generate" : operation.requestAdapter === "minimax-tts" ? "audio.tts" : "video.generate";
+  if (operation.requestAdapter && (operation.method !== "POST" || (operation.requestAdapter === "ai778-media" ? !["image.generate", "video.generate", "audio.tts", "audio.music"].includes(operation.capability) : ["jimeng-poll","liblib-poll"].includes(operation.requestAdapter) ? !["image.generate", "video.generate"].includes(operation.capability) : operation.capability !== adapterCapability) || operation.requestKind !== "json")) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: "Media adapter requires a JSON POST operation with the matching capability." });
   }
   if (operation.method === "GET" && (operation.requestFields?.length ?? 0) > 0) {

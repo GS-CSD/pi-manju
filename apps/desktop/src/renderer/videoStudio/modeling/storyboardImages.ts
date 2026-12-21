@@ -1,4 +1,4 @@
-import {sceneBoardInput,type VideoProject} from '@jarvis/runtime/videoStudio/browser';
+import {sceneBoardInput,type StudioAsset,type VideoProject} from '@jarvis/runtime/videoStudio/browser';
 import {readStudioAssetFile} from '../studioMediaFiles';
 import {previewImageUri} from '../previewImageUri';
 
@@ -10,6 +10,11 @@ export async function storyboardImages(project:VideoProject,nodeId:string,signal
   if(!board?.frames.length)return;
   const {frames}=board;
   if(frames.length>27)throw Error('整片建模最多读取 27 张分镜参考图，请在分镜模块按镜建模。');
+  return imageSheets(project,frames,signal,'SHOT');
+}
+
+export async function imageSheets(project:VideoProject,frames:{asset:StudioAsset;sequence:number}[],signal:AbortSignal,label:'SHOT'|'ROLE'){
+  if(!frames.length||frames.length>30)throw Error('请先核对参考图片数量。');
   const images:string[]=[];
   const perSheet=Math.ceil(frames.length/3);
   for(let i=0;i<frames.length;i+=perSheet){
@@ -36,16 +41,16 @@ export async function storyboardImages(project:VideoProject,nodeId:string,signal
           const scale=Math.min((size-6)/bitmap.width,(size-36)/bitmap.height);
           const w=bitmap.width*scale,h=bitmap.height*scale;
           ctx.drawImage(bitmap,x+(size-w)/2,y+(size-30-h)/2,w,h);
-          ctx.fillStyle='white';ctx.font='bold 21px sans-serif';ctx.fillText('SHOT '+String(sequence).padStart(2,'0'),x+10,y+size-9);
+          ctx.fillStyle='white';ctx.font='bold 21px sans-serif';ctx.fillText(label+' '+String(sequence).padStart(2,'0'),x+10,y+size-9);
         }finally{bitmap.close();}
-      }catch{throw Error('第 '+sequence+' 镜参考图不可读取或已变化，请在分镜表重新上传。未启动建模。');}
+      }catch{if(label==='ROLE')throw Error('第 '+sequence+' 张定妆图不可读取或已变化，未调用分镜模型。');throw Error('第 '+sequence+' 镜参考图不可读取或已变化，请在分镜表重新上传。未启动建模。');}
     }
     let data='';
     for(const quality of [.88,.75,.62,.48,.34]){
       data=canvas.toDataURL('image/jpeg',quality);
       if(data.length<=420000)break;
     }
-    if(data.length>420000||!data.startsWith('data:image/jpeg;base64,'))throw Error('参考图超出看图模型的输入上限，请按镜建模。');
+    if(data.length>420000||!data.startsWith('data:image/jpeg;base64,'))throw Error(label==='ROLE'?'定妆图超出模型输入上限，未调用分镜模型。':'参考图超出看图模型的输入上限，请按镜建模。');
     images.push(data);
   }
   return {assetIds:frames.map(f=>f.asset.id),images};

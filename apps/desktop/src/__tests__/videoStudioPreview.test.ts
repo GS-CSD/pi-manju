@@ -28,7 +28,7 @@ describe("local Studio preview boundary", () => {
     expect(failed.response.writeHead.mock.calls[0][0]).toBe(400);
     expect(String(failed.response.end.mock.calls[0][0])).not.toContain('/private/secret');
   });
-  it.each(['getSceneStartState','getProviderLayout','updateProviderLayout','startNodeAgentTask','getNodeAgentTask','cancelNodeAgentTask','startFullSceneAutomation','getFullSceneAutomation','cancelFullSceneAutomation','deleteStoredProject', 'finishStoredProjectDeletion', 'recordMediaEvidence', 'reviewMediaEvidence', 'getBlenderGatewayStatus', 'captureBlenderEvidence', 'reviewBlenderEvidence'] as const)('protects %s with the same-origin boundary', async method => {
+  it.each(['getCodexReconnect','inspectLibTVJob','recoverLibTVJob','getSceneStartState','getProviderLayout','updateProviderLayout','startNodeAgentTask','getNodeAgentTask','cancelNodeAgentTask','startFullSceneAutomation','getFullSceneAutomation','cancelFullSceneAutomation','deleteStoredProject', 'finishStoredProjectDeletion', 'recordMediaEvidence', 'reviewMediaEvidence', 'getBlenderGatewayStatus', 'captureBlenderEvidence', 'reviewBlenderEvidence'] as const)('protects %s with the same-origin boundary', async method => {
     const handler = vi.fn().mockResolvedValue({ evidenceId: 'test' });
     const input = { nodeId: 'video' };
     const result = await invoke(JSON.stringify({ method, input }), { [method]: handler });

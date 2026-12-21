@@ -48,3 +48,24 @@ it('does not advertise unsupported uploads or permit changing a locked shot sour
   expect(tab).toHaveBeenCalledWith('connections');
   expect(screen.queryByLabelText('上传参考视频')).toBeNull();
 });
+
+it('keeps the selected video reference legible and shows raw tokens only on request',async()=>{
+  const {ReferencePictures}=await import('../videoStudio/canvas/ReferencePictures');
+  const prompt='{{图1}} 夜色\n{{图2}} 推近';
+  const props={limit:30,prompt,length:prompt.length,issues:[],pictures:[
+    {number:1,uses:[{kind:'场景' as const,description:'雨夜码头'}]},
+    {number:2,uses:[{kind:'分镜' as const,sequence:1,start:0,end:3,description:'飞船离开码头'}]}
+  ]};
+  render(<ReferencePictures {...props} compact/>);
+  expect(screen.getByText('雨夜码头')).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'查看参考图 2'}));
+  expect(screen.getByText('飞船离开码头')).toBeVisible();
+  expect(screen.getByText('0–3 秒')).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'完整提示词'}));
+  expect(screen.getByText('图 02')).toBeVisible();
+  expect(screen.queryByText(/\{\{图2\}\}/)).toBeNull();
+  fireEvent.click(screen.getByRole('button',{name:'查看原文'}));
+  expect(screen.getByText(/\{\{图2\}\}/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'返回图片'}));
+  expect(screen.getByRole('button',{name:'查看参考图 2'})).toHaveAttribute('aria-pressed','true');
+});

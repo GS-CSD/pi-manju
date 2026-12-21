@@ -300,6 +300,39 @@ describe("durable workflow recovery", () => {
     expect((await finished(service, run.id)).status).toBe("succeeded");
     expect(store.read()[0].status).toBe("succeeded"); expect(execution.submitNode).toHaveBeenCalledTimes(2);
   });
+  it("commits each completed result and release together, and serves repeated reads from that snapshot",async()=>{
+    const store = stored(), execution = idleExecution(), loadJob = vi.fn(async () => undefined);
+    const service = createCanvasWorkflowService({execution,store,loadJob,validateNode:async()=>{}});
+    const run = await service.startWorkflow({project:fixture(),approvedNodeIds:["a","b"]});
+    expect((await finished(service,run.id)).status).toBe("succeeded");
+    const commits=store.save.mock.calls.map(([runs])=>runs[0]);
+    for (const id of ["a","b"]) {
+      const first = commits.find(row=>row.jobs[id]?.status==="succeeded")!;
+      expect(first.completedNodeIds).toContain(id);
+      expect(first.activeNodeIds).not.toContain(id);
+    }
+    const view=(await service.getWorkflow(run.id))!;
+    view.completedNodeIds.length=0;
+    expect((await service.getWorkflow(run.id))!.completedNodeIds).toEqual(["a","b"]);
+    expect(loadJob).not.toHaveBeenCalled();
+    const restarted=createCanvasWorkflowService({execution,store,loadJob,validateNode:async()=>{}});
+    await restarted.ready();
+    expect(loadJob).toHaveBeenCalledTimes(2);
+    expect(execution.submitNode).toHaveBeenCalledTimes(2);
+  });
+  it("does not release dependants if the completion snapshot fails",async()=>{
+    const store=stored(), execution=idleExecution();
+    const save=store.save.getMockImplementation()!;
+    store.save.mockImplementation(async runs=>{
+      if(runs[0].completedNodeIds.includes("a"))throw Error("disk full");
+      await save(runs);
+    });
+    const service=createCanvasWorkflowService({execution,store,validateNode:async()=>{}});
+    const run=await service.startWorkflow({project:fixture(),approvedNodeIds:["a","b"]});
+    expect((await finished(service,run.id)).status).toBe("paused");
+    expect(execution.submitNode).toHaveBeenCalledOnce();
+    expect(store.read()[0].activeNodeIds).toEqual(["a"]);
+  });
   it("fails closed before submission if the initial journal write fails", async () => {
     const store = stored(); store.save.mockRejectedValue(new Error("disk full")); const execution = idleExecution();
     const service = createCanvasWorkflowService({ execution, store, validateNode: async () => {} });
@@ -532,11 +565,12 @@ describe('parallel generation throughput',()=>{
       for(const done of release.values())done();
     }
   });
-  it('holds new work on a throttled connection while another provider progresses',async()=>{
+  it.each([true,false])('holds a throttled connection while another provider progresses (structured 429: %s)',async structured=>{
     let resume!:()=>void;
     const delay=new Promise<void>(resolve=>{resume=resolve;});
     const submitNode=vi.fn(async (_p,id:string)=>id==='n0'?{...job(id,'retrying'),
-      error:{code:'provider_unavailable',message:'Provider job request failed with HTTP 429.',retryable:true}}:job(id));
+      diagnostics:structured?{httpStatus:429}:undefined,
+      error:{code:'provider_unavailable',message:structured?'Provider temporarily rejected the submission.':'Provider job request failed with HTTP 429.',retryable:true}}:job(id));
     const service=createCanvasWorkflowService({validateNode:async()=>{},wait:async()=>delay,execution:{
       submitNode,pollJob:vi.fn(),resumeNode:async()=>job('n0')
     }});
@@ -563,5 +597,98 @@ describe('parallel generation throughput',()=>{
       await service.stopWorkflow(run.id);
       for(const done of releases.values())done();
     }
+  });
+  it('rotates a single slot between projects with backlogs',async()=>{
+    const starts:string[]=[];
+    const release=new Map<string,()=>void>();
+    const service=createCanvasWorkflowService({scheduling:{maxActiveNodes:1},validateNode:async()=>{},execution:{
+      submitNode:async(project,id)=>new Promise(resolve=>{
+        const key=project.id+':'+id;
+        starts.push(key);
+        release.set(key,()=>resolve({...job(id),id:'job_'+project.id+'_'+id,projectId:project.id}));
+      }),pollJob:vi.fn(),resumeNode:vi.fn()
+    }});
+    const a=await service.startWorkflow(independent(['a','a']));
+    await vi.waitFor(()=>expect(starts).toEqual(['p:n0']));
+    const other=independent(['b','b']);
+    other.project.id='other';
+    const b=await service.startWorkflow(other);
+    try{
+      await vi.waitFor(async()=>expect((await service.getWorkflow(b.id))?.status).toBe('running'));
+      const expected=['p:n0','other:n0','p:n1','other:n1'];
+      for(const [index,key] of expected.entries()){
+        await vi.waitFor(()=>expect(starts).toEqual(expected.slice(0,index+1)));
+        release.get(key)!();
+      }
+      for(const run of [a,b])expect((await finished(service,run.id)).status).toBe('succeeded');
+    }finally{
+      for(const run of [a,b])await service.stopWorkflow(run.id);
+      for(const done of release.values())done();
+    }
+  });
+  it('serializes one LibTV canvas without blocking a different canvas or provider, and drops waiting jobs on stop',async()=>{
+    const cli='libtv-cli-'+'a'.repeat(24);
+    const release=new Map<string,()=>void>();
+    const {service,execution}=setup(vi.fn(async(project,id:string)=>new Promise<VideoStudioJob>(resolve=>{
+      release.set(project.id+':'+id,()=>resolve({...job(id),id:'job_'+project.id+'_'+id,projectId:project.id}));
+    })));
+    const first=await service.startWorkflow(independent([cli,cli,'relay']));
+    const other=independent([cli]);
+    other.project.id='other';
+    const second=await service.startWorkflow(other);
+    try{
+      await vi.waitFor(()=>expect([...release.keys()].sort()).toEqual(['other:n0','p:n0','p:n2']));
+      await service.stopWorkflow(first.id);
+      for(const done of release.values())done();
+      expect((await finished(service,first.id)).status).toBe('stopped');
+      expect((await finished(service,second.id)).status).toBe('succeeded');
+      expect(execution.submitNode).toHaveBeenCalledTimes(3);
+    }finally{
+      for(const run of [first,second])await service.stopWorkflow(run.id);
+      for(const done of release.values())done();
+    }
+  });
+  it('honors long provider waits and wakes on a terminal notification without another poll',async()=>{
+    const wait=vi.fn(async(_ms:number,signal:AbortSignal)=>new Promise<void>(resolve=>signal.addEventListener('abort',()=>resolve(),{once:true})));
+    const execution={submitNode:vi.fn(async()=>({...job('n0','running'),nextPollAt:new Date(75000).toISOString()})),pollJob:vi.fn(),resumeNode:vi.fn()};
+    const service=createCanvasWorkflowService({execution,wait,nowMs:()=>0,validateNode:async()=>{}});
+    const run=await service.startWorkflow(independent(['a']));
+    try{
+      await vi.waitFor(()=>expect(wait.mock.calls[0]?.[0]).toBe(75000));
+      await service.observeJob(job('n0'));
+      expect((await finished(service,run.id)).status).toBe('succeeded');
+      expect(execution.pollJob).not.toHaveBeenCalled();
+      expect(execution.resumeNode).not.toHaveBeenCalled();
+    }finally{await service.stopWorkflow(run.id);}
+  });
+  it('holds a submission receipt until its actual result arrives before releasing a dependent',async()=>{
+    const {service,execution}=setup(vi.fn(async(_project,id:string)=>job(id,id==='a'?'submitting':'succeeded')));
+    const run=await service.startWorkflow({project:fixture(),approvedNodeIds:['a','b']});
+    try{
+      await vi.waitFor(async()=>expect((await service.getWorkflow(run.id))?.jobs.a?.status).toBe('submitting'));
+      expect(execution.submitNode).toHaveBeenCalledOnce();
+      expect(execution.pollJob).not.toHaveBeenCalled();
+      expect(execution.resumeNode).not.toHaveBeenCalled();
+      await service.observeJob(job('a'));
+      expect((await finished(service,run.id)).status).toBe('succeeded');
+      expect(execution.submitNode.mock.calls.map(call=>call[1])).toEqual(['a','b']);
+    }finally{await service.stopWorkflow(run.id);}
+  });
+  it('expires a stopped workflow cooldown without replaying that job or dropping its reservation',async()=>{
+    const execution={submitNode:vi.fn(async(project,id:string)=>project.id==='p'
+      ? {...job(id,'retrying'),diagnostics:{httpStatus:429},nextPollAt:new Date(Date.now()+300).toISOString()}
+      : {...job(id),id:'other_'+id,projectId:project.id}),pollJob:vi.fn(),resumeNode:vi.fn()};
+    const service=createCanvasWorkflowService({execution,validateNode:async()=>{}});
+    const first=await service.startWorkflow(independent(['relay']));
+    await vi.waitFor(async()=>expect((await service.getWorkflow(first.id))?.jobs.n0?.status).toBe('retrying'));
+    await service.stopWorkflow(first.id);
+    expect((await finished(service,first.id)).status).toBe('stopped');
+    const other=independent(['relay']);
+    other.project.id='other';
+    const second=await service.startWorkflow(other);
+    expect((await finished(service,second.id)).status).toBe('succeeded');
+    expect(service.hasUnresolvedProject('p')).toBe(true);
+    expect(execution.resumeNode).not.toHaveBeenCalled();
+    expect(execution.submitNode).toHaveBeenCalledTimes(2);
   });
 });

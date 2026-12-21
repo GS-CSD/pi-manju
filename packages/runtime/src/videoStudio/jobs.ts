@@ -1,3 +1,6 @@
+import {portraitPrompt} from './scriptCast';
+import {LIBTV_CLI,libtvConnection,LibTVError} from './libtvCli';
+import {LIBLIB_BASE,buildLiblibRequest,liblibPathAllowed,liblibPoll,normalizeLiblib,LiblibInputError} from './liblib';
 import {shotStart,resolvedShotStart} from './shotContinuationFrame';
 import { buildViduRequest, normalizeViduResponse, VIDU_BASE_URL } from './vidu';
 import {codexImageId,codexImagePrefix,codexImageOperation} from './codexImage';
@@ -75,6 +78,7 @@ export type VideoStudioJob = {
   status: VideoStudioJobStatus;
   remoteTaskId?: string;
   previousFrameId?: string;
+  startFrameCheck?: {assetId:string;checksum:string;transport:'api'|'libtv';mode:'first_frame'};
   identityFrameId?: string;
   inputHash: string;
   idempotencyKey: string;
@@ -125,6 +129,8 @@ export type PersistInlineOutputsInput = {
 
 export type CodexImageRequest = {account:string;model:string;prompt:string;referenceImage?:string;signal:AbortSignal};
 export type VideoStudioJobRunnerDependencies = {
+  recoverLibTV?(job:VideoStudioJob,variables:JsonObject):Promise<{output:VideoStudioJobOutput;remoteTaskId:string}|{failed:true}>;
+  libtv?(job:VideoStudioJob,variables:JsonObject):Promise<{output:VideoStudioJobOutput;remoteTaskId:string}>;
   codexImage?(input:CodexImageRequest):Promise<{base64:string;mimeType:string}>;
   fetchImpl: typeof fetch;
   saveJob(job: VideoStudioJob): Promise<void>;
@@ -142,7 +148,7 @@ export type VideoStudioJobRunnerDependencies = {
   persistInlineOutputs?(input: PersistInlineOutputsInput): Promise<VideoStudioJobOutput[]>;
 };
 
-export type VideoStudioJobRunOptions = { signal?: AbortSignal };
+export type VideoStudioJobRunOptions = { signal?: AbortSignal; recoverLibTVOnly?: true };
 
 export type VideoStudioJobRunner = {
   submit(
@@ -182,7 +188,8 @@ class KnownJobExecutionError extends Error {
   constructor(
     readonly code: string,
     message: string,
-    readonly retryable: boolean
+    readonly retryable: boolean,
+    readonly retryAfterMs?: number
   ) {
     super(message);
   }
@@ -216,6 +223,7 @@ const jobSchema: z.ZodType<VideoStudioJob> = z.object({
   status: z.enum(["submitting", "queued", "running", "retrying", "paused", "succeeded", "failed", "cancelled"]),
   remoteTaskId: z.string().trim().min(1).max(500).optional(),
   identityFrameId:z.string().min(1).max(512).optional(),
+  startFrameCheck:z.object({assetId:z.string().min(1).max(512),checksum:z.string().regex(/^[0-9a-f]{64}$/),transport:z.enum(['api','libtv']),mode:z.literal('first_frame')}).strict().optional(),
   previousFrameId:z.string().min(1).max(512).optional(),
   inputHash: z.string().regex(/^[a-f0-9]{64}$/),
   idempotencyKey: z.string().trim().min(1).max(160),
@@ -328,12 +336,23 @@ export function validateVideoStudioNodeProvider(
   }
   const operation = operationForNode(node, manifest);
   const modelId = node.providerBinding.modelId;
+  if(manifest.id===LIBTV_CLI || operation.requestAdapter?.startsWith('libtv-') || libtvConnection(connection.id)){
+    const kind=operation.capability==='video.generate'?'video':'image';
+    if(manifest.id!==LIBTV_CLI || !libtvConnection(connection.id)||operation.id!=='libtv.'+kind||
+       operation.requestAdapter!=='libtv-'+kind||!modelId?.startsWith('libtv-'+kind+'-'))
+      throw new LibTVError('请重新选择当前 LibTV CLI 账号的模型。');
+  }
   const shot = readTimedShot(node);
+  if(operation.requestAdapter==='liblib-image' && shot?.role==='image'){
+    if(modelId==='liblib-qwen' && shot.sequence>1)throw new LiblibInputError('Qwen Image 不能接收上一镜首帧，请选择 LibDream 或 IMG 1。');
+    if((modelId==='liblib-star3'||modelId==='liblib-qwen') && /[^\x00-\x7f]/.test(String(node.params.prompt??'')))
+      throw new LiblibInputError('星流 Star-3 和 Qwen Image 需要英文提示词。中文分镜请选择 LibDream 或 IMG 1。');
+  }
   if (shot?.role==='image' && shot.sequence>1 && !(manifest.id===codexImageId && operation.id===codexImageOperation) &&
-      !['seedream-image','jimeng-image','minimax-image','kling-image','vidu-image'].includes(operation.requestAdapter??'')) {
+      !['libtv-image','liblib-image','seedream-image','jimeng-image','minimax-image','kling-image','vidu-image'].includes(operation.requestAdapter??'')) {
     throw Error(unsupportedFrameInput);
   }
-  if (operation.capability === 'video.generate' && node.params.last_frame_url && !acceptsEndFrame(operation.requestAdapter)) {
+  if (operation.capability === 'video.generate' && node.params.last_frame_url && !acceptsEndFrame(operation.requestAdapter,modelId)) {
     throw Error('当前视频接口不支持指定尾帧，请先清除尾帧图片或切换模型。');
   }
   if (shot?.role==='video' && node.params.chainFromTail && node.params.image_mode && node.params.image_mode!=='first_frame') {
@@ -407,11 +426,18 @@ function buildInputVariables(project: VideoProject, node: StudioNode, operation:
     const images = Object.values(resolved).flat().filter(value => value && typeof value === "object" && !Array.isArray(value) && value.kind === "image");
     if (images.length) inputs.connectedImages = images;
   }
-  const connectedText = Object.entries(resolved).filter(([port]) => !(timed && port === 'prompt')).flatMap(([port, values]) => values.flatMap(value =>
+  // Character text belongs to the portrait. Timed requests carry identity
+  // through reference images, never by appending the character biography.
+  const portrait=portraitPrompt(project,node);
+  if(timed)delete inputs.characterCards;
+  if(portrait)inputs.prompt=[{kind:'text',text:portrait}];
+  const continuous=node.capabilityId==='video.generate' && !!node.params.continuousBoardId;
+  const connectedText = continuous || timed || portrait ? [] : Object.entries(resolved).flatMap(([port, values]) => values.flatMap(value =>
     value && typeof value === "object" && !Array.isArray(value) && typeof value.text === "string"
       ? [node.capabilityId === "audio.tts" ? value.text : `[${port}] ${value.text}`] : []));
-  let ownPrompt = typeof node.params.prompt === "string" ? node.params.prompt : "";
-  if(followFrame)ownPrompt='以上一镜首帧为视觉参考，保持主体外形、材质、配色和环境连续，按本镜描述调整景别、构图与动作。\n'+ownPrompt;
+  const rowPrompt=(timed || continuous) && resolved.prompt?.[0];
+  let ownPrompt = rowPrompt && typeof rowPrompt==='object' && !Array.isArray(rowPrompt) && typeof rowPrompt.text==='string'
+    ? rowPrompt.text : typeof node.params.prompt === "string" ? node.params.prompt : "";
   if (timed?.role === 'video') {
     if(node.params.chainFromTail && (node.params.tailFrameId || node.params.shotUploadId)){
       const board=project.graph.nodes.find(n=>n.id===timed.boardId)!;
@@ -422,7 +448,7 @@ function buildInputVariables(project: VideoProject, node: StudioNode, operation:
         ? boardFrame(project,board,table,1) : undefined;
       if(identity && Array.isArray(inputs.image))inputs.image.push(assetValue(project,identity.id));
       const guide=node.params.tailFrameId?'从给定的上一段尾帧自然续拍，保持主体、姿态、位置、朝向和光线连续，不重置动作。':'以用户上传的本镜图片为首帧。';
-      ownPrompt=[guide,identity && '第二张图仅参考主体外形和配色，姿势与机位以第一张图为准。',...(timed.direct?[]:[table.shared,row.framing,row.description]),ownPrompt].filter(Boolean).join('\n');
+      ownPrompt=[guide,identity && '第二张图仅参考主体外形和配色，姿势与机位以第一张图为准。',...(timed.direct?[]:[row.framing,row.description]),ownPrompt].filter(Boolean).join('\n');
     }
     const parts = project.graph.nodes.filter(item => {
       const tag = item.params.timedShot;
@@ -437,11 +463,11 @@ function buildInputVariables(project: VideoProject, node: StudioNode, operation:
       ownPrompt += `\n全镜 ${length/1000} 秒，只演绎其中 ${offset/1000}–${end/1000} 秒的动作进度，不要重演完整动作或叠加时间码。`;
     }
   }
-  const manual = timed ? undefined : capabilityRegistry.get(node.capabilityId, node.capabilityVersion)?.manual;
+  const manual = timed || continuous || portrait || operation.requestAdapter?.startsWith('libtv-') || operation.responseAdapter==='liblib-media' ? undefined : capabilityRegistry.get(node.capabilityId, node.capabilityVersion)?.manual;
   const manualText = manual && node.capabilityId !== "audio.tts"
     ? `[节点说明书]\n用途：${manual.purpose}\n输入：${manual.input}\n输出：${manual.output}\n连接：${manual.wiring}\n执行：${manual.execution}`
     : "";
-  const prompt = [manualText, ownPrompt, timed ? undefined : continuityPrompt(node), ...connectedText].filter(Boolean).join("\n\n") || project.brief.prompt;
+  const prompt = portrait || [manualText, ownPrompt, timed || continuous ? undefined : continuityPrompt(node), ...connectedText].filter(Boolean).join("\n\n") || project.brief.prompt;
   const shot = continuityReferenceAsset(project, node);
   const continuity = node.params.continuity && typeof node.params.continuity === "object" && !Array.isArray(node.params.continuity) ? node.params.continuity : undefined;
   const params = { ...structuredClone(node.params) } as JsonObject;
@@ -450,7 +476,9 @@ function buildInputVariables(project: VideoProject, node: StudioNode, operation:
     delete params.firstFrameAssetId;
     delete params.firstFrameSourceNodeId;
   }
-  if (timed) { delete params.tailFrameId; delete params.chainFromTail; delete params.shotUploadId; delete params.timedShot; delete params.shotNote; delete params.storyboardFrame; delete params.storyboardInput; }
+  if (portrait) params.prompt=portrait;
+  if (continuous) {params.prompt=ownPrompt;delete params.sceneReferences;delete inputs.connectedImages;}
+  if (timed) { params.prompt=ownPrompt; delete params.tailFrameId; delete params.chainFromTail; delete params.shotUploadId; delete params.timedShot; delete params.shotNote; delete params.storyboardFrame; delete params.storyboardInput; }
   if (continuity && typeof continuity.currentShotFirstFrame === "string" && continuity.currentShotFirstFrame.trim() && params.first_frame_url === undefined) params.first_frame_url = continuity.currentShotFirstFrame.trim();
   const variables: JsonObject = {
     projectId: project.id,
@@ -460,7 +488,7 @@ function buildInputVariables(project: VideoProject, node: StudioNode, operation:
     capabilityVersion: node.capabilityVersion,
     prompt,
     ...(manual ? { nodeManual: structuredClone(manual) as JsonObject } : {}),
-    brief: timed ? {} : structuredClone(project.brief) as JsonObject,
+    brief: timed || continuous || portrait ? {} : structuredClone(project.brief) as JsonObject,
     params,
     inputs
   };
@@ -511,7 +539,43 @@ function resolveRequestField(field: ProviderRequestField, variables: JsonObject)
   return values[0] as JsonValue | undefined;
 }
 
+// Verify the prepared wire input, not just the graph edge. No image data
+// or signed URL is retained in the receipt.
+export function verifyTailInput(project:VideoProject,node:StudioNode,variables:JsonObject,body:JsonObject,cli:boolean):VideoStudioJob['startFrameCheck']{
+  const start=shotStart(project,node);
+  if(start?.kind!=='tail')return;
+  const expected=resolvedShotStart(project,node,start);
+  const inputs=variables.inputs as JsonObject;
+  const first=(inputs?.image as JsonObject[]|undefined)?.[0];
+  const params=variables.params as JsonObject;
+  const uri=first?.uri;
+  if(!first || first.id!==expected.id || first.kind!=='image' || typeof uri!=='string'||!uri ||
+    (!expected.checksum && (cli || !uri.startsWith('https://') || uri!==expected.uri)) ||
+    first.checksum!==expected.checksum || params.image_mode==='reference_image')
+    throw Error('上一镜尾帧未绑定为本镜首帧，已阻止提交。');
+  const base64=uri.match(/^data:image\/[^;]+;base64,(.+)$/)?.[1];
+  if(base64 && createHash('sha256').update(Buffer.from(base64,'base64')).digest('hex')!==expected.checksum)
+    throw Error('提交的首帧图片与原尾帧校验值不符。');
+  if(!cli){
+    const record=(v:JsonValue|undefined):JsonObject=>v && typeof v==='object'&&!Array.isArray(v)?v:{};
+    const one=(v:JsonValue|undefined)=>Array.isArray(v)?v[0]:undefined;
+    const entries=body.contents??body.content??record(body.input).media;
+    const firstFrame=Array.isArray(entries)?entries.map(record).find(it=>it.type==='first_frame'||it.role==='first_frame'):undefined;
+    const img=one(body.images);
+    const wire=firstFrame?.url??record(firstFrame?.image_url).url??one(body.binary_data_base64)??one(body.image_urls)??
+      (typeof img==='string'?img:record(img).image_url)??body.first_frame_image??body.startFrame??body.image;
+    if(typeof wire!=='string'||(wire!==uri && wire!==base64))throw Error('供应商请求缺少对应上一镜的首帧，已阻止提交。');
+  }
+  if(!expected.checksum)return; // A URL-only source has no byte-level proof.
+  return {assetId:expected.id,checksum:expected.checksum,transport:cli?'libtv':'api',mode:'first_frame'};
+}
+
 function prepareSubmission(operation: ProviderOperation, variables: JsonObject) {
+  if(operation.requestAdapter?.startsWith('libtv-'))return {operation,body:{prompt:variables.prompt} as JsonObject};
+  if(operation.requestAdapter==='liblib-image'||operation.requestAdapter==='liblib-video'){
+    const {path,body}=buildLiblibRequest(operation.requestAdapter,variables);
+    return {operation:{...operation,path},body};
+  }
   if (operation.requestAdapter==='vidu-video') {
     const {path,body}=buildViduRequest(operation.requestAdapter,variables);
     return {operation:{...operation,path},body};
@@ -566,6 +630,12 @@ function operationUrl(
     variables.taskId = remoteTaskId;
   }
   const url = withFixedQuery(new URL(buildProviderUrl(connection.baseUrl, operation.path, variables)), connection);
+  if(connection.manifestId==='liblibai'||operation.responseAdapter==='liblib-media'||operation.requestAdapter?.startsWith('liblib-')){
+    if(connection.manifestId!=='liblibai'||operation.responseAdapter!=='liblib-media'||operation.method!=='POST'||
+       !operation.requestAdapter?.startsWith('liblib-')||url.origin!==LIBLIB_BASE||url.search||url.hash||
+       !liblibPathAllowed(url.pathname.slice(1),operation.requestAdapter==='liblib-poll'))
+      throw new LiblibInputError('LiblibAI 仅支持官方签名接口。');
+  }
   if (operation.responseAdapter==='vidu-media' || operation.requestAdapter?.startsWith('vidu-')) {
     if (url.origin!==VIDU_BASE_URL || url.search || !url.pathname.startsWith('/ent/v2/')) throw Error('Vidu 连接须使用官方接口。');
   }
@@ -597,6 +667,13 @@ function requestSummary(operation: ProviderOperation, url: URL, body: JsonObject
     path: url.pathname,
     bodyFields: bodyFields(body)
   };
+}
+
+function retryAfterMs(header: string | null, now: string) {
+  if (!header) return undefined;
+  const ms = /^\d+$/.test(header.trim()) ? Number(header) * 1000 : Date.parse(header) - Date.parse(now);
+  if (!Number.isSafeInteger(ms) || ms < 0 || !Number.isFinite(new Date(Date.parse(now) + ms).getTime())) return undefined;
+  return ms;
 }
 
 function scheduleAfter(now: string, delayMs: number): string {
@@ -732,10 +809,16 @@ function taskIdFromPayload(payload: unknown, mapping: ProviderJobMapping): strin
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
 }
 
-function progressFromPayload(payload: unknown, mapping: ProviderJobMapping): number | undefined {
-  if (!mapping.progressPath) return undefined;
-  const value = getFirstJsonPathValue(payload, mapping.progressPath);
-  return typeof value === "number" && value >= 0 && value <= 1 ? value : undefined;
+function progressFromPayload(payload: unknown, path?: string): number | undefined {
+  if (!path) return undefined;
+  const value = getFirstJsonPathValue(payload, path);
+  const text = typeof value === "string" ? value.trim() : "";
+  if (typeof value !== "number" && !/^(?:\d+(?:\.\d+)?|\.\d+)\s*%?$/.test(text)) return undefined;
+  const amount = typeof value === "number" ? value : Number(text.replace(/%$/, ""));
+  if (!Number.isFinite(amount) || amount < 0 || amount > 100) return undefined;
+  // Existing mappings use fractions. Explicit percentages and numbers above
+  // one use the 0–100 scale. Progress alone never settles a task.
+  return text.endsWith("%") || amount > 1 ? amount / 100 : amount;
 }
 
 function safeRemoteError(): string {
@@ -768,7 +851,7 @@ export function createVideoStudioJobRunner(
 
   const resolveHeaders = async (connection: ProviderConnection, operation: ProviderOperation, idempotencyKey: string) => {
     let secret: string | undefined;
-    if (connection.secretRef) {
+    if (connection.secretRef && operation.responseAdapter!=='liblib-media') {
       try { secret = await dependencies.resolveSecret(connection.secretRef); }
       catch { throw new KnownJobExecutionError("secret_unavailable", "Provider secret resolution failed.", false); }
       if (!secret) {
@@ -799,6 +882,11 @@ export function createVideoStudioJobRunner(
     body: JsonObject,
     options: VideoStudioJobRunOptions
   ): Promise<OperationResult> => {
+    if(operation.requestAdapter==='liblib-poll'){
+      const poll=liblibPoll(job.modelId,job.remoteTaskId);
+      operation={...operation,path:poll.path};
+      body=poll.body;
+    }
     const url = operationUrl(connection, operation, job.remoteTaskId);
     if (operation.requestAdapter === "jimeng-poll") body = buildJimengPollRequest(job.modelId, job.remoteTaskId);
     const viduCancel = operation.responseAdapter==='vidu-media' && operation.id.endsWith('.cancel');
@@ -825,6 +913,11 @@ export function createVideoStudioJobRunner(
         resolveHeaders(connection, operation, job.idempotencyKey),
         timeout.signal
       );
+      if(operation.responseAdapter==='liblib-media'){
+        if(!dependencies.signRequest)throw new KnownJobExecutionError('signing_unavailable','请更新 Studio 以启用 LiblibAI 签名。',false);
+        try{headers=await awaitWithSignal(dependencies.signRequest({connection,operation,url,headers,body:requestBody,signal:timeout.signal}),timeout.signal);}
+        catch{throw new KnownJobExecutionError('signing_failed','请检查 LiblibAI 的 AccessKey、SecretKey 和官方地址。',false);}
+      }
       if (isJimengAdapter(operation.requestAdapter)) {
         if (!dependencies.signRequest) throw new KnownJobExecutionError('signing_unavailable', '即梦需要宿主 AK/SK 签名能力，未发起请求。', false);
         try { headers = await awaitWithSignal(dependencies.signRequest({ connection, operation, url, headers, body: requestBody, signal: timeout.signal }), timeout.signal); }
@@ -854,7 +947,9 @@ export function createVideoStudioJobRunner(
           };
           const message = body?.error?.message ?? body?.detail ?? body?.message;
           // Signed requests may be echoed in upstream error messages. Never store those details.
-          if (operation.responseAdapter==='vidu-media') {
+          if(operation.responseAdapter==='liblib-media'){
+            detail='请检查 LiblibAI 开放平台密钥、积分和使用权限。';
+          } else if (operation.responseAdapter==='vidu-media') {
             detail=response.status===401 || response.status===403 ? '请检查 Vidu 中国区 API Key 和模型权限。' : '请在 Vidu 开放平台检查额度、参数和任务记录。';
           } else if (isJimengAdapter(operation.requestAdapter)) {
             const code = (body as { code?: unknown })?.code;
@@ -875,7 +970,8 @@ export function createVideoStudioJobRunner(
         throw new KnownJobExecutionError(
           retryable ? "provider_unavailable" : "provider_rejected",
           `Provider job request failed with HTTP ${response.status}.${detail ? ` ${detail}` : ""}`,
-          retryable && !job.textCheckpoint
+          retryable && !job.textCheckpoint,
+          response.status === 429 ? retryAfterMs(response.headers.get("retry-after"), now()) : undefined
         );
       }
       if (operation.responseKind === "binary") {
@@ -946,6 +1042,7 @@ export function createVideoStudioJobRunner(
       }
       if (operation.responseAdapter === "ai778-media") payload = normalizeAi778Response(payload, operation.method === "GET");
       if (operation.responseAdapter === 'vidu-media') payload = normalizeViduResponse(payload,operation,job.remoteTaskId);
+      if (operation.responseAdapter==='liblib-media')payload=normalizeLiblib(payload,operation,job.remoteTaskId);
       if (operation.responseAdapter === 'kling-media') payload = normalizeKlingResponse(payload,operation,job.remoteTaskId);
       if (operation.responseAdapter === "jimeng-media") payload = normalizeJimengResponse(payload, operation.requestAdapter === "jimeng-poll", job.remoteTaskId);
       const remoteStatus = statusFromPayload(payload, mapping);
@@ -976,8 +1073,10 @@ export function createVideoStudioJobRunner(
         remoteTaskId: taskIdFromPayload(payload, mapping),
         remoteStatus,
         unmappedStatus: Boolean(mapping.statusPath && !remoteStatus),
-        progress: progressFromPayload(payload, mapping),
-        remoteError: operation.responseAdapter==='vidu-media' && remoteStatus==='failed'
+        progress: progressFromPayload(payload, mapping.progressPath ?? (job.capabilityId === "video.generate" ? "progress" : undefined)),
+        remoteError: operation.responseAdapter==='liblib-media' && remoteStatus==='failed'
+          ? 'LiblibAI 生成失败或审核未通过'+(payload && typeof payload==='object' && 'code' in payload && typeof payload.code==='number'?'（错误码 '+payload.code+'）':'')+'，请检查平台任务记录。'
+          : operation.responseAdapter==='vidu-media' && remoteStatus==='failed'
           ? 'Vidu 生成失败，请在开放平台查看原任务记录。'
           : operation.responseAdapter==='jimeng-media' && remoteStatus==='failed'
           ? '即梦任务失败，请在火山引擎检查开通权限、配额和任务记录。'
@@ -1026,7 +1125,7 @@ export function createVideoStudioJobRunner(
     return { connection, manifest, operation };
   };
 
-  const retryJob = async (job: VideoStudioJob, code: string, message: string): Promise<VideoStudioJob> => {
+  const retryJob = async (job: VideoStudioJob, code: string, message: string, retryAfter = 0): Promise<VideoStudioJob> => {
     const updated = cloneJob(job);
     updated.updatedAt = now();
     updated.retryCount += 1;
@@ -1037,7 +1136,9 @@ export function createVideoStudioJobRunner(
     } else {
       updated.status = "retrying";
       updated.error = { code, message, retryable: true };
-      updated.nextPollAt = scheduleAfter(updated.updatedAt, pollInterval);
+      const backoff = updated.diagnostics?.httpStatus === 429
+        ? Math.min(60_000, pollInterval * 2 ** Math.min(6, updated.retryCount - 1)) : 0;
+      updated.nextPollAt = scheduleAfter(updated.updatedAt, Math.max(pollInterval, backoff, retryAfter));
     }
     return persist(updated);
   };
@@ -1081,6 +1182,7 @@ export function createVideoStudioJobRunner(
         updated.error = { code: "missing_output", message: "Provider completed without a media output.", retryable: false };
       } else {
         updated.status = "succeeded";
+        if (updated.progress !== undefined) updated.progress = 1;
         updated.outputs = result.outputs;
         if (dependencies.cacheVideo && job.capabilityId==='video.generate') {
           const output=updated.outputs[0];
@@ -1122,12 +1224,27 @@ export function createVideoStudioJobRunner(
     const {body,operation} = prepareSubmission(validated.operation, variables);
     const referenceImage=codexReference(variables,validated.operation);
     const sending = cloneJob(job);
+    const verified=verifyTailInput(project,node,variables,body,job.manifestId===LIBTV_CLI);
+    if(verified){
+      if(job.previousFrameId!==verified.assetId)throw Error('接续首帧与任务记录不符。');
+      sending.startFrameCheck=verified;
+    }
     sending.status = "submitting";
     sending.attempts += 1;
     sending.updatedAt = now();
     delete sending.nextPollAt;
     await persist(sending);
     try {
+      if(sending.manifestId===LIBTV_CLI){
+        if(!dependencies.libtv)return failJob(sending,'libtv_unavailable','本机未连接 LibTV CLI。');
+        try{
+          const {output,remoteTaskId}=await dependencies.libtv(sending,variables);
+          return await applyResult(sending,{outputs:[output],remoteTaskId});
+        }catch(error){
+          if(error instanceof LibTVError)return failJob(sending,'libtv_failed',error.message);
+          throw error; // Ambiguous CLI outcomes pause the job. Never replay --run.
+        }
+      }
       if(sending.connectionId.startsWith(codexImagePrefix) || sending.manifestId===codexImageId){
         if(!dependencies.codexImage || !dependencies.persistInlineOutputs || !sending.modelId ||
             sending.manifestId!==codexImageId || sending.operationId!==codexImageOperation || typeof body.prompt!=='string')
@@ -1147,7 +1264,7 @@ export function createVideoStudioJobRunner(
     } catch (error) {
       if (error instanceof KnownJobExecutionError) {
         if (error.retryable) {
-          return retryJob(sending, error.code, "Provider temporarily rejected the submission.");
+          return retryJob(sending, error.code, "Provider temporarily rejected the submission.", error.retryAfterMs);
         }
         return failJob(sending, error.code, error.message);
       }
@@ -1156,7 +1273,7 @@ export function createVideoStudioJobRunner(
       paused.pauseReason = "submission_outcome_unknown";
       paused.error = {
         code: "submission_outcome_unknown",
-        message: "Submission outcome is unknown; review before retrying.",
+        message: sending.manifestId===LIBTV_CLI ? "未收到完整的 LibTV 回执，请核对原任务，勿重复生成。" : "Submission outcome is unknown; review before retrying.",
         retryable: false
       };
       paused.updatedAt = now();
@@ -1185,6 +1302,7 @@ export function createVideoStudioJobRunner(
       const url = operationUrl(validated.connection, operation);
       const createdAt = now();
       const start=shotStart(project,node);
+      verifyTailInput(project,node,variables,body,validated.manifest.id===LIBTV_CLI);
       const previousFrameId=start?resolvedShotStart(project,node,start).id:previousShotImage(project,node)?.id;
       const refs=variables.inputs && typeof variables.inputs==='object' && !Array.isArray(variables.inputs)?variables.inputs.image:undefined;
       const second=Array.isArray(refs)?refs[1]:undefined;
@@ -1236,7 +1354,8 @@ export function createVideoStudioJobRunner(
         if (error instanceof KnownJobExecutionError && !error.retryable) {
           return failJob(polling, error.code, error.message);
         }
-        return retryJob(polling, "poll_failed", "Provider job polling failed temporarily.");
+        return retryJob(polling, "poll_failed", "Provider job polling failed temporarily.",
+          error instanceof KnownJobExecutionError ? error.retryAfterMs : undefined);
       }
     },
 
@@ -1303,6 +1422,23 @@ export function createVideoStudioJobRunner(
 
     async resume(jobInput, project, node, provider, options = {}) {
       const job = parseVideoStudioJob(jobInput);
+      if (options.recoverLibTVOnly) {
+        if (!dependencies.recoverLibTV || job.manifestId!==LIBTV_CLI || job.projectId!==project.id ||
+            job.nodeId!==node.id || node.jobId!==job.id || job.capabilityId!==node.capabilityId ||
+            node.providerBinding?.modelId!==job.modelId || node.providerBinding?.connectionId!==job.connectionId ||
+            node.providerBinding?.operationId!==job.operationId) throw new LibTVError("原任务和当前节点不匹配，未执行恢复。");
+        const {connection,manifest,operation}=operationById(job,provider,job.operationId);
+        const original={...project,headRevision:job.revisionId};
+        if (inputHashFor(original,node,connection,manifest,operation)!==job.inputHash)
+          throw new LibTVError("本镜输入或上游素材已改变，请核对原始版本。未重新提交。");
+        if (TERMINAL_STATUSES.has(job.status)) return cloneJob(job);
+        if (job.status!=="paused" || job.pauseReason!=="submission_outcome_unknown" || job.remoteTaskId || job.attempts!==1)
+          throw new LibTVError("当前任务不符合只读核对条件，未重新提交。");
+        const recovered=await dependencies.recoverLibTV(job,buildInputVariables(original,node,operation));
+        if ("failed" in recovered) return failJob(job,"libtv_failed","LibTV 已确认原任务失败或超时，未重新生成。");
+        if (job.agentRun) job.agentRun.events.push({agentId:job.agentRun.agentId,phase:"recovered"});
+        return applyResult(job,{outputs:[recovered.output],remoteTaskId:recovered.remoteTaskId});
+      }
       if (TERMINAL_STATUSES.has(job.status) || job.status === "paused") return cloneJob(job);
       if (job.remoteTaskId) return runner.poll(job, provider, options);
       if (job.status === "submitting") {

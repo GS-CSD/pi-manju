@@ -65,7 +65,7 @@ export function createMediaStorageService(deps: {
     return { assetId: parsed.assetId, checksum, localUri, mimeType: 'image/'+format, configRevision: revision, mode: 'local' };
   }
 
-  async function prepareImageInputs(variables: JsonObject, allowModelImageInline: boolean | 'url-only' = false): Promise<JsonObject> {
+  async function prepareImageInputs(variables: JsonObject, allowModelImageInline: boolean | 'url-only' | 'liblib-url' = false): Promise<JsonObject> {
     const prepared = structuredClone(variables), inputs = prepared.inputs;
     if (!inputs || typeof inputs !== 'object' || Array.isArray(inputs)) return prepared;
     // The image port and connectedImages may reference the very same input object.
@@ -88,9 +88,11 @@ export function createMediaStorageService(deps: {
       const checksum=encoded?.checksum ?? createHash('sha256').update(bytes).digest('hex');
       if (asset.checksum && asset.checksum !== checksum) throw new MediaStorageError('首帧内容已变化，请重新选择后生成。');
       let reference: string;
+      if(allowModelImageInline==='liblib-url' && (!gateway.origin || bytes.length>10*1024*1024))
+        throw new MediaStorageError('LiblibAI 需要公网签名地址，参考图片不能超过 10 MB。');
       if (allowModelImageInline === 'url-only' && !gateway.origin)
         throw new MediaStorageError('即梦图片参考需要公网 HTTPS 图片链接。本机图片已保留，未提交生成。');
-      if (gateway.origin && (!asset.providerGenerated || allowModelImageInline === 'url-only')) {
+      if (gateway.origin && (!asset.providerGenerated || allowModelImageInline === 'url-only' || allowModelImageInline==='liblib-url')) {
         const format = mime.slice('image/'.length);
         const localUri = match?.[2] === 'reference_images' && match[3] === `${checksum}.${format}`
           ? asset.uri : await persistReference(bytes, prepared.projectId, checksum, format);

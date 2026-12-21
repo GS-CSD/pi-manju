@@ -397,3 +397,39 @@ it('allows signed media downloads without enabling private network, redirects or
   expect(transport.calls[0].url.href).toBe(url);
   expect(transport.calls[0].options.headers).toEqual({});
 });
+
+describe("Codex connection-only timeout",()=>{
+  it("never dispatches before TLS and tries a new validated address after a handshake timeout",async()=>{
+    const lookupImpl=vi.fn(async()=>[{address:"93.184.216.34",family:4},{address:"93.184.216.35",family:4}] as LookupAddress[]);
+    const h=requestHarness(),fetcher=createPinnedProviderFetch({lookupImpl,requestImpl:h.requestImpl,connectTimeoutMs:150});
+    const url="https://relay.example/v1/responses",init={method:"POST",body:"payload"};
+    const first=fetcher(url,init);
+    const rejected=expect(first).rejects.toMatchObject({code:"STUDIO_CONNECT_TIMEOUT"});
+    await vi.waitFor(()=>expect(h.requests).toHaveLength(1),{interval:2});
+    const late=new EventEmitter();
+    h.requests[0].emit("socket",late);
+    await rejected;
+    late.emit("secureConnect");
+    expect(h.requests[0].end).not.toHaveBeenCalled();
+    expect(h.requests[0].destroyed).toBe(true);
+    const second=fetcher(url,init);
+    await vi.waitFor(()=>expect(h.requests).toHaveLength(2),{interval:2});
+    const socket=new EventEmitter();
+    h.requests[1].emit("socket",socket);
+    expect(h.requests[1].end).not.toHaveBeenCalled();
+    socket.emit("secureConnect");
+    expect(await (await second).json()).toMatchObject({data:[{id:"pinned-model"}]});
+    expect(h.requests[1].end).toHaveBeenCalledOnce();
+    expect(lookupImpl).toHaveBeenCalledTimes(2);
+    expect(await invokePinnedLookup(h.calls[0],"relay.example")).toEqual([{address:"93.184.216.34",family:4}]);
+    expect(await invokePinnedLookup(h.calls[1],"relay.example")).toEqual([{address:"93.184.216.35",family:4}]);
+  });
+  it("bounds DNS and rejects mixed private DNS answers without dispatching",async()=>{
+    const h=requestHarness();
+    const lookupImpl=vi.fn().mockImplementationOnce(()=>new Promise(()=>{})).mockResolvedValue([{address:'93.184.216.34',family:4},{address:'192.168.1.1',family:4}]);
+    const fetcher=createPinnedProviderFetch({lookupImpl,requestImpl:h.requestImpl,connectTimeoutMs:35});
+    await expect(fetcher("https://relay.example")).rejects.toMatchObject({code:"STUDIO_DNS_TIMEOUT"});
+    await expect(fetcher("https://relay.example")).rejects.toThrow(/disallowed/);
+    expect(h.requestImpl).not.toHaveBeenCalled();
+  });
+});

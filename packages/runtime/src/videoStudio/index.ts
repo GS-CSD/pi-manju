@@ -29,3 +29,6 @@ export * from './storyboardOutput';
 export * from './timedPrompt';
 export * from './promptStoryboard';
 export * from './storyboardModeling';
+
+export * from './scriptCast';
+export * from './portraitPlan';

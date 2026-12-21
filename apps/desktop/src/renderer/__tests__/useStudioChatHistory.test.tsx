@@ -58,3 +58,16 @@ describe("database chat hydration", () => {
     expect(result.current.messages.at(-1)?.text).toBe("legacy");
   });
 });
+
+it("isolates unsaved in-memory threads and ignores callbacks from the previous one",()=>{
+  const {result}=renderHook(()=>useStudioChatHistory(undefined,"test",true));
+  const add=result.current.setMessages;
+  act(()=>add([{id:"one",role:"user",text:"原始对话"}]));
+  act(()=>{expect(result.current.switchConversation("chat_two")).toBe(true);});
+  act(()=>add([msg("late")]));
+  expect(result.current.messages.map(m=>m.id)).toEqual(["studio_welcome"]);
+  act(()=>result.current.setMessages([{id:"two",role:"user",text:"新问题"}]));
+  act(()=>{expect(result.current.switchConversation("")).toBe(true);});
+  expect(result.current.messages.map(m=>m.id)).toEqual(["one"]);
+  expect(result.current.conversations.map(c=>c.title)).toEqual(["新问题","原始对话"]);
+});

@@ -45,11 +45,12 @@ function simulate(p:VideoProject,fail=false){
   const order:string[]=[];
   const service=createCanvasWorkflowService({
     validateNode:async()=>{},scheduling:{maxPerWorkflow:4,maxPerConnection:4},
-    async extractTail(_projectId,asset,seconds){
-      frames.push(asset.id+'@'+seconds);
+    async extractTail(_projectId,asset,signal){
+      signal.throwIfAborted();
+      frames.push(asset.id);
       if(fail)throw Error('bad video');
       return {id:'tail_'+asset.id,uri:'https://cdn.example/last.jpg',kind:'image',name:'tail',createdAt:now,
-        provenance:{source:'derived',parentAssetIds:[asset.id],nodeId:asset.provenance.nodeId,params:{outSeconds:seconds}}};
+        provenance:{source:'derived',parentAssetIds:[asset.id],nodeId:asset.provenance.nodeId,params:{selection:'decoded_last_frame',frameIndex:72,decodedFrameCount:73,sampledAtSeconds:3,sourceChecksum:'a'.repeat(64)}}};
     },
     execution:{pollJob:vi.fn(),resumeNode:vi.fn(),submitNode:async (project,id)=>{
       const n=project.graph.nodes.find(item=>item.id===id)!;
@@ -69,11 +70,11 @@ function simulate(p:VideoProject,fail=false){
   };
   return {plan,order,frames,sent,run};
 }
-it('chains only the trimmed end of each part even with four workers, then reuses the complete run',async()=>{
+it('chains each untrimmed source without passing a planned duration even with four workers, then reuses the complete run',async()=>{
   const s=simulate(fixture());
   const done=await s.run();
   expect(s.order).toEqual(['image.generate','video.generate','video.generate','video.generate']);
-  expect(s.frames).toEqual(['job_2_output_1@5','job_3_output_1@1']);
+  expect(s.frames).toEqual(['job_2_output_1','job_3_output_1']);
   expect(s.sent).toEqual(['job_1_output_1','tail_job_2_output_1','tail_job_3_output_1']);
   expect(done.project.assetIndex.job_4_output_1.provenance.parentAssetIds).toEqual(['tail_job_3_output_1']);
   expect(planCanvasWorkflow(done.project,'board')).toMatchObject({executeNodeIds:[],blockers:[]});
@@ -92,24 +93,25 @@ it('halts on decoder failure instead of dispatching old frame data',async()=>{
   expect(s.order).toEqual(['image.generate','video.generate']);
   expect(done.error).toContain('尾帧');
 });
-it('extracts the actual final frame before a cut and rejects cross-project or changed media',async()=>{
+it('extracts only the last decoded frame even when the planned cut is earlier and rejects cross-project or changed media',async()=>{
   const d=await mkdtemp(path.join(tmpdir(),'shot-end-'));dirs.push(d);
   const ffmpeg=process.env.JARVIS_MOTION_FFMPEG_EXECUTABLE||createRequire(import.meta.url)('@ffmpeg-installer/ffmpeg').path;
   const input=path.join(d,'source.mp4');
-  execFileSync(ffmpeg,['-loglevel','error','-f','lavfi','-i','color=red:size=96x64:rate=24:duration=1','-vf','drawbox=color=blue:t=fill:enable=gte(t\\,0.5)','-c:v','libx264','-threads','1',input]);
+  execFileSync(ffmpeg,['-loglevel','error','-f','lavfi','-i','color=red:size=96x64:rate=24:duration=1','-vf','drawbox=color=blue:t=fill:enable=eq(n\\,23)','-c:v','libx264','-threads','1',input]);
   const bytes=await readFile(input);
   const hash=createHash('sha256').update(bytes).digest('hex');
   const dir=path.join(d,'p','playback');await mkdir(dir,{recursive:true});
   await writeFile(path.join(dir,hash+'.mp4'),bytes);
   const asset:StudioAsset={id:'v',name:'video',kind:'video',uri:'/api/jarvis/studio-media/p/playback/'+hash+'.mp4',createdAt:now,provenance:{source:'generated',parentAssetIds:[],nodeId:'prior'}};
   const signal=new AbortController().signal;
-  const frame=await extractShotTail(d,'p',asset,.5,signal);
-  expect(frame.provenance.params?.sampledAtSeconds).toBeCloseTo(11/24,4);
+  const frame=await extractShotTail(d,'p',asset,signal);
+  expect(frame.provenance.params).toMatchObject({selection:'decoded_last_frame',frameIndex:23,decodedFrameCount:24,sourceChecksum:hash});
+  expect(frame.provenance.params?.sampledAtSeconds).toBeCloseTo(23/24,4);
   const pixel=execFileSync(ffmpeg,['-loglevel','error','-i',path.join(d,'p','shot_tails',frame.checksum+'.jpg'),'-vf','scale=1:1','-f','rawvideo','-pix_fmt','rgb24','pipe:1']);
-  expect(pixel[0]).toBeGreaterThan(200);expect(pixel[2]).toBeLessThan(35);
-  await expect(extractShotTail(d,'other',asset,.5,signal)).rejects.toThrow('本项目');
+  expect(pixel[2]).toBeGreaterThan(200);expect(pixel[0]).toBeLessThan(35);
+  await expect(extractShotTail(d,'other',asset,signal)).rejects.toThrow('本项目');
   await writeFile(path.join(dir,hash+'.mp4'),Buffer.alloc(127));
-  await expect(extractShotTail(d,'p',asset,.5,signal)).rejects.toThrow('变化');
+  await expect(extractShotTail(d,'p',asset,signal)).rejects.toThrow('变化');
 },20000);
 
 it('preserves the first image for a separate Kling appearance reference and uses only the tail for Jimeng',async()=>{
@@ -229,4 +231,60 @@ it('follows only the required video tail chain up to the selected segment',()=>{
   const uploaded=fixture(false,true);
   const target=uploaded.graph.nodes.filter(n=>n.capabilityId==='video.generate').at(-1)!;
   expect(planCanvasWorkflow(uploaded,undefined,undefined,target.id)).toEqual({executeNodeIds:[target.id],reusedNodeIds:[],blockers:[]});
+});
+
+it('refuses a missing, substituted, or reference-only frame in the final video request',async()=>{
+  const {verifyTailInput}=await import('@jarvis/runtime/videoStudio/jobs');
+  const {project}=await simulate(fixture()).run();
+  const node=project.graph.nodes.find(n=>n.params.tailFrameId)!;
+  const asset=project.assetIndex[String(node.params.tailFrameId)];
+  const frame={id:asset.id,uri:asset.uri,kind:'image'};
+  const vars={inputs:{image:[frame]},params:{}};
+  const body={contents:[{type:'first_frame',url:frame.uri}]};
+  expect(()=>verifyTailInput(project,node,vars,{},false)).toThrow(/首帧/);
+  expect(()=>verifyTailInput(project,node,vars,{contents:[{type:'refer_image',url:frame.uri}]},false)).toThrow(/首帧/);
+  expect(()=>verifyTailInput(project,node,{...vars,inputs:{image:[{...frame,id:'wrong'}]}},body,false)).toThrow(/首帧/);
+  expect(()=>verifyTailInput(project,node,vars,body,false)).not.toThrow();
+});
+
+it('keeps historical cut images readable but refuses to send them as a new EOF reference',async()=>{
+  const {project}=await simulate(fixture()).run();
+  const node=project.graph.nodes.find(n=>n.params.tailFrameId)!;
+  const ref=project.assetIndex[String(node.params.tailFrameId)];
+  const parent=project.assetIndex[ref.provenance.parentAssetIds[0]];
+  const metadata=structuredClone(ref.provenance.params!);
+  ref.provenance.params={outSeconds:5,sampledAtSeconds:4.95833};
+  expect(planCanvasWorkflow(project,'board')).toMatchObject({executeNodeIds:[],blockers:[]});
+  expect(()=>resolveCanvasAgentInputs(project,node.id)).toThrow(/旧首帧/);
+  ref.provenance.params={...metadata,frameIndex:71};
+  expect(()=>resolveCanvasAgentInputs(project,node.id)).toThrow();
+  ref.provenance.params=metadata;
+  parent.checksum='b'.repeat(64);
+  expect(()=>resolveCanvasAgentInputs(project,node.id)).toThrow();
+});
+
+it('decodes a free on-demand preview from a saved node, deduplicates reads and rejects replaced assets',async()=>{
+  const {createVideoTailPreview}=await import('../media/videoTailPreview');
+  const {writePlayback}=await import('../media/playbackStore');
+  const dir=await mkdtemp(path.join(tmpdir(),'tail-preview-'));dirs.push(dir);
+  const bin=process.env.JARVIS_MOTION_FFMPEG_EXECUTABLE||createRequire(import.meta.url)('@ffmpeg-installer/ffmpeg').path;
+  const input=path.join(dir,'test.mp4');
+  execFileSync(bin,['-loglevel','error','-f','lavfi','-i','testsrc2=size=96x64:rate=24:duration=1','-c:v','libx264','-threads','1',input]);
+  const bytes=await readFile(input);
+  const project=fixture();
+  const node=project.graph.nodes.find(n=>n.capabilityId==='video.generate')!;
+  const uri=await writePlayback(dir,project.id,'mp4',(async function*(){yield bytes;})());
+  project.assetIndex.mp4={uri,id:'mp4',name:'test',kind:'video',createdAt:now,provenance:{source:'generated',parentAssetIds:[],nodeId:node.id}};
+  node.outputAssetIds=['mp4'];node.status='succeeded';
+  const before=structuredClone(project);
+  const preview=createVideoTailPreview(dir,async id=>id===project.id?project:undefined);
+  const query={projectId:project.id,nodeId:node.id,assetId:'mp4'};
+  const [a,b]=await Promise.all([preview(query),preview(query)]);
+  expect(a).toEqual(b);
+  expect(a.provenance.params).toMatchObject({frameIndex:23,decodedFrameCount:24});
+  expect((await preview({...query,refresh:true})).checksum).toBe(a.checksum);
+  expect(project).toEqual(before);
+  await expect(preview({...query,projectId:'foreign'})).rejects.toThrow();
+  node.outputAssetIds=[];
+  await expect(preview(query)).rejects.toThrow();
 });

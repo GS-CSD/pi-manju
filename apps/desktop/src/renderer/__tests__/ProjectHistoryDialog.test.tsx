@@ -33,12 +33,14 @@ describe("history page presentation", () => {
   });
   it("shows SQLite conversations only on request and supports per-project reads", async () => {
     const props = fixture();
-    const loadStudioChat = vi.fn().mockImplementation(async ({ projectId }) => ({ messages: [{ id: "message", sequence: 1, createdAt: "2026-09-15T00:00:00Z", role: "assistant", text: `历史消息 ${projectId}` }], hasMore: false }));
+    const loadStudioChat = vi.fn().mockImplementation(async ({ projectId, conversationId }) => ({ conversations:[{id:"chat_second",title:"第二段"}], messages: [{ id: "message", sequence: 1, createdAt: "2026-09-15T00:00:00Z", role: "assistant", text: `历史消息 ${projectId}${conversationId ?? ""}` }], hasMore: false }));
     const appendStudioChat = vi.fn();
     render(<ProjectHistoryDialog {...props} bridge={{ loadStudioChat, appendStudioChat } as unknown as VideoStudioBridge} />);
     expect(loadStudioChat).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("tab", { name: "Agent 对话" }));
     await screen.findByText("历史消息 current");
+    fireEvent.change(screen.getByLabelText("查看项目对话"), {target: {value: "chat_second"}});
+    await screen.findByText("历史消息 currentchat_second");
     fireEvent.change(screen.getByLabelText("对话历史项目"), { target: { value: "old" } });
     await screen.findByText("历史消息 old"); expect(screen.queryByText("历史消息 current")).toBeNull(); expect(appendStudioChat).not.toHaveBeenCalled();
   });

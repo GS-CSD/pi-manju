@@ -47,4 +47,12 @@ export * from './codexImage';
 export * from './storyboardOutput';
 export * from './timedPrompt';
 export * from './promptStoryboard';
+export * from './storyboardDocument';
 export * from './storyboardModeling';
+export * from './motionWorkflow';
+
+export * from './storyboardAnalysis';
+export * from './libtvBindings';
+
+export * from './scriptCast';
+export * from './portraitPlan';

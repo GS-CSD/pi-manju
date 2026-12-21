@@ -1,18 +1,20 @@
+export {separateCamera} from './cameraCues';
 export type ShotTableRow = {
-  duration: number; framing?: string; motion: string; description: string; analysis?: string;
+  duration: number; framing?: string; motion: string; action?: string; description: string; analysis?: string;
   /** Original evidence from older storyboards, never a media prompt. */
   source: string;
 };
 export type ShotTable = { shared: string; rows: ShotTableRow[] };
 
 const columns = ['编号', '时长', '景别', '运镜', '画面', '镜头分析'];
+const actionColumns = [...columns.slice(0,5),'动作与对白','镜头分析'];
 const legacyColumns = ['镜号', '起始秒', '结束秒', '时长秒', '画面描述', '动作与运镜', '原文依据'];
 const header = `| ${columns.join(' | ')} |`;
 const divider = `| ${columns.map(() => '---').join(' | ')} |`;
-export const SHOT_TABLE_INSTRUCTION = `一次输出完整的 Markdown 分镜表，不加解释或围栏。可在表前用一行“共同设定：...”写统一设定，各镜不重复。严格使用以下六列：
+export const SHOT_TABLE_INSTRUCTION = `一次输出完整的 Markdown 分镜表，不加解释或围栏。可在表前用一行“共同设定：...”写统一设定，各镜不重复。使用以下六列，有后续动作或对白时在“画面”和“镜头分析”之间增设“动作与对白”一列：
 ${header}
 ${divider}
-每镜一行，共 1–100 镜，编号从 1 连续递增。时长用秒数，最多三位小数，每镜 0.1–120 秒，通常 2–5 秒；按动作和情绪变化切镜，若指定总时长则各镜之和必须相符。不另列起止时间。景别写远景、全景、中景、近景或特写等；运镜写具体的机位运动、速度、主体动作、转场及原对白，静止镜头写固定机位。画面写可独立成图的首帧，交代主体、环境、构图与光线。镜头分析简述该景别与运镜的叙事作用、情绪和前后衔接，标明原文依据，不编造。六列均须填写。单元格内换行写 \\n，竖线写 \\|。`;
+每镜一行，共 1–100 镜，编号从 1 连续递增。时长用秒数，最多三位小数，每镜 0.1–120 秒，通常 2–5 秒；按动作和情绪变化切镜，若指定总时长则各镜之和必须相符。不另列起止时间。景别写远景、全景、中景、近景或特写等；运镜只写摄影机移动方式、方向和速度，静止写固定机位。画面只写首帧主体姿态、环境、构图与光线，禁止写运镜。后续动作与原对白单独填写。镜头分析简述该景别与运镜的叙事作用、情绪和前后衔接，标明原文依据，不编造。六个基本字段均须填写。单元格内换行写 \\n，竖线写 \\|。`;
 
 function encode(text: string): string {
   return text.replace(/[\\|]/g, '\\$&').replace(/\r/g, '\\r').replace(/\n/g, '\\n')
@@ -75,19 +77,22 @@ export function timeShotTable(table: ShotTable, singleImage?: number): Array<Sho
 const evidence = '<br>原文依据：';
 export function formatShotTable(table: ShotTable): string {
   const lines = table.shared ? [`共同设定：${encode(table.shared)}`, ''] : [];
-  lines.push(header, divider);
+  const action=table.rows.some(row=>row.action);
+  if(action)lines.push('| '+actionColumns.join(' | ')+' |','| '+actionColumns.map(()=>'---').join(' | ')+' |');
+  else lines.push(header, divider);
   for (const row of timedRows(table)) {
     const analysis = encode(row.analysis ?? '').replaceAll(evidence, '\\u003cbr>原文依据：') + (row.source ? evidence + encode(row.source) : '');
-    lines.push(`| ${row.sequence} | ${row.duration} | ${encode(row.framing ?? '')} | ${encode(row.motion)} | ${encode(row.description)} | ${analysis} |`);
+    lines.push(`| ${row.sequence} | ${row.duration} | ${encode(row.framing ?? '')} | ${encode(row.motion)} | ${encode(row.description)} |${action?' '+encode(row.action??'')+' |':''} ${analysis} |`);
   }
   return lines.join('\n');
 }
 
 export function parseShotTable(text: string): ShotTable | undefined {
   const lines = text.trim().split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  const layout = [columns, legacyColumns].find(names => lines.some(line => {
+  const layout = [actionColumns, columns, legacyColumns].find(names => lines.some(line => {
     if (!line.startsWith('|') && !line.startsWith(names[0])) return false;
     const labels = new Set(line.split('|').map(label => label.trim()));
+    if(names===actionColumns && !(labels.has('动作与对白') && labels.has('编号')))return false;
     return names.filter(column => labels.has(column)).length >= 4;
   }));
   if (!layout) return undefined;
@@ -118,10 +123,11 @@ export function parseShotTable(text: string): ShotTable | undefined {
     elapsed = next;
     if (legacy) return { duration, description:decode(values[4]), motion:decode(values[5]), source:decode(values[6]) };
     const framing = decode(values[2]);
-    const [note,...refs] = values[5].split(evidence);
+    const action=layout===actionColumns?decode(values[5]):'';
+    const [note,...refs] = values.at(-1)!.split(evidence);
     const analysis = decode(note);
     return { duration, ...(framing && {framing}), motion:decode(values[3]), description:decode(values[4]),
-      ...(analysis && {analysis}), source:decode(refs.join(evidence)) };
+      ...(action && {action}), ...(analysis && {analysis}), source:decode(refs.join(evidence)) };
   });
   return { shared: decode(setting?.[1] ?? ''), rows };
 }

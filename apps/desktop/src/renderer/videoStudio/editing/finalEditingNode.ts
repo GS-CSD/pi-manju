@@ -13,14 +13,17 @@ export function finalEditingOperations(project: VideoProject): ProjectOperation[
   if(!final) {
     if(next.graph.autoEditingHubDismissed)return [];
     // Create a hub once there is a real media output, not for an empty generation form.
-    const hasMedia=next.graph.nodes.some(node=>!['timeline.compose','preview.local','render.remote'].includes(node.capabilityId)&&node.outputAssetIds.some(id=>{
+    const hasMedia=next.graph.nodes.some(node=>!node.params.portraitOf&&!['timeline.compose','preview.local','render.remote'].includes(node.capabilityId)&&node.outputAssetIds.some(id=>{
       const asset=next.assetIndex[id];return asset&&['image','video','audio'].includes(asset.kind)&&!isEditingOutput(next,asset);
     }));
     if(!hasMedia)return [];
     final={id:`editing_${crypto.randomUUID()}`,title:'最终剪辑',description:'汇总全部媒体产物并打开剪辑工作台',capabilityId:'timeline.compose',capabilityVersion:'1',position:{x:Math.max(0,...next.graph.nodes.map(node=>node.position.x))+430,y:100},params:{},inputs:{},status:'draft',approval:'required',outputAssetIds:[]};
     next.graph.nodes.push(final);operations.push({type:'addNode',node:final});
   }
-  const connected=connectMediaToEditing(next,final.id);operations.push(...connected);next.graph.edges.push(...connected.flatMap(op=>op.type==='connectPorts'?[op.edge]:[]));
+  // Portraits are references. Auto-wiring them here would change the project
+  // revision while the director is reading the finished cast.
+  const sourcesForEdit=new Set(next.graph.nodes.filter(n=>!n.params.portraitOf).map(n=>n.id));
+  const connected=connectMediaToEditing(next,final.id,sourcesForEdit);operations.push(...connected);next.graph.edges.push(...connected.flatMap(op=>op.type==='connectPorts'?[op.edge]:[]));
   // Quality reports are text sidecars. They must never become the visible
   // terminal node after the editing hub; move the check to a media branch.
   for (const edge of next.graph.edges.filter(item => item.sourceNodeId === final!.id)) {

@@ -1,4 +1,4 @@
-import {applyProjectPatch,createVideoStudioCapabilityRegistry,migrateStoryboardInputs,parseShotTable,readTimedShot,
+import {assertTimedShotCurrent,applyProjectPatch,createVideoStudioCapabilityRegistry,migrateStoryboardInputs,parseShotTable,readTimedShot,
   shotBasis,shotHierarchyOperations,type VideoProject} from '@jarvis/runtime/videoStudio/browser';
 
 /** Only upgrade intact, automatic boards. Custom wiring and in-flight projects
@@ -37,5 +37,19 @@ export function upgradeShotHierarchy(input:VideoProject){
       project={...project,graph:next.graph};
     }catch{/* Keep the previously readable snapshot on invalid or custom data. */}
   }
-  return project;
+  // Only replace the exact prompts we generated in older versions. Preserve
+  // custom overrides, completed outputs, and any node with a job identity.
+  let upgraded=false;
+  const nodes=project.graph.nodes.map(node=>{
+    if(!node.params.timedShot || node.status!=='draft' || node.jobId || node.outputAssetIds.length)return node;
+    try {
+      const tag=readTimedShot(node)!;
+      if(tag.role!=='image' && !tag.direct)return node;
+      const current=assertTimedShotCurrent(project,node);
+      if(!current || current.basis===tag.basis)return node;
+      upgraded=true;
+      return {...node,params:{...node.params,prompt:current.prompt,timedShot:{...tag,basis:current.basis}}};
+    } catch {return node;} // Stale or incomplete sheets still require explicit sync.
+  });
+  return upgraded ? {...project,graph:{...project.graph,nodes}} : project;
 }

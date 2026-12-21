@@ -26,6 +26,12 @@ export function shotDependencies(nodes: StudioNode[]): Dependency[] {
       if (previous && node.params.chainFromTail===true) links.push({sourceNodeId:previous.id,targetNodeId:node.id});
     }
   }
+  for(const node of nodes){
+    if(node.capabilityId!=='video.generate'||typeof node.params.continuousBoardId!=='string')continue;
+    for(const sourceNodeId of boards.get(node.params.continuousBoardId)?.stills.values()??[]){
+      links.push({sourceNodeId,targetNodeId:node.id});
+    }
+  }
   return links;
 }
 

@@ -1,14 +1,14 @@
 import type {StudioAsset,StudioNode,VideoProject} from './model';
 import {parseTimedPrompt} from './timedPrompt';
 import {parseShotTable,timeShotTable,type ShotTableRow} from './shotTable';
-import {readTimedShot,readyShotFrame,shotBasis,shotImagePrompt,storyboardSource,storyboardTable} from './timedShots';
+import {readTimedShot,readyShotFrame,shotBasis,shotImagePrompt,matchesImageBasis,storyboardSource,storyboardTable} from './timedShots';
 
 export function uploadedModelFrame(board:StudioNode,row:ShotTableRow,sequence:number,shared:string,project:VideoProject){
   const refs=board.params.shotModelImages;
   if(!refs || typeof refs!=='object'||Array.isArray(refs))return;
   const link=refs[String(sequence)];
   if(!link)return;
-  if(typeof link!=='object'||Array.isArray(link)||link.basis!==shotBasis(shotImagePrompt(shared,row))||typeof link.assetId!=='string')
+  if(typeof link!=='object'||Array.isArray(link)||!matchesImageBasis(link.basis,shared,row)||typeof link.assetId!=='string')
     throw Error('第 '+sequence+' 镜画面已变更，请重新指定建模参考图。');
   const asset=project.assetIndex[link.assetId];
   if(!asset?.uri || asset.kind!=='image'||asset.provenance.source!=='upload')throw Error('第 '+sequence+' 镜建模参考图已失效，请重新上传。');
@@ -88,7 +88,7 @@ export function sceneBoardInput(project:VideoProject,nodeId:string):SceneBoardIn
     const start=shot?0:row.start,end=shot?row.duration:row.end;
     const first=Math.round(start*fps)+1, last=Math.round(end*fps);
     const interval='第 '+row.sequence+' 镜 '+start+'–'+end+' 秒（第 '+first+'–'+last+' 帧）';
-    return [interval,row.framing,row.description,row.motion,row.analysis,asset?'按本镜参考图建模':''].filter(Boolean).join(' · ');
+    return [interval,row.framing,row.description,row.action&&'动作与对白：'+row.action,row.motion&&'运镜：'+row.motion,row.analysis,asset?'按本镜参考图建模':''].filter(Boolean).join(' · ');
   });
   const guide=['按当前分镜表确定画面、时间和运镜；如旧文字与表格冲突，以此表为准。',table.shared,...text,
     frames.length?'随请求附上第 '+frames.map(f=>f.sequence).join('、')+' 镜参考图，按此顺序从左到右、从上到下阅读。依照对应图片的主体比例、形体、材质和配色建模，保留分镜动作与镜头连续性。':''].filter(Boolean).join('\n');

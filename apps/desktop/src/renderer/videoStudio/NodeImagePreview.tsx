@@ -4,7 +4,7 @@ import {Minus,Plus,X} from 'lucide-react';
 import "./nodeImagePreview.css";
 import { previewImageUri } from "./previewImageUri";
 
-function ImageLightbox({title,uri,close}:{title:string;uri:string;close():void}){
+export function ImageLightbox({title,uri,close}:{title:string;uri:string;close():void}){
   const dialog=useRef<HTMLDialogElement>(null);
   const stage=useRef<HTMLDivElement>(null);
   const drag=useRef<{id:number;x:number;y:number}>();

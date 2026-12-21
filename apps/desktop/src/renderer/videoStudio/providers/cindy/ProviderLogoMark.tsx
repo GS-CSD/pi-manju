@@ -13,6 +13,10 @@ const brands: Record<string,string> = {
 export function ProviderLogoMark({id,size=15}:{id?:string;size?:number}) {
   const key=(id ?? '').replace(/^cindy-/,'');
   const kind=brands[key] ?? PROVIDER_LOGO_KIND_BY_ID[key] ?? key;
+  if(kind==='liblibai'||kind==='libtv-cli')return <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
+    <rect x="1" y="1" width="22" height="22" rx="6" fill="#b5a5ff"/>
+    <path d="M7 6v12h10M12 6v7h5" stroke="#23193d" strokeWidth="2.5" fill="none" strokeLinejoin="round"/>
+  </svg>;
   if (kind==='vidu') return <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
     <path d="M2 5h5l5 11 5-11h5l-8 15h-4Z" fill="currentColor"/>
   </svg>;

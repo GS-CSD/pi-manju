@@ -162,5 +162,5 @@ export function normalizeViduResponse(payload:unknown, operation:ProviderOperati
     const url=new URL(uri);
     return url.protocol==='https:' && !url.username && !url.password && !isPrivateProviderHostname(url.hostname);
   }):[];
-  return {task_id:id,state,creations};
+  return {task_id:id,state,creations,...(result.progress!=null && {progress:result.progress})};
 }

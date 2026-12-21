@@ -41,3 +41,22 @@
 .tool-call-summary {display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 8px;margin:6px 0 0;padding:6px 8px;background:#151a20;border-radius:5px;line-height:1.5;font-size:11px}
 .tool-call-summary dt {color:#a1b0bc}
 .tool-call-summary dd {margin:0;color:#d9e2e7;overflow-wrap:anywhere}
+
+/* Keep the decision controls visible independently of the composer and long arguments. */
+dialog.studio-approval-dialog {
+  width:min(440px,calc(100vw - 24px)); max-height:calc(100dvh - 24px); margin:auto;
+  padding:0; background:#192428; border:1px solid #536768; border-radius:14px; box-shadow:0 16px 70px #0009;
+  font:14px/1.55 system-ui,sans-serif; color:#e0ecee; overflow:hidden;
+}
+dialog.studio-approval-dialog[open] { display:flex; flex-direction:column; }
+.studio-approval-dialog::backdrop { background:rgb(3 9 12 / 60%); }
+.studio-approval-dialog h3 { padding:14px 18px; flex:none; font-size:15px; outline:none; }
+.studio-approval-dialog .tool-approval-card { padding:12px 18px; min-height:0; overflow:auto; overscroll-behavior:contain; }
+.studio-approval-dialog .tool-approval-card strong { font-size:16px; margin-bottom:8px; }
+.studio-approval-dialog .tool-approval-card ul { padding:10px 12px; list-style:none; border-radius:8px; background:#101b20; }
+.studio-approval-dialog summary { cursor:pointer; font-size:12px; color:#b5cfca; }
+.studio-approval-dialog .tool-arguments { max-height:none; font-size:12px; }
+.studio-approval-dialog footer { flex:none; border-top:1px solid #415153; padding:10px 18px 16px; }
+.studio-approval-dialog .tool-decisions { justify-content:flex-end; }
+.studio-approval-dialog .tool-decisions button { min-height:38px; cursor:pointer; }
+.studio-approval-dialog .tool-deadline { font-size:13px; font-variant-numeric:tabular-nums; }

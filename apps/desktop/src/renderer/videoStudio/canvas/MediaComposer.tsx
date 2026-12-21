@@ -1,13 +1,14 @@
+import {ReferenceOrder} from './ReferenceOrder';
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {ChevronDown,Ellipsis,Expand,GalleryHorizontalEnd,Link2,Plus,SlidersHorizontal,Sparkles,X} from 'lucide-react';
-import {readTimedShot,storyboardSource,storyboardTable,videoSubmissionDurations,type StudioNode,type VideoProject} from '@jarvis/runtime/videoStudio/browser';
+import {liblibEndFrame,readTimedShot,storyboardSource,storyboardTable,videoSubmissionDurations,type StudioNode,type VideoProject} from '@jarvis/runtime/videoStudio/browser';
 import {firstFramePreview} from '../firstFrameSources';
 import {previewImageUri} from '../previewImageUri';
 import type {StudioInspectorTab} from './StudioNodeInspector';
 import './mediaComposer.css';
 
 export type MediaOptions={
-  project:VideoProject;disabled:boolean;manifest?:string;
+  project:VideoProject;disabled:boolean;manifest?:string;tails?:ReactNode;
   setMode:(mode:string)=>void;clip?(file?:File):Promise<void>;
 };
 type Menu='references'|'params'|'more'|'mode';
@@ -25,6 +26,10 @@ function videoSummary(node:StudioNode,options:MediaOptions){
   }catch{return '核对分镜';}
   const limits=videoSubmissionDurations(options.manifest??'',node.providerBinding?.modelId??'',true);
   const duration=node.params.duration??(limits.length===1?limits[0]:5);
+  if(options.manifest==='liblibai'){
+    const expert=node.params.mode==='pro'||(!node.params.mode&&['liblib-kling-video-o1','liblib-kling-v2-5-turbo'].includes(node.providerBinding?.modelId??''));
+    return [expert?'专家':'标准',duration+'s'].join(' · ');
+  }
   if(options.manifest==='vidu'){
     const frame=node.params.image_mode!=='reference_image' && (node.params.first_frame_url||firstFramePreview(options.project,node));
     return [node.params.resolution||'720p',duration+'s',frame?'跟随首帧':node.params.ratio||'16:9'].join(' · ');
@@ -43,7 +48,8 @@ export function MediaComposer({node,options,prompt,references,model,controls,exe
     setMenu(old=>old===which?undefined:which);
   }
   const video=node.capabilityId==='video.generate';
-  const timed=video&&!!(node.params.timedShot||node.params.storyboardInput);
+  const continuous=video&&!!node.params.continuousBoardId;
+  const timed=continuous||video&&!!(node.params.timedShot||node.params.storyboardInput);
   const reference=node.inputs.reference?.find(binding=>binding.kind==='asset');
   const frame=reference?.kind==='asset'?options.project.assetIndex[reference.assetId]:firstFramePreview(options.project,node);
   const clipInput=node.inputs.video?.find(b=>b.kind==='asset');
@@ -56,7 +62,7 @@ export function MediaComposer({node,options,prompt,references,model,controls,exe
   const referenceMode=node.params.image_mode==='reference_image';
   const preview=options.manifest==='kling' && node.providerBinding?.modelId==='kling-4.5-preview';
   const supportsClip=options.manifest==='volcengine-seedance'||(options.manifest==='kling' && !preview);
-  const supportsReference=supportsClip||options.manifest==='vidu' && node.providerBinding?.modelId!=='viduq3-pro'||options.manifest==='minimax-h3'&&!/h3-max/i.test(node.providerBinding?.modelId??'');
+  const supportsReference=supportsClip||options.manifest==='studio-libtv-cli'||options.manifest==='liblibai' && liblibEndFrame(node.providerBinding?.modelId)||options.manifest==='vidu' && node.providerBinding?.modelId!=='viduq3-pro'||options.manifest==='minimax-h3'&&!/h3-max/i.test(node.providerBinding?.modelId??'');
   useEffect(()=>{
     if(!menu)return;
     const outside=(event:PointerEvent)=>{if(!root.current?.contains(event.target as Node))setMenu(undefined);};
@@ -70,14 +76,15 @@ export function MediaComposer({node,options,prompt,references,model,controls,exe
         event.preventDefault();event.target.blur();setMenu('references');
       }
     }}>
+    {options.tails}
     <div className="mc-entry" onPointerDown={event=>{
       if(event.target instanceof HTMLTextAreaElement)setMenu(undefined);
     }}>
       <button className="mc-add" type="button" aria-label={timed?'查看分镜输入':'添加参考素材'} title={timed?'查看分镜输入':'上传或选择参考图（@）'}
         aria-expanded={menu==='references'} onClick={()=>timed?tab('connections'):open('references')}>
-        {frame?<img src={previewImageUri(frame.uri)} alt={frame.name}/>:clip?<GalleryHorizontalEnd size={21}/>:timed?<Link2 size={21}/>:<Plus size={26} strokeWidth={1.6}/>}
+        {frame&&!(timed&&options.tails&&node.params.tailFrameId)?<img src={previewImageUri(frame.uri)} alt={frame.name}/>:clip?<GalleryHorizontalEnd size={21}/>:timed?<Link2 size={21}/>:<Plus size={26} strokeWidth={1.6}/>}
       </button>
-      <div className="mc-prompt">{prompt}</div>
+      <div className="mc-prompt">{continuous?<ReferenceOrder key={node.id} project={options.project} video={node} compact/>:prompt}</div>
       <button className="mc-icon" type="button" aria-label="关闭节点详情" title="关闭" onClick={close}><X size={16}/></button>
     </div>
     {error&&<p className="mc-error" role="alert">{error}</p>}
@@ -86,7 +93,7 @@ export function MediaComposer({node,options,prompt,references,model,controls,exe
       {video&&!timed&&<button type="button" className="mc-pill mc-mode-trigger" onClick={()=>open('mode')} aria-expanded={menu==='mode'}>
         <GalleryHorizontalEnd size={16}/>{clip?'视频参考':referenceMode?'图片参考':node.params.last_frame_url?'首尾帧':'首帧参考'}<ChevronDown size={13}/></button>}
       <button type="button" aria-label="生成参数" className="mc-pill mc-params" onClick={()=>open('params')} aria-expanded={menu==='params'}>
-        <SlidersHorizontal size={15}/><span>{video?videoSummary(node,options):String(node.params.size||'图片尺寸')}</span><ChevronDown size={13}/></button>
+        <SlidersHorizontal size={15}/><span>{video?videoSummary(node,options):String(node.params.size || (options.manifest==='liblibai' ? node.params.aspect_ratio||'图片参数' : '图片尺寸'))}</span><ChevronDown size={13}/></button>
       <button type="button" aria-label="更多操作" className="mc-icon" onClick={()=>open('more')} aria-expanded={menu==='more'}><Ellipsis size={18}/></button>
       <div className="mc-run" title="提交生成可能计费">{execution}</div>
     </div>
@@ -108,7 +115,9 @@ export function MediaComposer({node,options,prompt,references,model,controls,exe
     {menu==='mode'&&<section className="mc-popup mc-mode" aria-label="参考模式">
       <button type="button" aria-pressed={!referenceMode} disabled={options.disabled} onClick={()=>{options.setMode('first_frame');setMenu(undefined);}}>首帧参考</button>
       <button type="button" aria-pressed={referenceMode} disabled={options.disabled||!supportsReference||!!node.params.last_frame_url} onClick={()=>{options.setMode('reference_image');setMenu(undefined);}}>图片参考</button>
-      {preview ? <small>可灵 4.5 支持纯文字或一张 JPG、PNG 首帧。可在更多参考设置中指定尾帧。</small> :
+      {options.manifest==='studio-libtv-cli'?<small>使用 CLI 上传所选参考图。首尾帧和多图参考以当前模型支持的模式为准。</small> :
+        options.manifest==='liblibai'?<small>参考图需要公网 HTTPS 链接。{supportsReference?'可在更多参考设置中填写尾帧链接。':'支持单张首帧。'}</small> :
+        preview ? <small>可灵 4.5 支持纯文字或一张 JPG、PNG 首帧。可在更多参考设置中指定尾帧。</small> :
         options.manifest==='dashscope-wan27-i2v' ? <small>万相使用一张首帧。要指定结束画面，请在更多参考设置中填写尾帧链接。</small> :
         options.manifest==='vidu' ? <small>{supportsReference?
         '首尾帧请在更多参考设置中填写尾帧链接。图片参考可连接多张上游图片。':'Q3 Pro 支持首帧和首尾帧。多图参考请选 Q4 Preview 或 Q3 Turbo。'}</small> :

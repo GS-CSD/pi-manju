@@ -1,9 +1,12 @@
+import {ReferenceOrder,SceneReferences} from './ReferenceOrder';
+import {CastPanel,CastFaces} from './ScriptCast';
+import {boardCharacters} from '@jarvis/runtime/videoStudio/browser';
 import {useHiddenModels,visibilityKey} from '../providers/cindy/modelVisibility';
-import {frameForRow,indexStoryboardFrames} from './storyboardFrames';
+import {tailFrameLabel,frameForRow,indexStoryboardFrames} from './storyboardFrames';
 import { useMemo, useState } from 'react';
 import { Box, Film, GitBranch, ImagePlus, Scissors, Settings2, Unplug, Workflow, Upload, X, Image as Picture } from 'lucide-react';
 import { NodeImagePreview } from '../NodeImagePreview';
-import { shotHierarchyOperations, formatShotTable, uploadedModelFrame, parseShotTable, parseTimedPrompt, storyboardScenes, storyboardVideo, storyboardTable, type BoardModelEngine, readTimedShot, shotImagePrompt, shotVideoAdapter, storyboardOperations, storyboardSource, supportsNodeCapability, videoDurations,
+import { shotHierarchyOperations, formatShotTable, uploadedModelFrame, parseShotTable, parseTimedPrompt, storyboardScenes, storyboardVideo, storyboardTable, type BoardModelEngine, readTimedShot, shotImagePrompt, shotBasis, shotVideoAdapter, storyboardOperations, storyboardSource, supportsNodeCapability, videoDurations,
   type DiscoveredModel, type ProjectOperation, type ProviderBinding, type StoryboardSubmissionRoutes, type StoryboardImages, type ShotTableRow, type StudioNode, type VideoProject } from '@jarvis/runtime/videoStudio/browser';
 import type { ProviderConnectionSummary } from '../../../videoStudioService';
 import { ShotTableEditor } from './ShotTableEditor';
@@ -64,6 +67,7 @@ export function StoryboardWorkbench({ project, board, models, providers, frameSe
     try { return {...storyboardSource(project,board),error:''}; }
     catch (e) { return {text:'',generated:false,error:(e as Error).message}; }
   },[project,board]);
+  const continuous=project.graph.nodes.find(n=>n.capabilityId==='video.generate'&&n.params.continuousBoardId===board.id);
   const firstVideo = project.graph.nodes.find(node => {
     const tag = node.params.timedShot;
     return node.capabilityId==='video.generate' && tag && typeof tag === 'object' && !Array.isArray(tag) && tag.boardId === board.id && tag.order === 1;
@@ -96,11 +100,22 @@ export function StoryboardWorkbench({ project, board, models, providers, frameSe
     if (changed.length && !window.confirm(`将更换 ${changed.length} 个首帧的文生图模型，关联视频可能过期。本次不生成视频。继续核对用量？`)) return;
     submit({image:image.route, imagesOnly:selection});
   }
+  const cast=useMemo(()=>boardCharacters(project,board.id),[project,board.id]);
   function renderPrompt(row:ShotTableRow,sequence:number,shared:string){
-    if(direct||!row.description.trim())return null;
+    if(direct||!row.description.trim())return <CastFaces cards={cast} sequence={sequence}/>;
     const {node}=frameForRow(frames,sequence,shared,row);
-    return <details className="shot-prompt"><summary aria-label={'第 '+sequence+' 镜文生图提示词'}>提示词</summary>
-      <div>{String(node?.params.prompt??shotImagePrompt(shared,row))}</div></details>;
+    const local=shotImagePrompt(shared,row);
+    const tag=node?.capabilityId==="image.generate" ? readTimedShot(node) : undefined;
+    const prompt=tag && node && shotBasis(String(node.params.prompt))!==tag.basis ? String(node.params.prompt) : local;
+    const portraits=framePortraits(node?.id);
+    function framePortraits(id?:string){
+      if(!id)return 0;
+      const refs=new Set(project.graph.edges.filter(e=>e.targetNodeId===id&&e.targetPortId==='reference').map(e=>e.sourceNodeId));
+      return project.graph.nodes.filter(n=>refs.has(n.id)&&n.params.portraitOf).length;
+    }
+    return <><CastFaces cards={cast} sequence={sequence}/><details className="shot-prompt"><summary aria-label={'第 '+sequence+' 镜文生图提示词'}>提示词</summary>
+      <div>{prompt}</div>
+      <small>{Array.from(prompt.trim()).length} 字符{portraits>0?' · 角色参考图 '+portraits+' 张':''}{sequence>1?' · 另附上一镜图片':''}</small></details></>;
   }
   function renderImage(row: ShotTableRow, sequence: number, shared: string) {
     const {node:frame,asset,issue} = frameForRow(frames,sequence,shared,row);
@@ -117,7 +132,7 @@ export function StoryboardWorkbench({ project, board, models, providers, frameSe
     return <div className="shot-still">
       {preview?<NodeImagePreview compact key={preview.id+preview.uri} title={'第 '+sequence+(uploaded?' 镜建模参考':' 镜首帧')} uri={preview.uri}/>:
         <div className="shot-picture-placeholder" role="img" aria-label={'第 '+sequence+' 镜待生图'}><Picture size={22}/></div>}
-      {tail && !uploaded && <small>上段尾帧</small>}
+      {tail && !uploaded && <small title={tailFrameLabel(asset)}>{tailFrameLabel(asset)}</small>}
       <div className="shot-still-tools">
         {!direct&&!uploaded&&!reuse&&<button type="button" aria-label={'第 '+sequence+' 镜文生图'} disabled={disabled||!submit||!image||!row.description.trim()}
           title={!image?'请先在输出设置选择图片模型':'文生图'} onClick={()=>generateImages(sequence)}><ImagePlus size={15}/></button>}
@@ -165,6 +180,7 @@ export function StoryboardWorkbench({ project, board, models, providers, frameSe
     </select>;
   }
   const footer = <aside className="shot-plan" aria-label="分镜输出设置">
+    <CastPanel cards={cast} project={project} open={openOutput} createId={createId} apply={apply} disabled={disabled}/>
     {linked && <div className="shot-plan-switch"><span>来自上游文本，随原文更新</span>
       <button type="button" disabled={disabled} onClick={()=>apply([{type:'setNodeParams',nodeId:board.id,params:{...board.params,prompt:source.text}}],'采用上游分镜表')}>转为本地编辑</button></div>}
     {source.generated && <div className="shot-plan-switch"><button type="button" onClick={() => setShowPrompt(!showPrompt)}>{showPrompt ? '返回分镜结果' : '修改生成要求'}</button>
@@ -180,7 +196,7 @@ export function StoryboardWorkbench({ project, board, models, providers, frameSe
     {!source.error && !direct && <section>
       <h4><ImagePlus/>分镜画面<span>{completed} / {rows.length} 已就绪</span></h4>
       {modelSelect(false)}
-      <p>仅生图时，逐镜参考上一镜图片。视频接续方式在下方设置。</p>
+      <p>{continuous?'每阶段参考前一张图，上传画面优先。':'仅生图时，逐镜参考上一镜图片。视频接续方式在下方设置。'}</p>
       <button type="button" className="shot-still-batch" disabled={disabled || !submit || !image || !rows.length} onClick={() => generateImages('all')}>批量文生图</button>
       {image?.route.operationId==='codex.image' && <p>每镜单独请求，受 ChatGPT 账号权限和额度限制。</p>}
     </section>}
@@ -196,16 +212,25 @@ export function StoryboardWorkbench({ project, board, models, providers, frameSe
       </div>
         <button type="button" disabled={disabled||!rows.length} onClick={()=>deliver('scene')}>转为建模节点</button>
     </section>}
-    {!source.error && <section>
+    {!source.error && continuous && <section>
+      <h4><Film/>一镜到底<span>{rows.length} 个阶段 · {String(continuous.params.duration)} 秒</span></h4>
+      <p>先列角色和场景，再按时间排列分镜图。相同图片复用编号，待生成图片暂占一位。</p>
+      <SceneReferences key={continuous.id} video={continuous} project={project} apply={apply} disabled={disabled}/>
+      <ReferenceOrder project={project} video={continuous} expanded/>
+      <button type="button" disabled={disabled||!submitDirect} onClick={()=>submitDirect?.(continuous.id)}>审阅并运行连续运镜</button>
+      {openOutput&&<button type="button" disabled={disabled} onClick={()=>openOutput(continuous.id)}>查看视频节点</button>}
+    </section>}
+    {!source.error && !continuous && <section>
       <h4><Film/>视频<span>{firstVideo?'已连接':video?'按时长切分':'整表输入'}</span></h4>
       {!direct && modelSelect(true)}
       {!direct && canChain && <label className="shot-tail-mode">
         <input type="checkbox" checked={chain} disabled={disabled} onChange={e=>setChain(e.target.checked)}/>
         自动接续上一段尾帧
       </label>}
-      {chainFromTail && !direct && <p>下一段使用上一段剪辑结束前的最后一帧和本镜描述。上传图优先，取帧失败即停止。{(video?.adapter==='kling-video'||video?.adapter==='kling-flash')?'可灵同时参考首镜原图。':''}</p>}
+      {chainFromTail && !direct && <p>下一段使用上一段完整原视频的最后一帧和本镜描述，分镜时长只影响剪辑。上传图优先，取帧失败即停止。{(video?.adapter==='kling-video'||video?.adapter==='kling-flash')?'可灵同时参考首镜原图。':''}</p>}
       {openOutput && <button type="button" disabled={disabled||!rows.length} onClick={()=>deliver('video')}>{firstVideo?'查看视频节点':'送到视频节点'}</button>}
-      {direct?.params.chainFromTail===true && <p>已启用尾帧接续，按时间顺序逐段生成。</p>}
+      {direct?.params.chainFromTail===true && <p>按顺序逐段生成，使用上段原视频末帧接续。</p>}
+      {video?.adapter==='liblib-video' && <p>LiblibAI 需要公网 HTTPS 首帧。自动接续本地尾帧需配置公网签名地址。</p>}
       {video && !canChain && <p>该模型只接收文字。要接续上段尾帧，请选择 Wan 2.7 图生视频。</p>}
       {direct && <div className="shot-plan-switch">
       <button type="button" disabled={disabled || !submitDirect} onClick={() => submitDirect?.(direct.id)}><Scissors size={14}/>自动切分并提交</button>
@@ -214,7 +239,7 @@ export function StoryboardWorkbench({ project, board, models, providers, frameSe
     </div>}
     </section>}
     {outputError && <p role="alert">{outputError}</p>}
-    {!source.error && !direct && image && video && <section>
+    {!source.error && !continuous && !direct && image && video && <section>
       <h4><Workflow/>批量流程</h4>
       {typeof preview === 'string' ? <p role="alert">{preview}</p> : plan ? <details className="shot-plan-breakdown">
         <summary>{chainFromTail ? '首镜起步' : (plan.drafts.length-segments.length)+' 张首帧'} · {segments.length} 段视频　请求 {generated} 秒 / 成片 {used} 秒</summary>

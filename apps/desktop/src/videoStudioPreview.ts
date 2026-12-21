@@ -1,6 +1,11 @@
+import {createVideoTailPreview} from './media/videoTailPreview';
+import {ShotTailError} from './media/shotTail';
+import {createLibTVClient,withLibTV} from './libtv/client';
+import {createLibTVGenerator,createLibTVRecovery,inspectLibTVJob} from './libtv/generate';
+import {LibTVError} from '@jarvis/runtime/videoStudio/browser';
 import {createThreeSmokeTest} from './canvas/scene/threeSmoke';
 import {acceptsShotFrame} from '@jarvis/runtime/videoStudio/browser';
-import {ViduInputError, KlingInputError, JimengInputError} from '@jarvis/runtime/videoStudio/providerHub';
+import {LiblibInputError,ViduInputError, KlingInputError, JimengInputError} from '@jarvis/runtime/videoStudio/providerHub';
 import {unsupportedFrameInput} from '@jarvis/runtime/videoStudio/jobs';
 import {createProviderLayoutStore} from './providerLayoutStore';
 import {createModelVisibilityStore} from './modelVisibilityStore';
@@ -61,7 +66,8 @@ export function createPreviewStudioBridge(directory: string, onWorkflowChanged?:
   const modelVisibility=createModelVisibilityStore(directory);
   const providerLayout=createProviderLayoutStore(directory);
   const providerStore = createJsonVideoStudioProviderStore(path.join(directory, "providers.json"));
-  const service = createVideoStudioService({ secrets, providerStore, fetchImpl: fetch });
+  const libtv=createLibTVClient(directory);
+  const {service,executionStore}=withLibTV(libtv,createVideoStudioService({ secrets, providerStore, fetchImpl: fetch }),providerStore);
   const mediaStorage = createMediaStorageService({ directory: path.join(directory, 'media-storage'), publicBaseUrl: process.env.JARVIS_PUBLIC_MEDIA_BASE_URL });
   const blenderScene = createBlenderSceneRenderService(path.join(directory, "outputs"));
   const sceneReviews = createSceneReviewEvidenceStore(path.join(directory, 'scene-reviews'));
@@ -74,11 +80,15 @@ export function createPreviewStudioBridge(directory: string, onWorkflowChanged?:
     cancelReview: requestId => pi.cancel(requestId)
   });
   const limit=process.env.JARVIS_STUDIO_CONNECTION_CONCURRENCY?.trim();
-  const execution = createVideoStudioExecutionService({ secrets, providerStore, fetchImpl: fetch,
+  const execution = createVideoStudioExecutionService({ secrets, providerStore:executionStore, fetchImpl: fetch,
+    recoverLibTV:createLibTVRecovery(libtv,path.join(directory,'outputs')),
+    libtv:createLibTVGenerator(libtv,path.join(directory,'outputs')),
     maxPerConnection:limit && /^[1-4]$/.test(limit) ? Number(limit) : undefined,
     cacheVideo: (projectId, uri) => cacheVideoOutput(path.join(directory,'outputs'),projectId,uri),
     codexImage: input=>pi.generateImage(input),
     prepareVideoReferences: async (variables, adapter) => mediaStorage.prepareVideoInputs(await mediaStorage.prepareImageInputs(variables, acceptsShotFrame(adapter))),
+    prepareLiblibImages:process.env.JARVIS_PUBLIC_MEDIA_BASE_URL?.trim()
+      ? variables=>mediaStorage.prepareImageInputs(variables,'liblib-url'):undefined,
     prepareJimengImages: variables => mediaStorage.prepareImageInputs(variables, 'url-only'),
     prepareCodeVideoInputs: variables => mediaStorage.prepareImageInputs(variables, true),
     jobs: withStudioNodeHistoryJobs(createJsonVideoStudioJobStore(path.join(directory, "jobs")), projects), workflows: createJsonCanvasWorkflowStore(path.join(directory, "workflows.json")), outputDirectory: path.join(directory, "outputs"), pollIntervalMs: 10_000 });
@@ -89,7 +99,8 @@ export function createPreviewStudioBridge(directory: string, onWorkflowChanged?:
   const workspaceRoot = configuredWorkspace === undefined
     ? path.resolve(directory, "../../..")
     : configuredWorkspace.trim() ? path.resolve(configuredWorkspace) : undefined;
-  const tools = createPiStudioTools({ projects, providers: service, execution, workspaceRoot, workspaceExcludedRoots: [path.resolve(directory)], runtimeModels: async (): Promise<import("./agent/pi/agentService").PiStudioModel[]> => pi.runtimeModels(), blenderGatewayStatus: () => gateway.status(), modelingCapabilities: () => blenderScene.capabilities(), fullSceneCapabilities: () => fullScenes.capabilities() });
+  const getVideoTail=createVideoTailPreview(path.join(directory,'outputs'),async id=>(await projects.get(id))?.project);
+  const tools = createPiStudioTools({ getVideoTail, editingOutputs:path.join(directory,"outputs"), projects, libtv, providers: service, execution, workspaceRoot, workspaceExcludedRoots: [path.resolve(directory)], runtimeModels: async (): Promise<import("./agent/pi/agentService").PiStudioModel[]> => pi.runtimeModels(), blenderGatewayStatus: () => gateway.status(), modelingCapabilities: () => blenderScene.capabilities(), fullSceneCapabilities: () => fullScenes.capabilities() });
   const localCodexLogin = createLocalCodexLoginProbe();
   const copilot = createCopilotAccount(secrets);
   const subscriptions = createSubscriptionAccounts(path.join(directory, "pi-agent", "chatgpt-account"));
@@ -131,12 +142,18 @@ export function createPreviewStudioBridge(directory: string, onWorkflowChanged?:
     getPiSystemTools: async () => pi.tools(),
     getPiWorkspaceStatus: () => getPiWorkspaceStatus(workspaceRoot, true),
     loadToolHistory:projects.loadToolHistory,
+    getCodexReconnect: async requestId=>pi.reconnectStatus(requestId),
     getPiToolAudit: async requestId => pi.toolAudit(requestId),
     getPiToolApprovals: async projectId => tools.approvals.list(projectId),
     resolvePiToolApproval: async input => { tools.approvals.resolve(input); },
     getLocalCodexLogin:localCodexLogin,
     prepareLocalCodexLink:async()=>{if(await localCodexLogin()!=="chatgpt")throw Error("Codex 未使用 ChatGPT 登录");return subscriptions.prepareLocal();},
     linkLocalCodexAccount:async ticket=>{if(await localCodexLogin()!=="chatgpt")throw Error("本机登录已变化");return subscriptions.linkLocal(ticket);},
+    libtvAccount:action=>{
+      if(!['status','login','refresh'].includes(action))throw new LibTVError('未知的 LibTV CLI 操作。');
+      return libtv.state(action);
+    },
+    libtvModel:input=>libtv.spec(input.connectionId,input.modelId),
     copilotAccount: action=>{if(action==="status" || action==="start" || action==="cancel" || action==="disconnect")return Promise.resolve(copilot[action]());throw Error("未知账号操作");},
     listChatGptAccounts: subscriptions.list, addChatGptAccount: subscriptions.add,
     updateChatGptAccount: subscriptions.update, removeChatGptAccount: subscriptions.remove,
@@ -197,6 +214,25 @@ export function createPreviewStudioBridge(directory: string, onWorkflowChanged?:
     resumeNode: input => withoutActiveTask(() => execution.resumeNode(input.jobId, input.project, input.nodeId)),
     pollJob: id => execution.pollJob(id),
     cancelJob: id => execution.cancelJob(id),
+    getVideoTail,
+    inspectLibTVJob: async input=>{
+      const job=await execution.getJob(input.jobId);
+      if(!job || job.projectId!==input.projectId || job.nodeId!==input.nodeId)
+        throw new LibTVError("项目和任务不匹配，未查询。");
+      if(job.manifestId==="studio-libtv-cli" && job.status==="succeeded")return {status:"ready" as const};
+      if(job.manifestId==="studio-libtv-cli" && job.status==="failed")return {status:"failed" as const};
+      const record=await projects.get(input.projectId);
+      const node=record?.project.graph.nodes.find(n=>n.id===input.nodeId && n.jobId===job.id);
+      if(!node)throw new LibTVError("当前节点与原任务不匹配，未查询。");
+      const tag=node.params.timedShot;
+      const first=tag && typeof tag==="object" && !Array.isArray(tag) && tag.role==="image" && tag.sequence===1;
+      return inspectLibTVJob(libtv,job,first ? String(node.params.prompt??"").trim() : undefined);
+    },
+    recoverLibTVJob: input => withoutActiveTask(async()=>{
+      const record=await projects.get(input.projectId);
+      if(!record)throw new LibTVError("当前项目不可用，未查询。");
+      return execution.recoverLibTVJob(input.jobId,record.project,input.nodeId);
+    }),
     getJob: id => execution.getJob(id)
   };
   return withProjectDeletion(bridge, {directory, projects, execution, isAgentBusy: () => pi.isBusyForDeletion() || fullScenes.isBusy() || nodeTasks.isBusy() || motionRenders.isBusy()});
@@ -215,16 +251,16 @@ const methods = new Set<keyof VideoStudioBridge>(["startCodeMotionRender","getCo
   'deleteStoredProject', 'finishStoredProjectDeletion',
   'startNodeAgentTask','getNodeAgentTask','cancelNodeAgentTask',
   'getSceneStartState','startFullSceneAutomation','getFullSceneAutomation','cancelFullSceneAutomation',
-  'getMediaStorageStatus', 'uploadReferenceVideo', 'uploadReferenceImage',
+  'getVideoTail', 'getMediaStorageStatus', 'uploadReferenceVideo', 'uploadReferenceImage',
   'getBlenderGatewayStatus', 'captureBlenderEvidence', 'reviewBlenderEvidence',
-  "copilotAccount", "prepareLocalCodexLink", "linkLocalCodexAccount", "getLocalCodexLogin", "listChatGptAccounts", "addChatGptAccount", "updateChatGptAccount", "removeChatGptAccount", "getChatGptAccount", "startChatGptLogin", "cancelChatGptLogin", "disconnectChatGptAccount", "getScriptPlanningProgress", "getPiSystemTools", "getPiWorkspaceStatus", "getPiToolAudit", "loadToolHistory", "getPiToolApprovals", "resolvePiToolApproval", "getPiStudioAgentStatus", "askPiStudioAgent", "cancelPiStudioAgent",
+  "libtvAccount", "libtvModel", "copilotAccount", "prepareLocalCodexLink", "linkLocalCodexAccount", "getLocalCodexLogin", "listChatGptAccounts", "addChatGptAccount", "updateChatGptAccount", "removeChatGptAccount", "getChatGptAccount", "startChatGptLogin", "cancelChatGptLogin", "disconnectChatGptAccount", "getScriptPlanningProgress", "getPiSystemTools", "getPiWorkspaceStatus", "getPiToolAudit", "getCodexReconnect", "loadToolHistory", "getPiToolApprovals", "resolvePiToolApproval", "getPiStudioAgentStatus", "askPiStudioAgent", "cancelPiStudioAgent",
   "getProjectPiInstance", "listModelingVersions", "loadNodeHistory", "getNodeHistoryDetail", "loadStudioChat", "appendStudioChat", "loadProjectCatalog", "loadProjectLibrary", "saveStoredProject", "getStoredProject", "removeStoredProject", "recordMediaEvidence", "reviewMediaEvidence", "listSceneReviewEvidence", "getSceneReviewEvidence", "getModelingEngineCapabilities", "renderModelingScene", "startFullScene", "getFullScene", "cancelFullScene", "reviewFullScene",
   "listJobs",
   "startAutonomousNode", "getAutonomousNode", "listAutonomousNodes", "stopAutonomousNode",
   "analyzeShot",
   "getShotContinuationContext", "draftShotContinuation",
   "getProviderLayout", "updateProviderLayout", "getModelVisibility", "updateModelVisibility", "listProviders", "saveProvider", "deleteProvider", "discoverModels", "listModels", "addProviderCredential",
-  "setProviderCredentialEnabled", "deleteProviderCredential", "setModelCapabilityStatus", "submitNode", "resumeNode", "pollJob", "cancelJob", "getJob", "startWorkflow", "getWorkflow", "stopWorkflow"
+  "setProviderCredentialEnabled", "deleteProviderCredential", "setModelCapabilityStatus", "submitNode", "resumeNode", "pollJob", "cancelJob", "getJob", "inspectLibTVJob", "recoverLibTVJob", "startWorkflow", "getWorkflow", "stopWorkflow"
 ]);
 
 export async function handleStudioPreviewRequest(request: IncomingMessage, response: ServerResponse, expectedHost: string, getBridge: () => VideoStudioBridge): Promise<void> {
@@ -301,10 +337,14 @@ export async function handleStudioPreviewRequest(request: IncomingMessage, respo
         return;
       }
     }
-    if(error instanceof ViduInputError || error instanceof KlingInputError || error instanceof JimengInputError || error instanceof MediaStorageError){send(400,{error:error.message});return;}
+    if(error instanceof LibTVError || error instanceof LiblibInputError || error instanceof ViduInputError || error instanceof KlingInputError || error instanceof JimengInputError || error instanceof MediaStorageError){send(400,{error:error.message});return;}
     if(error instanceof Error && error.message===unsupportedFrameInput){
       send(400,{error:unsupportedFrameInput});return;
     }
+    if(method==='getVideoTail'){
+      send(400,{error:error instanceof ShotTailError?error.message:'无法读取本机视频，请检查原片是否存在或重新下载。'});return;
+    }
+    if(method==="recoverLibTVJob"  || method==="inspectLibTVJob"){send(400,{error:"核对未完成，请确认账号、项目与原任务一致。未重新提交。"});return;}
     // Validation errors can contain submitted values. Do not echo request bodies or keys.
     send(400, { error: "Studio 请求失败。请检查连接地址、模型权限和参数；预览服务重启后需要重新填写 API Key。" });
   }

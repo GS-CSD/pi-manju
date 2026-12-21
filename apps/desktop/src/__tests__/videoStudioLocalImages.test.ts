@@ -1,9 +1,10 @@
+import {createHash} from "node:crypto";
 import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { it, expect } from "vitest";
-import { inlineGeneratedImage } from "../media/videoStudioLocalImages";
+import { inlineGeneratedImage, readGeneratedImageBytes } from "../media/videoStudioLocalImages";
 it("encodes only project-owned PNG outputs and rejects outside files", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "studio-first-frame-"));
   try {
@@ -25,4 +26,21 @@ it("encodes only project-owned PNG outputs and rejects outside files", async () 
     await writeFile(file, "not a PNG");
     await expect(inlineGeneratedImage(pathToFileURL(file).href, root, "project")).rejects.toThrow();
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+it('stages exact tail bytes without base64 and rejects wrong project, size or content',async()=>{
+  const root=await mkdtemp(path.join(tmpdir(),'studio-frame-bytes-'));
+  try {
+    const bytes=Buffer.from([255,216,255,217]);
+    const hash=createHash('sha256').update(bytes).digest('hex');
+    const uri='/api/jarvis/studio-image/p/shot_tails/'+hash+'.jpg';
+    const dir=path.join(root,'p','shot_tails');
+    await mkdir(dir,{recursive:true});
+    await writeFile(path.join(dir,hash+'.jpg'),bytes);
+    expect(await readGeneratedImageBytes(uri,root,'p',10,hash)).toEqual(bytes);
+    await expect(readGeneratedImageBytes(uri,root,'other',10,hash)).rejects.toThrow();
+    await expect(readGeneratedImageBytes(uri,root,'p',3)).rejects.toThrow();
+    await writeFile(path.join(dir,hash+'.jpg'),Buffer.from([255,216,255,220]));
+    await expect(readGeneratedImageBytes(uri,root,'p',10)).rejects.toThrow('内容已变化');
+  }finally{await rm(root,{recursive:true,force:true});}
 });

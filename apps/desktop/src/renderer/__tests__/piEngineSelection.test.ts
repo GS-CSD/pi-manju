@@ -25,10 +25,14 @@ describe("explicit engine selection", () => {
     const switched = switchEngine(initialEngineSelection(), "dsh");
     expect(reconcileEngineSelection(switched, status)).toEqual(switched);
   });
-  it("preserves DSH and legacy status fallback", () => {
+  it("uses the native default only on first boot without a Codex route", () => {
     expect(compatibleModels(status, "dsh").map(m => m.id)).toEqual(["dsh"]);
     const legacy = { ...status, engine: "dsh" as const, model: { provider: "legacy", id: "legacy", name: "Legacy" }, models: [{ provider: "legacy", id: "legacy", name: "Legacy" }] };
+    expect(initialEngineSelection().engine).toBe("codex");
+    expect(reconcileEngineSelection(initialEngineSelection(), status).engine).toBe("codex");
     expect(reconcileEngineSelection(initialEngineSelection(), legacy).engine).toBe("dsh");
+    localStorage.setItem(ENGINE_STORAGE_KEY,"codex");
+    expect(reconcileEngineSelection(initialEngineSelection(), legacy)).toMatchObject({engine:"codex",choice:""});
     expect(compatibleModels(legacy, "pi")).toEqual([]);
   });
 });
@@ -53,4 +57,14 @@ it('restores a different supplier for each engine even for identical model IDs',
   const removed = reconcileEngineSelection(restored,status);
   expect(removed.choice).toBe('');
   expect(reconcileEngineSelection(removed,catalog).choice).toBe('');
+});
+
+it('keeps a requested GPT route through a partial listing and restores it on arrival',()=>{
+  const desired={...shared,provider:'studio-config-01',id:'specific'};
+  localStorage.setItem(ENGINE_STORAGE_KEY,'codex');
+  localStorage.setItem(CHOICES_STORAGE_KEY,JSON.stringify({codex:modelKey(desired)}));
+  const slow=reconcileEngineSelection(initialEngineSelection(),{...status,partialCatalog:{provider:desired.provider,state:'loading'}});
+  expect(slow.choice).toBe('');
+  expect(slow.choices.codex).toBe(modelKey(desired));
+  expect(reconcileEngineSelection(slow,{...status,models:[shared,desired]}).choice).toBe(modelKey(desired));
 });
