@@ -2,6 +2,20 @@
 
 一个本地优先的视频与漫剧创作工作空间：用画布组织剧本、角色、场景、图片、视频、配音和剪辑；模型由用户配置，生成任务经过明确审批。
 
+## 作品演示 · 机甲空降
+
+驾驶员从运输机一跃而下，穿过云层，在空中完成机甲组装。全片由 12 个镜头剪成，时长 15 秒。
+
+[![机甲空降的 15 秒无声预览，点击下载带原声的 MP4](doc/showcase/mecha.webp)](https://raw.githubusercontent.com/GS-CSD/pi-manju/main/doc/showcase/mecha.mp4)
+
+[下载带原声的成片（网页压缩版）](https://raw.githubusercontent.com/GS-CSD/pi-manju/main/doc/showcase/mecha.mp4) · MP4 · 1920 × 1080 · 24 fps · 3.9 MB
+
+### 从分镜到视频
+
+下图截自这部短片的工作流。左侧的镜头描述和首帧汇入单镜分镜，中间的分镜表按时间排列 12 个镜头，右侧的视频节点可逐段预览。最后在时间线上调整切点，导出成片。
+
+[![工作流局部，展示首帧、分镜、12 镜分镜表和前两段视频预览](doc/showcase/workflow.png)](doc/showcase/workflow.png)
+
 ## 安装使用
 
 推荐 Docker 安装。主机无需安装 Node.js 或 pnpm。先安装并启动 [Docker Desktop](https://www.docker.com/products/docker-desktop/)（macOS/Windows），或 Docker Engine 与 Compose plugin（Linux）。
