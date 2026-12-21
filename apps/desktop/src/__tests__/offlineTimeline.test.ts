@@ -2,7 +2,7 @@
 import {describe,it,expect} from 'vitest';
 import {execFileSync} from 'node:child_process';
 import {createRequire} from 'node:module';
-import {readFile} from 'node:fs/promises';
+import {readFile,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {createEmptyVideoProject} from '@jarvis/runtime/videoStudio/browser';
 import {temporaryEdit} from '../canvas/editing/ffmpeg';
@@ -43,6 +43,16 @@ describe('offline frame editing',()=>{
     expect(out.report.timing.count).toBe(0);
     expect(out.report.duplicate.count).toBe(0);
     expect(out.bytes.includes(Buffer.from('mp4a'))).toBe(true);
+    // The two consecutive clips must retain the same gain on either side of the cut.
+    const exported=path.join(dir,'mixed.mp4');
+    await writeFile(exported,out.bytes);
+    const pcm=execFileSync(bin,['-loglevel','error','-i',exported,'-map','0:a','-ar','48000','-f','f32le','pipe:1']);
+    for(const start of [0.1,0.65]){
+      let energy=0;
+      for(let i=0;i<9600;i++)energy+=pcm.readFloatLE(8*(start*48000+i))**2;
+      // 1/8 full-scale mono sine, converted to stereo at -3 dB per channel.
+      expect(Math.sqrt(energy/9600)).toBeCloseTo(0.0625,2);
+    }
     const uri=await writePlayback(dir,p.id,'mp4',(async function*(){yield bytes;})());
     for(const a of Object.values(p.assetIndex))a.localVideoUri=uri;
     const result=await matchCuts(dir,p,undefined,signal);

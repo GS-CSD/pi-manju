@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {Clapperboard,ImageOff,Images,ChevronDown,TextQuote} from 'lucide-react';
+import {UserRound,ImageOff,Images,ChevronDown,TextQuote} from 'lucide-react';
 import type {OrderedPicture} from '@jarvis/runtime/videoStudio/browser';
 import {previewImageUri} from '../previewImageUri';
 import {ImageLightbox} from '../NodeImagePreview';
@@ -7,12 +7,29 @@ import './referenceOrder.css';
 
 const pad=(n:number)=>String(n).padStart(2,'0');
 
-function Thumbnail({number,asset}:OrderedPicture){
+function PendingPicture({use}:{use?:OrderedPicture['uses'][number]}){
+  const {kind='参考图',sequence,start,end}=use??{};
+  const range=sequence!=null && start!=null && end!=null?start+'–'+end:'';
+  const label=sequence!=null && range?'镜头 '+pad(sequence)+' · '+range+' 秒':kind;
+  return <span className="ref-blank" role="img" aria-label={label+' · 待生成'} data-kind={kind}>
+    {kind==='角色'?<UserRound aria-hidden size={22}/>:<svg aria-hidden className="ref-landscape" viewBox="0 0 120 76" preserveAspectRatio="xMidYMid slice">
+      <circle cx="84" cy="25" r="14" fill="currentColor" opacity=".09"/>
+      <circle cx="84" cy="25" r="8" fill="currentColor" opacity=".65"/>
+      <path d="M0 52 28 31Q31 29 34 31L66 52 99 36Q102 34 105 36L120 46V77H0Z" fill="currentColor" opacity=".18"/>
+      <path d="M0 60 39 42Q42 41 45 42L70 54 120 38V77H0Z" fill="#182931"/>
+      <path d="M0 60 39 42Q42 41 45 42L70 54 120 38" fill="none" stroke="currentColor" opacity=".45"/>
+    </svg>}
+    <span className="ref-stamp" data-long={range.length>6} aria-hidden>{range?range+'s':kind}</span>
+  </span>;
+}
+
+function Thumbnail({number,asset,uses}:OrderedPicture){
   const uri=asset && previewImageUri(asset.uri);
   const [broken,setBroken]=useState<string>();
   return <span className="ref-thumb">
     {uri && broken!==uri?<img src={uri} alt={'图'+number} loading="lazy" draggable={false} onError={()=>setBroken(uri)}/>:
-      <span className="ref-blank">{uri?<ImageOff size={17} aria-label="图片加载失败"/>:<Clapperboard size={18} aria-hidden/>}</span>}
+      asset?<span className="ref-blank ref-broken" role="img" aria-label="图片加载失败"><ImageOff size={17} aria-hidden/></span>:
+      <PendingPicture use={uses[0]}/>}
     <span className="ref-number" aria-label={'参考图 '+number}>{pad(number)}</span>
   </span>;
 }
@@ -64,6 +81,7 @@ export function ReferencePictures({pictures,limit,prompt,length,issues,expanded,
   const warnings=issues.map(issue=><p key={issue} role="alert">{issue}</p>);
   if(compact)return <div className="ref-strip nowheel">
     <div className="ref-strip-head"><b>参考图 · {pictures.length}</b>
+      {!!missing&&<em>{missing} 张待生成</em>}
       <button type="button" onClick={()=>setReading(!reading)} aria-expanded={reading}>{reading?'返回图片':'完整提示词'}</button></div>
     {reading?<PromptText prompt={prompt}/>:<>
       <div className="ref-reel" role="group" aria-label="选择参考图">{pictures.map(item=>

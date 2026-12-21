@@ -15,7 +15,8 @@ export function PiModelPicker({ deepSeekConnection,models, value, onChange, onOp
   deepSeekConnection?:string; models: PiStudioModel[]; value: string; onChange(value: string): void; onOpen?():void; onManage?():void; disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
-  useEffect(() => { setOpen(false); setQuery(""); setProvider(""); }, [engine]);
+  // Reset before the new trigger can be clicked, so a late reset cannot close its dialog.
+  useLayoutEffect(() => { setOpen(false); setQuery(""); setProvider(""); }, [engine]);
   const [query, setQuery] = useState("");
   const [provider, setProvider] = useState("");
   const [activeKey, setActiveKey] = useState(value);

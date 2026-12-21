@@ -1,4 +1,5 @@
 import "@testing-library/jest-dom/vitest";
+import { useLayoutEffect } from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PiModelPicker, piStudioModelKey } from "../videoStudio/providers/PiModelPicker";
@@ -102,4 +103,19 @@ it('can temporarily reveal a hidden model without permanently changing its visib
  fireEvent.click(screen.getByRole('button',{name:'对话模型'}));
  expect(screen.getAllByRole('option')).toHaveLength(3);
  cleanup();setVisibility([id],true);
+});
+
+it('keeps a new selection dialog opened as the initial catalog switches engines', () => {
+  function Catalog({engine}: {engine:'pi'|'codex'}) {
+    // Click as soon as the new engine is visible, before passive effects flush.
+    useLayoutEffect(() => {
+      if (engine === 'pi') screen.getByRole('button', {name:'对话模型'}).click();
+    }, [engine]);
+    return <PiModelPicker engine={engine} models={models} value="" onChange={vi.fn()}/>;
+  }
+  const view=render(<Catalog engine="codex"/>);
+  view.rerender(<Catalog engine="pi"/>);
+  expect(screen.getByRole('dialog',{name:'选择对话模型'})).toBeVisible();
+  view.rerender(<Catalog engine="codex"/>);
+  expect(screen.queryByRole('dialog',{name:'选择对话模型'})).toBeNull();
 });

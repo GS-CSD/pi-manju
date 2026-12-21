@@ -101,14 +101,17 @@ function buildGraph(p:VideoProject,clips:TimelineClip[],sounds:Set<number>,count
       for(const fade of [c.fadeInSeconds,incoming])if(fade)chain.push('afade=t=in:d='+fade);
       for(const fade of [c.fadeOutSeconds,c.dissolveTo?.durationSeconds])if(fade)chain.push('afade=t=out:st='+Math.max(0,duration-fade)+':d='+fade);
       const samples=Math.round(c.startSeconds*48000);
-      chain.push('adelay='+samples+'S|'+samples+'S');
+      // Keep every input alive for the whole timeline so amix has a constant divisor.
+      chain.push('adelay='+samples+'S|'+samples+'S','apad','atrim=end='+(count/fps));
       lines.push('['+i+':a:0]'+chain.join(',')+'[a'+i+']');
       audio.push('[a'+i+']');
     }
   }
   if(contiguous)lines.push(segments.join('')+'concat=n='+segments.length+':v=1:a=0,settb=1/'+fps+',setpts=N[outv]');
   else lines.push('['+last+']format=yuv420p[outv]');
-  if(audio.length)lines.push(audio.join('')+'amix=inputs='+audio.length+':normalize=0,apad,atrim=end='+(count/fps)+'[outa]');
+  // The bundled Linux FFmpeg lacks normalize=0. Undo the equal-weight average in float.
+  if(audio.length===1)lines.push(audio[0]+'anull[outa]');
+  if(audio.length>1)lines.push(audio.join('')+'amix=inputs='+audio.length+':duration=shortest,volume='+audio.length+'[outa]');
   return {filters:lines.join(';\n'),withAudio:audio.length>0};
 }
 

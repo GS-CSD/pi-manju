@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createServer, type Server } from 'node:http';
 import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -245,11 +245,23 @@ describe('host-scoped native scene tool loop (real SDK/app-server, local fake mo
     const execution = scoped(async (name, _args, signal) => {
       expect(name).toBe('studio_scene_wait');
       if (++calls === 1) throw Error('Authorization: Bearer private-do-not-echo');
-      if (stop === 'cancel') setTimeout(() => service.cancel('cancel_native'), 10);
-      return await new Promise(resolve => signal.addEventListener('abort', () => { aborted = true; resolve({ cancelled: true }); }, { once: true }));
+      return new Promise(resolve => {
+        signal.addEventListener('abort', () => { aborted = true; resolve({ cancelled: true }); }, { once: true });
+        if (stop === 'cancel') setTimeout(() => service.cancel('cancel_native'), 10);
+        else vi.advanceTimersByTime(execution.timeoutMs);
+      });
     });
-    if (stop === 'deadline') execution.timeoutMs = 2000;
-    await expect(service.ask({ requestId: 'cancel_native', project: project(), request: 'Run the scene', engine, model: { provider: 'studio-local', id: 'gpt-5.4' } }, execution)).rejects.toMatchObject({ code: stop === 'cancel' ? 'PI_CANCELLED' : 'PI_TIMEOUT' });
+    // Keep worker startup, IPC and the local model real. Advance the host deadline
+    // only once the wait being tested has subscribed to the cancellation signal.
+    if (stop === 'deadline') {
+      execution.timeoutMs = 2000;
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    }
+    try {
+      await expect(service.ask({ requestId: 'cancel_native', project: project(), request: 'Run the scene', engine, model: { provider: 'studio-local', id: 'gpt-5.4' } }, execution)).rejects.toMatchObject({ code: stop === 'cancel' ? 'PI_CANCELLED' : 'PI_TIMEOUT' });
+    } finally {
+      if (stop === 'deadline') vi.useRealTimers();
+    }
     expect(errors).toEqual([]); expect(aborted).toBe(true); expect(calls).toBe(2);
     expect(await readFile(path.join(options.directory, 'spawns'), 'utf8')).toBe('spawn\n');
   }, 30000);

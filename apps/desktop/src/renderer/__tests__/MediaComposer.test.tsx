@@ -69,3 +69,22 @@ it('keeps the selected video reference legible and shows raw tokens only on requ
   fireEvent.click(screen.getByRole('button',{name:'返回图片'}));
   expect(screen.getByRole('button',{name:'查看参考图 2'})).toHaveAttribute('aria-pressed','true');
 });
+
+it('distinguishes pending roles, scenes and timed frames from a failed image',async()=>{
+  const {PictureList}=await import('../videoStudio/canvas/ReferencePictures');
+  const asset={id:'a',name:'pilot',kind:'image' as const,uri:'pilot.png',createdAt:'2026-01-01T00:00:00Z',
+    provenance:{source:'upload' as const,parentAssetIds:[]}};
+  const {rerender}=render(<PictureList pictures={[
+    {number:1,uses:[{kind:'角色',description:'驾驶员：蓝色战甲'}]},
+    {number:2,uses:[{kind:'场景',description:'海面'}]},
+    {number:3,uses:[{kind:'分镜',sequence:1,start:0,end:2.5,description:'起飞'}]},
+    {number:4,asset,uses:[]}
+  ]}/>);
+  for(const name of ['角色 · 待生成','场景 · 待生成','镜头 01 · 0–2.5 秒 · 待生成'])
+    expect(screen.getByRole('img',{name})).toBeVisible();
+  fireEvent.error(screen.getByAltText('图4'));
+  expect(screen.getByRole('img',{name:'图片加载失败'})).toBeVisible();
+  rerender(<PictureList pictures={[{number:4,asset:{...asset,uri:'updated.png'},uses:[]}]}/>);
+  expect(screen.getByAltText('图4')).toHaveAttribute('src','updated.png');
+  expect(screen.queryByText('待生成')).toBeNull();
+});

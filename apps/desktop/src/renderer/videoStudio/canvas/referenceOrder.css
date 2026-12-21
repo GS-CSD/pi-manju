@@ -22,8 +22,22 @@
 .ref-item{display:flex;align-items:flex-start;gap:11px;padding:10px 0;min-width:0;border-top:1px solid var(--ref-line)}
 .ref-thumb{display:block;position:relative;overflow:hidden;width:68px;height:54px;border-radius:8px;flex:none;background:#25363e}
 .ref-thumb img,.ref-blank{display:block;width:100%;height:100%;object-fit:cover}
-.ref-blank{display:grid;place-items:center;background:linear-gradient(135deg,#30414b,#202e37);color:#97b2ba}
-.ref-blank svg{transform:translate(4px,3px)}
+.ref-blank{
+  display:grid;place-items:center;color:#9cd3ca;background:linear-gradient(160deg,#1e323b,#315156);
+  box-shadow:inset 0 0 0 1px #b7e9eb17;border-radius:inherit;
+}
+.ref-blank[data-kind="角色"]{background:linear-gradient(150deg,#243143,#384564);color:#bdcdf7}
+.ref-reel .ref-blank[data-kind="角色"] svg{margin-bottom:9px}
+.ref-blank[data-kind="场景"]{color:#f1cf96;background:linear-gradient(155deg,#262d39,#645143)}
+.ref-blank .ref-landscape{position:absolute;inset:0;width:100%;height:100%}
+.ref-items .ref-stamp{display:none}
+.ref-stamp{
+  white-space:nowrap;position:absolute;inset:auto 0 0;padding:8px 0 4px;text-align:center;color:#e0efef;
+  background:linear-gradient(transparent,#0d171fd6);font:500 10px/1.15 system-ui;font-variant-numeric:tabular-nums;
+}
+.ref-broken{color:#edb9a7;background:#362b2b}
+.ref-strip-head em{margin-right:auto;font-style:normal;font-size:11px;color:#e0bd89}
+.ref-strip-head em:before{content:"";display:inline-block;width:5px;height:5px;border-radius:50%;background:currentColor;margin:0 5px 2px 3px}
 .ref-thumb .ref-number,.portrait-list>div>.ref-number{
   display:block;position:absolute;left:4px;top:4px;min-width:16px;height:16px;padding:0 3px;box-sizing:border-box;
   background:#071012cf;border-radius:4px;color:#f3f9f9;text-align:center;font:600 10px/16px system-ui;z-index:1;
@@ -53,7 +67,6 @@
 .ref-reel{display:flex;gap:7px;padding:3px;overflow-x:auto;flex:none;scrollbar-width:thin}
 .ref-strip .ref-reel button{cursor:pointer}
 .ref-reel button[aria-pressed=true]{outline-offset:1px}
-.ref-reel .ref-thumb{width:70px;height:46px}
 .ref-strip .ref-copy{align-self:stretch}
 .ref-strip .ref-title,.ref-strip .ref-description{display:inline}
 .ref-strip .ref-title>*{margin-right:7px}
@@ -69,14 +82,17 @@
 .ref-strip .ref-reel button{scroll-snap-align:start}
 .ref-strip .ref-reel button:focus-visible{outline:2px solid #f5fff8;outline-offset:1px}
 .ref-strip .ref-copy {padding:2px 0 6px}
-.ref-reel .ref-blank svg{width:23px;height:23px;transform:none}
+.ref-reel .ref-stamp{font-size:11px;padding-bottom:6px}
+.ref-reel button:hover:not([aria-pressed=true]){outline:1px solid #b6d6d2aa;outline-offset:1px}
 @container media-input (max-width:600px){
  .ref-strip .ref-reel .ref-thumb{width:74px;height:50px}
 }
 @container media-input (max-width:460px){
  .ref-strip .ref-reel .ref-thumb{width:49px;height:42px}
  .ref-strip .ref-reel {gap:6px}
- .ref-strip .ref-blank svg{width:16px;height:16px;transform:translate(5px,3px)}
+ .ref-strip .ref-stamp{font-size:9px;padding-bottom:3px}
+ .ref-strip .ref-stamp[data-long=true]{display:none}
+ .ref-strip .ref-blank[data-kind="角色"] svg,.ref-strip .ref-broken svg{width:15px;height:15px;margin:0 0 5px 7px}
  .ref-strip .ref-thumb .ref-number{top:2px;left:2px}
  .ref-strip .ref-description{line-height:1.45}
 }
