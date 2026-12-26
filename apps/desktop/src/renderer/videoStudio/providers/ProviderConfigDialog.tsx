@@ -4,7 +4,7 @@ import type {LayoutController} from './cindy/useProviderLayout';
 import {ProviderRail} from './cindy/ProviderRail';
 import {ProviderUsage} from './cindy/ProviderUsage';
 import {ProviderImportDialog,type ImportDraft} from './cindy/ProviderImportDialog';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { MEDIA_PROVIDER_PRESETS, matchMediaProviderTemplate } from '@jarvis/runtime/videoStudio/browser';
 import type { DiscoveredModel } from '@jarvis/runtime/videoStudio/providerHub';
 import { Search, Check, ChevronDown, Cpu, KeyRound, Plus, Route, ShieldCheck, Trash2, X, ArrowLeft, FileInput, MonitorDown } from 'lucide-react';
@@ -268,8 +268,8 @@ function CredentialPool({ config, selected }: { config: Props; selected: Connect
         </article>;
       })}</div>
       <form className="studio-credential-form" onSubmit={add}>
-        <input aria-label="凭证别名" maxLength={160} onChange={e => setAlias(e.target.value)} placeholder="例如 chat-primary" required value={alias}/>
-        <input aria-label="新 API Key" autoComplete="new-password" onChange={e => setKey(e.target.value)} placeholder="仅本次提交可见" required type="password" value={key}/>
+        <label>凭证别名<input aria-label="凭证别名" maxLength={160} onChange={e => setAlias(e.target.value)} placeholder="例如 chat-primary" required value={alias}/></label>
+        <label>新 API Key<input aria-label="新 API Key" autoComplete="new-password" onChange={e => setKey(e.target.value)} placeholder="仅本次提交可见" required type="password" value={key}/></label>
         <button className="studio-secondary-button" disabled={busy} type="submit"><Plus size={15}/>添加凭证</button>
         {failed && <p role="alert">密钥未添加，请检查服务状态后重试。</p>}
       </form>
@@ -287,6 +287,15 @@ function ProviderSettings(config:Props) {
   const {providers,models,piModels=[],storageBridge,onAgentChanged,onClose,busy,initialTemplateId}=config;
   const cli=providers.find(p=>p.manifestId==='studio-libtv-cli');
   const find=(id:string)=>providers.find(p=>matchMediaProviderTemplate(p)?.id===id);
+  const dialog=useRef<HTMLDialogElement>(null);
+  // Open before a nested connection wizard so the browser stacks focus correctly.
+  useLayoutEffect(()=>{
+    const el=dialog.current!;
+    if(el.showModal) el.showModal();
+    else { el.open=true; el.querySelector<HTMLButtonElement>('.cy-close')?.focus(); }
+    return ()=>el.close?.();
+  },[]);
+  const providerSearch=useRef<HTMLInputElement>(null);
   const [chosen,setView]=useState<View>();
   const view:View=chosen ?? (() => {
     const match=initialTemplateId ? find(initialTemplateId) : providers[0];
@@ -342,10 +351,11 @@ function ProviderSettings(config:Props) {
   const configuredTitle=aliases.configured??configured[0]?.providerLabel??'GPT · 模型配置';
   const subscriptionTitle=aliases.subscription??'OpenAI Codex';
   const copilotTitle=aliases.copilot??'GitHub Copilot';
-  return <div className="studio-dialog-backdrop" onMouseDown={e=>{if(e.currentTarget===e.target&&wizard===null)onClose();}}>
-    <section aria-label="模型与中转配置" aria-modal="true" className="studio-provider-dialog studio-provider-simple cy-settings" role="dialog"
-      onKeyDown={e=>{if(e.key==='Escape'&&!e.nativeEvent.isComposing){e.stopPropagation();if(wizard!==null)closeWizard();else onClose();}}}>
-      <button autoFocus={initialTemplateId==='routes'} aria-label="关闭配置" title="关闭" className="cy-icon cy-close" type="button" onClick={onClose}><X size={17}/></button>
+  return <dialog ref={dialog} aria-label="模型与中转配置" aria-modal="true" className="studio-provider-dialog studio-provider-simple cy-settings" role="dialog"
+      onCancel={e=>{e.preventDefault();if(wizard===null)onClose();}}
+      onMouseDown={e=>{if(e.currentTarget===e.target&&wizard===null)onClose();}}
+      onKeyDown={e=>{if(e.key==='Escape'&&!e.nativeEvent.isComposing){e.preventDefault();e.stopPropagation();if(wizard!==null)closeWizard();else onClose();}}}>
+      <button aria-label="关闭配置" title="关闭" className="cy-icon cy-close" type="button" onClick={onClose}><X size={17}/></button>
       <div className="cy-panes" data-detail={mobileDetail}>
         <aside className="cy-rail" aria-label="供应商列表">
           <div className="cy-routing-bar">
@@ -353,8 +363,8 @@ function ProviderSettings(config:Props) {
               statusColor="transparent" disabled={busy}/>
           </div>
           <div className="cy-rail-scroll">
-            <label className="cy-search cy-rail-search"><Search size={14}/><input aria-label="筛选我的供应商" type="search" placeholder="搜索已接入的供应商" value={filter} onChange={e=>setFilter(e.target.value)}/></label>
-            <ProviderRail layout={config.layout} filtered={!!filter.trim()} items={[
+            <label className="cy-search cy-rail-search"><Search size={14}/><input ref={providerSearch} aria-label="筛选我的供应商" type="search" placeholder="搜索已接入的供应商" value={filter} onChange={e=>setFilter(e.target.value)}/></label>
+            <ProviderRail layout={config.layout} clearFilter={()=>{setFilter('');providerSearch.current?.focus();}} filtered={!!filter.trim()} items={[
               ...(configured.length&&matches(configuredTitle)?[{id:'configured',row:row('configured',configuredTitle,undefined,configured.length,preset==='configured','已配置',()=>choose('configured'))}]:[]),
               ...providers.filter(p=>p.manifestId!=='studio-libtv-cli' && matches(aliases['connection:'+p.id]??p.name)).map(p=>({id:'connection:'+p.id,row:row(p.id,aliases['connection:'+p.id]??p.name,matchMediaProviderTemplate(p)?.id,models.filter(m=>m.connectionId===p.id).length,current?.id===p.id,
                 hasKey(p)?'已配置':isLocal(p.baseUrl)?'本机服务':'需要凭据',()=>navigate({connection:p.id}))})),
@@ -370,9 +380,9 @@ function ProviderSettings(config:Props) {
             </section>}
           </div>
           <div className="cy-rail-footer">
+            <button type="button" className="cy-button" ref={add} disabled={busy} onClick={()=>{setImportDraft(undefined);setSearch('');setWizard('');}}><Plus size={16}/>添加供应商</button>
             <button type="button" className="cy-button" disabled={busy} onClick={()=>setWizard('file-import')}><FileInput size={15}/>从文件导入</button>
             <button type="button" className="cy-button" disabled={busy} onClick={()=>setWizard('app-import')}><MonitorDown size={15}/>从本地应用导入</button>
-            <button type="button" className="cy-button" ref={add} disabled={busy} onClick={()=>{setImportDraft(undefined);setSearch('');setWizard('');}}><Plus size={16}/>添加供应商</button>
           </div>
         </aside>
         <div className="cy-detail" key={current?.id ?? preset} onChange={()=>setSavedId('')}>
@@ -404,6 +414,5 @@ function ProviderSettings(config:Props) {
       {(wizard==='file-import'||wizard==='app-import') && <ProviderImportDialog local={wizard==='app-import'} close={closeWizard} choose={choose}
         load={draft=>{setImportDraft(draft);setWizard('openai-text');}}/>}
       {activePreset && <ConnectionForm draft={importDraft} key={activePreset.id} config={config} preset={activePreset.id} close={closeWizard} back={()=>{setImportDraft(undefined);setWizard('');}} saved={saved} deleted={()=>{}}/>}
-    </section>
-  </div>;
+  </dialog>;
 }

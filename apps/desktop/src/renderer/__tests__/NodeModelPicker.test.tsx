@@ -92,6 +92,24 @@ it('filters by provider, navigates via keyboard and keeps the operation of the s
   expect(onBind).toHaveBeenCalledWith({connectionId:'p', modelId:'speech-v2', operationId:'speak'});
   expect(screen.getByLabelText('选择节点模型')).toHaveFocus();
 });
+it('opens by keyboard, clears an empty search and jumps to either end without binding', () => {
+  const onBind = vi.fn();
+  const second = { ...models[0], remoteId: 'second', displayName: 'Second' };
+  render(<NodeModelPicker node={node} models={[...models, second]} providers={providers} disabled={false} onBind={onBind} onConfigure={vi.fn()}/>);
+  fireEvent.keyDown(screen.getByLabelText('选择节点模型'), {key:'ArrowDown'});
+  const input = screen.getByRole('combobox');
+  fireEvent.change(input,{target:{value:'absent'}});
+  expect(screen.getByRole('status')).toHaveTextContent('没有匹配的模型');
+  fireEvent.click(screen.getByRole('button',{name:'清空节点模型搜索'}));
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue('');
+  fireEvent.keyDown(input,{key:'End'});
+  expect(document.getElementById(input.getAttribute('aria-activedescendant')!)).toHaveTextContent('Second');
+  fireEvent.keyDown(input,{key:'Home'});
+  expect(document.getElementById(input.getAttribute('aria-activedescendant')!)).toHaveTextContent('Speech');
+  expect(onBind).not.toHaveBeenCalled();
+});
+
 it('preserves the binding during search and dismissal, and allows explicit clearing', () => {
   const onBind = vi.fn();
   const fixed = {...node,providerBinding:{connectionId:'p',modelId:'speech',operationId:'speak'}};

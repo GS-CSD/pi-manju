@@ -62,26 +62,43 @@ Docker 安装包含 Studio、在 Node.js 内执行的画布节点与供应商工
 
 ## 源码运行
 
-开发环境需要 Node.js 24.14.1 和 pnpm 11。
+使用 Node.js 24.14.1 和 Corepack（仓库指定 pnpm 11.0.8）。Windows PowerShell、macOS 和 Linux 命令相同：
 
 ```sh
-corepack enable
-pnpm install --frozen-lockfile
-pnpm build
-pnpm start
+git clone https://github.com/GS-CSD/pi-manju.git
+cd pi-manju
+corepack pnpm install --frozen-lockfile
+corepack pnpm start
 ```
 
-服务默认绑定 `127.0.0.1:60219`。Pi 引擎需要本机 Pi SDK（可通过安装 Pi CLI 获取）。Codex 引擎使用 PATH 中的 Codex CLI；macOS 也会查找 Cindy 已安装的 Codex 运行时，可用 `JARVIS_CODEX_EXECUTABLE` 指定其他路径。供应商 API 和 ChatGPT 订阅在 Studio 中统一配置，右侧可选择 Pi / Codex，模型列表按兼容性筛选；原有 DSH 和本机 Pi 登录继续保留。切换引擎不会自动替换不兼容的模型。开发页面可运行 `pnpm dev`；它提供 Vite 热更新，完整 Studio 宿主接口使用上方 `pnpm start`。
+`start` 启动完整 Studio（含本地数据库和宿主接口），默认地址为 [http://127.0.0.1:60219](http://127.0.0.1:60219)。默认端口被占用时会自动换用可用端口，请以终端输出的 URL 为准。源码运行时，数据默认保存在 `apps/desktop/.jarvis-video-studio-preview`。
+
+首次启动会自动构建缺失的前端或宿主。完整宿主**先初始化项目库，再对外提供服务**：自动创建数据目录和 `projects.sqlite`，建立表、索引和版本元数据，迁移旧版聊天记录；空库不生成示例项目。无需手工建库、备份或点重试。再次启动会沿用原数据库，遇到比客户端更新的数据库版本则拒绝覆盖。Docker 使用挂载的 `data/`，源码方式使用上面的默认目录或 `JARVIS_DATA_DIR`，两种方式不会自动合并项目。
+
+`start` 会复用已有构建产物，不检查源码变更。更新源码后可用 `corepack pnpm preview` 重新构建并启动。
+
+`corepack pnpm dev` 仅供前端开发，默认端口 `5173`，提供 Vite 热更新，保留 AI 对话、模型发现和进度接口，但**无项目数据库**。创建、保存或打开项目请使用 `corepack pnpm start`。
+
+### 首页能打开，但项目中心无法读取
+
+1. 先保留未保存的编辑。在旧 `dev`、`start` 或 `preview` 的终端按 `Ctrl+C` 停止重复服务，不要删除数据库或浏览器存储。若更新过源码，先运行 `corepack pnpm build`，再运行 `corepack pnpm start`。
+2. 打开终端打印的「完整 Studio」地址（以实际端口为准），别沿用旧标签页。必要时强制刷新（Windows：`Ctrl+F5`，macOS：`Cmd+Shift+R`）。
+3. 在该地址后加 `/health`。完整服务在数据库初始化成功后返回 HTTP 200 和 `{"ok":true,"mode":"studio","studioBridge":true}`；`frontend-dev` 是开发页面，返回网页或缺少标记可能是旧服务。健康检查只反映启动初始化结果，不代替实际项目读写测试。
+4. 若返回 HTTP 503 和 `PROJECT_DATABASE_INIT`，查看 `message`、项目中心或启动日志中的原因。目录被同名文件占用时改用正确目录；权限不足时授予当前用户读写权限；锁冲突时先停止占用同一库的实例；磁盘满时释放空间；版本过高时使用匹配或更新的 Studio。排除原因后重新启动完整服务。不要删除或重建现有数据库。
+
+Pi 引擎需要本机 Pi SDK（可通过安装 Pi CLI 获取）。Codex 引擎使用 PATH 中的 Codex CLI；macOS 也会查找 Cindy 已安装的 Codex 运行时，可用 `JARVIS_CODEX_EXECUTABLE` 指定其他路径。供应商 API 和 ChatGPT 订阅在 Studio 中统一配置，右侧可选择 Pi / Codex，模型列表按兼容性筛选；原有 DSH 和本机 Pi 登录继续保留。切换引擎不会自动替换不兼容的模型。
 
 环境变量示例在 `config/.env.example`，本机配置写入 `config/.env.local`。配置项与兼容规则见[配置说明](doc/CONFIGURATION.zh-CN.md)。启动日志统一放在 `logs/`，按时间戳区分每次启动。
 
 检查命令：
 
 ```sh
-pnpm typecheck
-pnpm test
-pnpm build
+corepack pnpm typecheck
+corepack pnpm test
+corepack pnpm build
 ```
+
+可选：构建完成后，如已安装 Chrome，可运行 `node --test apps/desktop/scripts/studio-first-run.test.mjs` 检查 Studio 首次启动流程。
 
 只读 Blender Gateway 的定向技术验收：`corepack pnpm test:blender-gateway`。包含页面桥接、HTTP 与证据恢复回归，不启动真实 Gateway，也不代表成片视觉验收。详见[自动化技术验收](doc/BLENDER_GATEWAY_ACCEPTANCE.zh-CN.md)。
 

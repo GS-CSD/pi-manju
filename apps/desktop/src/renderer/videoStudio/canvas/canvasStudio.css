@@ -1,36 +1,69 @@
 /* Keep the viewing tools outside React Flow's measured viewport. */
 .canvas-view-bar {
   flex: none; display:flex; justify-content:space-between; align-items:flex-start;
-  padding: 7px 14px; gap: 8px; background:#121b1f; border-bottom:1px solid #28363b;
+  padding: 6px var(--studio-gap); gap: 8px; background:var(--surface); border-bottom:1px solid var(--hairline);
   min-width:0; position:relative; z-index:6;
 }
 .canvas-first .canvas-view-bar .studio-production-flow {
   position:static; max-width:none; min-width:0; padding:0; border:none;
   background:transparent; backdrop-filter:none; box-sizing:border-box;
 }
-.canvas-view-bar .studio-production-flow summary { min-height:30px; color:#d7e4e4; font-size:12px; gap:10px; }
+.canvas-view-bar .studio-production-flow summary { min-height:var(--studio-control-height); color:var(--ink); font-size:12px; gap:10px; white-space:nowrap; }
 .canvas-view-bar .studio-production-flow summary span:not(.studio-live-dot) { font:11px/1.6 system-ui; color:#9db0b6; }
 .canvas-view-bar .studio-production-flow[open] { overflow:auto; max-height:28vh; }
 .canvas-view-bar .studio-production-flow[open] summary svg { transform:rotate(180deg); }
 .canvas-view-bar .studio-production-flow[open] > div { flex-wrap:wrap; }
 .canvas-view-bar .studio-production-flow[open] > div span { white-space:normal; overflow-wrap:anywhere; font-size:12px; }
-.canvas-view-bar .studio-canvas-statusbar { display:flex; flex-shrink:0; background:none; }
-.canvas-view-bar .studio-canvas-statusbar button { height:30px; min-width:30px; padding:0 6px; }
+.canvas-view-bar .studio-canvas-statusbar { display:flex; flex-shrink:0; background:none; gap:4px; }
+.canvas-view-bar .studio-canvas-statusbar button { height:var(--studio-control-height); min-width:var(--studio-control-height); padding:0 6px; border-radius:var(--studio-control-radius); }
 .canvas-view-bar .studio-canvas-statusbar button:first-child { gap:7px; font-size:12px; }
 .canvas-view-bar .studio-canvas-statusbar button:hover { color:var(--mint); background:#233237; }
-.canvas-view-bar .studio-canvas-statusbar select { height:28px; padding-inline:7px; font-size:12px; }
+.canvas-view-bar .studio-canvas-statusbar select { height:var(--studio-control-height); padding-inline:6px; font-size:12px; font-variant-numeric:tabular-nums; border-radius:var(--studio-control-radius); }
+.canvas-first .canvas-view-bar .studio-canvas-statusbar button:is([aria-pressed=true],[aria-expanded=true]),
+.canvas-first .studio-canvas-shell .studio-floating-dock > button[aria-pressed=true] { color:var(--mint); background:var(--mint-wash); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--mint) 32%,transparent); }
+.canvas-first.is-node-editing .studio-canvas-shell :is(.canvas-view-bar,.studio-flow-node) :is(button,summary,select):focus-visible {
+  outline:2px solid var(--mint); outline-offset:1px;
+}
+.canvas-first .studio-canvas-shell .react-flow__node:focus-visible { outline:2px solid var(--mint); outline-offset:5px; border-radius:var(--studio-panel-radius); }
 .canvas-first.is-node-editing .studio-canvas-shell > .studio-canvas-bottom { padding-bottom:16px; gap:8px; }
-.canvas-first .studio-canvas-shell .studio-floating-dock { padding:6px; gap:4px; background:#1b262c; border-color:#36474e; }
+.canvas-first .studio-canvas-shell .studio-floating-dock { padding:6px; gap:4px; background:var(--raised); border-color:var(--hairline); border-radius:var(--studio-panel-radius); }
+.canvas-first .studio-canvas-shell .studio-floating-dock > button { border-radius:var(--studio-control-radius); }
 .canvas-first .studio-canvas-shell .studio-floating-dock > i { border-color:#3b494f; }
 .canvas-first .studio-canvas-shell .studio-floating-dock > button:hover:enabled { background:#2d4145; color:#d7f5ec; }
 .canvas-first .studio-canvas-shell .studio-floating-dock > .studio-dock-add:hover:enabled { background:#d1f8eb; color:#10201b; }
-.canvas-first .studio-canvas-shell .studio-canvas-empty { padding-bottom:35px; }
+/* The empty state belongs to the measured viewport, between the two toolbars. */
+.canvas-first .studio-canvas-shell .studio-canvas-empty {
+  z-index:5; max-height:100%; overflow-y:auto; box-sizing:border-box; padding:var(--studio-gap) 4px;
+  scrollbar-width:thin; overscroll-behavior:contain;
+}
+.canvas-first .studio-canvas-shell .studio-canvas-empty > * { flex:none; }
+.canvas-first .studio-canvas-empty .studio-starter-actions button { color:var(--ink); border-radius:var(--studio-panel-radius); }
+.canvas-first .studio-canvas-empty .studio-starter-actions button:focus-visible { border-color:var(--mint); background:var(--raised); }
+@container (max-width:570px) {
+  .canvas-first .studio-canvas-empty .studio-starter-actions button { gap:var(--studio-gap); }
+  .canvas-first .studio-canvas-empty .studio-starter-actions button > svg { flex:none; }
+  .canvas-first .studio-canvas-empty .studio-starter-actions small { display:block; color:var(--secondary); }
+}
+@media (max-height:540px) {
+  .canvas-first .studio-canvas-shell .studio-canvas-empty { gap:5px; }
+  .canvas-first .studio-canvas-empty .studio-starter-actions { margin-top:4px; }
+  .canvas-first .studio-canvas-empty .studio-starter-actions button { flex-direction:row; align-items:center; padding:6px 10px; gap:8px; }
+  .canvas-first .studio-canvas-empty .studio-starter-actions small { display:none; }
+}
+.canvas-first.filmcraft-editor .studio-add-menu {
+  width:min(290px,100vw - 24px); box-sizing:border-box; background:var(--surface); color:var(--ink);
+  border-color:var(--hairline); border-radius:var(--studio-panel-radius); overscroll-behavior:contain;
+}
+.canvas-first .studio-add-menu .studio-add-search { background:var(--raised); border-color:var(--hairline); border-radius:var(--studio-control-radius); }
+.canvas-first .studio-add-menu .studio-add-search:focus-within { border-color:var(--mint); }
+.canvas-first .studio-add-menu .studio-add-options small { color:var(--secondary); font-size:11px; }
+.canvas-first .studio-add-menu .studio-add-options > button:is(:hover,:focus-visible) { background:var(--mint-wash); color:var(--mint); }
 
 /* Keep titles, content and actions in the measured card, not over its wiring. */
 .canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node {
-  --card-base:#182227; --card-surface:#121c20; --card-line:#324047;
-  color:#e1ebec; background:var(--card-base); border:1px solid #405057;
-  border-radius:14px; box-shadow:0 5px 16px #03090d38; box-sizing:border-box;
+  --card-base:var(--surface); --card-surface:var(--studio-canvas); --card-line:var(--hairline);
+  color:var(--ink); background:var(--card-base); border:1px solid var(--studio-border-strong);
+  border-radius:var(--studio-panel-radius); box-shadow:0 5px 16px #03090d38; box-sizing:border-box;
 }
 .canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node.selected {
   border-color:var(--mint); box-shadow:0 0 0 3px #96e7ca22,0 8px 24px #0004;
@@ -62,7 +95,8 @@
 .canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node > header .studio-node-status:is(.status-succeeded,.status-cached) { color:#a5e4c5; background:#1d3932; }
 .canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node > header .studio-node-status:is(.status-running,.status-queued,.status-retrying) { color:#b5d9ff; background:#243d52; }
 .canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node > header .studio-node-status:is(.status-paused,.status-stale,.status-blocked,.status-failed) { color:#ffc6a4; background:#45352c; }
-.canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node.status-failed { border-color:#b97967; }
+.canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node.status-failed > header .studio-node-status { color:var(--danger); background:color-mix(in srgb,var(--danger) 12%,var(--surface)); }
+.canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node.status-failed:not(.selected):not([data-media]) { border-color:var(--danger); }
 .canvas-first .studio-canvas-shell .studio-flow-node .studio-card-delete { width:28px; height:28px; min-height:28px; color:#a4b4ba; }
 .canvas-first .studio-canvas-shell .studio-flow-node .studio-card-delete:hover:enabled { background:#482d2b; color:#ffb7aa; }
 .canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node > :is(.studio-note-sheet,.studio-script-sheet,.studio-storyboard-sheet,.studio-mini-edit,.studio-sound-sheet,.studio-media-sheet,.studio-scene-sheet,.studio-profile-sheet) {
@@ -103,13 +137,13 @@
 
 /* Navigation stays keyboard-accessible at rest and never covers preview content. */
 .canvas-first.is-node-editing .studio-canvas-shell .studio-node-actions {
-  display:flex; gap:5px; align-items:center; position:relative; inset:auto; pointer-events:auto;
+  display:flex; flex-wrap:wrap; gap:5px; align-items:center; position:relative; inset:auto; pointer-events:auto;
   padding:10px; margin:0; background:none; border:0;
 }
 .canvas-first.is-node-editing .studio-canvas-shell .studio-node-actions > button,
 .canvas-first.is-node-editing .studio-canvas-shell .studio-node-actions > details > summary {
   position:static; display:flex; align-items:center; justify-content:center; gap:5px; padding:6px 10px;
-  min-height:32px; width:auto; border-radius:6px; font-size:12px; font-weight:500; line-height:1.4;
+  min-height:var(--studio-control-height); width:auto; border-radius:var(--studio-control-radius); font-size:12px; font-weight:500; line-height:1.4;
   border:1px solid transparent; color:#b4c4ca; background:transparent; white-space:nowrap; cursor:pointer;
   opacity:1; pointer-events:auto; box-sizing:border-box;
 }
@@ -133,14 +167,16 @@
 .canvas-first.is-node-editing .studio-canvas-shell .studio-flow-edge.is-adjacent .react-flow__edge-path { stroke:var(--mint); stroke-width:2.4; }
 .canvas-first.is-node-editing .studio-canvas-shell .studio-flow-edge:is(:hover,:focus-visible,.selected) .react-flow__edge-path { stroke:#d1fff0; stroke-width:2.8; }
 .canvas-first.is-node-editing .studio-canvas-shell .studio-flow-edge.is-failed .react-flow__edge-path { stroke:#ee9b86; }
-@container (max-width:610px) {
+@container (max-width:650px) {
   .canvas-view-bar { flex-wrap:wrap; gap:3px; padding:5px 9px; }
   .canvas-view-bar .studio-canvas-statusbar { gap:3px; }
-  .canvas-view-bar .studio-canvas-statusbar button:first-child span,.canvas-view-bar .canvas-link-count { display:none; }
+  .canvas-view-bar .studio-canvas-statusbar button span,.canvas-view-bar .canvas-link-count { display:none; }
+  .canvas-first .studio-canvas-shell > .react-flow .react-flow__minimap { display:block; transform:scale(.65); transform-origin:bottom right; margin:6px; }
   .canvas-view-bar .studio-production-flow summary { gap:6px; }
 }
 @container (max-width:430px) {
-  .canvas-view-bar .studio-canvas-statusbar { width:100%; justify-content:space-between; }
+  .canvas-view-bar .studio-canvas-statusbar { width:100%; justify-content:space-between; flex-wrap:wrap; }
+  .canvas-view-bar .studio-canvas-statusbar .studio-status-divider { display:none; }
   .canvas-view-bar .studio-production-flow summary { min-height:22px; }
   .canvas-first.is-node-editing .studio-canvas-shell > .studio-canvas-bottom { padding:6px; }
   .studio-canvas-shell .studio-floating-dock { --dock-control-height:32px; --dock-control-width:32px; }
@@ -187,7 +223,8 @@
     --dock-control-width:clamp(28px,8.5cqw,36px); --dock-control-height:34px;
     max-width:100%; padding:4px; gap:2px; box-sizing:border-box;
   }
-  .studio-canvas-shell .studio-floating-dock > i { display:none; }
+  .canvas-first .studio-canvas-shell .studio-floating-dock > i { display:none; }
+  .canvas-first.is-node-editing.has-node-composer .studio-canvas-shell > .studio-canvas-bottom,
   .canvas-first.is-node-editing .studio-canvas-shell > .studio-canvas-bottom { padding:6px; }
 }
 @media(max-width:600px) and (min-height:631px) {

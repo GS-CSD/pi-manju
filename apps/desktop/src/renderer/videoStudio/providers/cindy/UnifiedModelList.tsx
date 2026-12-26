@@ -1,6 +1,6 @@
 // Adapted from Cindy 59ac4ce6 UnifiedModelList, Copyright 2026 XD Inc., Apache-2.0.
 // Studio retains independent capability approval and selector visibility.
-import {Fragment,useState,type ReactNode} from 'react';
+import {Fragment,useRef,useState,type ReactNode} from 'react';
 import {ChevronDown,RefreshCw,Search,SlidersHorizontal} from 'lucide-react';
 import {ModelSettings} from './ModelSettings';
 import {effortLabels,effortValue,preferenceKey,usePreferences} from './modelPreferences';
@@ -16,6 +16,7 @@ const tabs=['全部','对话','图像','视频','语音合成','实时语音','�
 function price(n?:number){return typeof n==='number' && Number.isFinite(n) && n>=0 ? '$'+n.toLocaleString('en-US',{maximumFractionDigits:6}):'—';}
 function key(item:ModelEntry){return visibilityKey(item.provider,item.id);}
 export function UnifiedModelList({items,refresh,busy=false,brand}:{items:ModelEntry[];refresh?:()=>void;busy?:boolean;brand?:string}){
+  const search=useRef<HTMLInputElement>(null);
   const [query,setQuery]=useState('');
   const [kind,setKind]=useState('全部');
   const [mode,setMode]=useState(()=>{
@@ -41,7 +42,7 @@ export function UnifiedModelList({items,refresh,busy=false,brand}:{items:ModelEn
   return <section className="cy-unified" aria-label="模型列表">
     <div className="cy-toolbar" data-testid="provider-model-toolbar">
       <div className="cy-model-tools">
-        <div><strong>模型</strong><small>显示 {shown} 个</small>
+        <div><strong>模型</strong><small aria-live="polite">{query.trim()||kind!=='全部'?`匹配 ${matches.length} 个`:`显示 ${shown} 个`}</small>
           <p>关闭开关只隐藏模型。仍可从选择器的「已隐藏」中选择，现有绑定保持不变。</p>
         </div>
         <div className="cy-tools-end">
@@ -63,7 +64,7 @@ export function UnifiedModelList({items,refresh,busy=false,brand}:{items:ModelEn
         <div role="group" aria-label="模型类别">
           {tabs.filter(t=>t!=='音乐'||items.some(i=>i.kinds.includes(t))).map(t=><button type="button" key={t} aria-pressed={kind===t} onClick={()=>setKind(t)}>{t}</button>)}
         </div>
-        <label className="cy-search"><Search size={14}/><input type="search" placeholder="搜索模型" aria-label="筛选连接模型" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+        <label className="cy-search"><Search size={14}/><input ref={search} type="search" placeholder="搜索模型" aria-label="筛选连接模型" value={query} onChange={e=>setQuery(e.target.value)}/></label>
       </div>
       {manage&&<div className="cy-model-batch"><span>当前筛选 · {matches.length} 个</span>
         <button type="button" disabled={locked||!matches.length} onClick={()=>batch(true)}>全部显示</button>
@@ -72,7 +73,7 @@ export function UnifiedModelList({items,refresh,busy=false,brand}:{items:ModelEn
         <button type="button" onClick={()=>setFolds(folds.length?[]:[...groups.keys()])}>{folds.length?'展开全部':'折叠全部'}</button>
       </div>}
     </div>
-    <div className="cy-facts cy-fact-head"><span/><span>上下文上限</span><span title="美元 / 百万输入 token，— 表示未提供">输入</span><span title="美元 / 百万输出 token，— 表示未提供">输出</span><span>推理强度</span></div>
+    {matches.length>0 && <div className="cy-facts cy-fact-head"><span/><span>上下文上限</span><span title="美元 / 百万输入 token，— 表示未提供">输入</span><span title="美元 / 百万输出 token，— 表示未提供">输出</span><span>推理强度</span></div>}
     {[...groups].map(([group,rows])=><Fragment key={group}>
       <button type="button" className="cy-fold" aria-expanded={!folds.includes(group)} onClick={()=>setFolds(folds.includes(group)?folds.filter(g=>g!==group):[...folds,group])}>
         <ChevronDown size={13}/>{group}<small>{rows.length}</small>
@@ -103,6 +104,12 @@ export function UnifiedModelList({items,refresh,busy=false,brand}:{items:ModelEn
         </article>;
       })}
     </Fragment>)}
-    {!matches.length&&<p className="cy-no-match">没有匹配的模型</p>}
+    {!matches.length&&<div className="cy-no-match">
+      <Search size={20} aria-hidden="true"/>
+      <strong>{items.length?'没有匹配的模型':'暂未读取到模型'}</strong>
+      {items.length>0 && <button type="button" className="cy-button" onClick={()=>{
+        setKind('全部');setQuery('');setFolds([]);search.current?.focus();
+      }}>重置筛选</button>}
+    </div>}
   </section>;
 }

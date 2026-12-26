@@ -1,5 +1,12 @@
-/* Shared palette for the workbench, project library and portalled model menu. */
-:is(.studio-project-center, .studio-model-popover, .video-studio-workspace.filmcraft-editor) {
+/* One scale for the launcher, library, workbench and portalled controls. */
+:root {
+  --studio-control-radius: 7px;
+  --studio-panel-radius: 12px;
+  --studio-control-height: 34px;
+  --studio-gap: 12px;
+  --studio-font: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+}
+:is(.launch-home, .studio-project-center, .studio-model-popover, .video-studio-workspace.filmcraft-editor, .studio-provider-dialog) {
   --surface: #181f23;
   --raised: #222c31;
   --hairline: #303c41;
@@ -9,7 +16,23 @@
   --mint-wash: #233732;
   --danger: #f1afa5;
   color-scheme: dark;
+  font-family: var(--studio-font);
+  scrollbar-color: #51636a transparent;
+  scrollbar-width: thin;
 }
+:is(.studio-project-center, .studio-model-popover, .video-studio-workspace.filmcraft-editor) :is(button, input, textarea, select, summary) {
+  font-family: inherit;
+  accent-color: var(--mint);
+}
+:is(.studio-project-center, .studio-model-popover, .video-studio-workspace.filmcraft-editor) :is(button, input, textarea, select, summary, a):focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: 2px;
+}
+:is(.studio-project-center, .studio-model-popover, .video-studio-workspace.filmcraft-editor) :is(input, textarea)::placeholder { color: #99aaaf; opacity: 1; }
+:is(.studio-project-center, .studio-model-popover, .video-studio-workspace.filmcraft-editor) :is(button, select, input):disabled { cursor: not-allowed; }
+:is(.studio-project-center, .studio-model-popover, .video-studio-workspace.filmcraft-editor) :is([role="alert"], [role="status"], [role="dialog"] h2) { overflow-wrap: anywhere; }
+:is(.studio-project-center, .video-studio-workspace.filmcraft-editor) [role="dialog"] { overscroll-behavior: contain; }
+:is(.launch-home, .studio-project-center, .studio-model-popover, .video-studio-workspace.filmcraft-editor) button > svg.lucide { flex-shrink: 0; stroke-width: 1.8; }
 /* The library uses a common markup for both density modes. */
 .studio-wordmark { display:inline-flex; align-items:center; gap:6px; font:700 30px/1 system-ui; letter-spacing:-.085em; color:#f3f3ea; }
 .studio-wordmark em { color:var(--mint); font-style:normal; font-weight:350; }
@@ -17,7 +40,7 @@
   padding-block: 0 44px; padding-inline: max(5vw, (100vw - 1340px) / 2);
   background: radial-gradient(ellipse at 82% 0%,#1a303440,transparent 50%), #0e1418; color:var(--ink);
 }
-.studio-project-center .project-center-header { margin:0 0 42px; padding:22px 0; background:#0e1418ed; border-bottom:1px solid var(--hairline); }
+.studio-project-center .project-center-header { margin:0 0 clamp(20px, 3vh, 32px); padding:16px 0; background:#0e1418ed; border-bottom:1px solid var(--hairline); }
 .library-title,.library-section-title,.library-layout { display:flex; align-items:center; gap:14px; }
 .library-title h1 { border-left:1px solid #405057; padding-left:14px; font-size:16px; line-height:1.3; font-weight:550; letter-spacing:.06em; }
 .library-section-title { margin-right:auto; gap:12px; }
@@ -227,7 +250,48 @@
 .video-studio-workspace.canvas-first .studio-canvas-shell .studio-canvas-statusbar { color:#a8b7bc; }
 .video-studio-workspace.canvas-first .studio-chat-panel .studio-chat-composer footer .studio-pi-thinking-control { min-height:30px; border-radius:6px; }
 @media (max-width: 380px) {
-  .studio-project-center .project-center-selection { gap:6px; }
-  .studio-project-center .project-center-selection > span { display:none; }
+  .studio-project-center .project-center-selection { gap:6px; flex-wrap:wrap; }
+  .studio-project-center .project-center-selection > span { flex:1; text-align:right; }
   .studio-project-center .project-center-selection button { padding:4px 6px; font-size:12px; }
+  .studio-project-center .library-section-title { flex-direction: column; align-items: start; gap: 0; }
+}
+.studio-project-center .project-center-selection:has(input:checked, input:indeterminate) {
+  background: var(--mint-wash); padding: 8px var(--studio-gap); border-radius: var(--studio-control-radius);
+}
+.studio-project-center .project-center-selection label { min-height: var(--studio-control-height); }
+.studio-project-center .project-center-card-body > small { font-size: 12px; color: var(--secondary); }
+.studio-project-center .project-center-card-body footer button:first-child:disabled { background: var(--raised); color: var(--secondary); }
+.studio-project-center .project-center-overlay > section { border-radius: var(--studio-panel-radius); }
+.studio-project-center .project-center-overlay :is(input,select,textarea) { border-radius: var(--studio-control-radius); }
+.studio-project-center .project-center-overlay :is(input,select,textarea):focus { border-color: var(--mint); }
+.studio-project-center .project-center-overlay footer { bottom: -1px; box-shadow: 0 12px 0 var(--surface); }
+.studio-project-center .project-center-grid[aria-busy=true] { opacity: .7; }
+
+/* The asset drawer is shared by the toolbar and the canvas. */
+.video-studio-workspace.filmcraft-editor .studio-assets-panel.mobile-open {
+  background: var(--surface); color: var(--ink); border-color: var(--hairline);
+  max-width: 100%; overflow-y: auto; overscroll-behavior: contain;
+}
+.video-studio-workspace .studio-assets-panel .studio-assets-heading .studio-asset-import,
+.video-studio-workspace .studio-assets-panel .studio-assets-empty button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  width: auto; height: auto; min-height: var(--studio-control-height); padding: 5px 10px;
+  background: var(--mint-wash); color: var(--mint); border: 1px solid #425f57;
+  font-size: 13px; border-radius: var(--studio-control-radius); cursor: pointer;
+}
+.video-studio-workspace .studio-assets-panel .studio-asset-filters { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; }
+.video-studio-workspace .studio-assets-panel .studio-asset-filters button {
+  min-width: 0; min-height: var(--studio-control-height); padding-inline: 2px; gap: 3px;
+  border-radius: var(--studio-control-radius); color: var(--secondary); font-size: 12px;
+}
+.video-studio-workspace .studio-assets-panel .studio-asset-filters button[aria-pressed=true] { background: var(--mint-wash); color: var(--mint); }
+.video-studio-workspace .studio-assets-panel .studio-assets-empty { gap: var(--studio-gap); padding: 20px 14px; color: var(--secondary); }
+.video-studio-workspace .studio-assets-panel .studio-assets-empty strong { font-size: 14px; color: var(--ink); }
+.video-studio-workspace .studio-assets-panel .studio-assets-empty span { font-size: 12px; line-height: 1.7; max-width: 20em; }
+.video-studio-workspace .studio-assets-panel :is(.studio-asset-preview,.studio-asset-preview > div) { min-width: 0; }
+.video-studio-workspace .studio-assets-panel .studio-asset-preview strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.video-studio-workspace .studio-assets-panel :is(.studio-asset-import,.studio-asset-filters button,.studio-assets-empty button):enabled:hover { background: var(--raised); color: var(--ink); }
+.video-studio-workspace .studio-assets-panel .studio-assets-heading .studio-asset-import:disabled { opacity: .6; cursor: not-allowed; }
+@media (max-height: 620px) {
+  .video-studio-workspace .studio-assets-panel .studio-asset-list { min-height: 150px; }
 }

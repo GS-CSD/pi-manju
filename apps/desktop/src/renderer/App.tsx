@@ -26,15 +26,12 @@ type JarvisBridge = {
   onAgentProgress?(listener: (progress: AgentProgressEvent) => void): () => void;
 };
 
-const studioPreviewBridge = createStudioPreviewBridge();
-
-// Desktop builds may expose an older native bridge while the local preview
-// gateway already has newer Studio capabilities. Fill only missing methods
-// from the preview gateway so Blender detection/rendering works during rollout
-// without replacing the native provider and persistence handlers.
-const studioBridge = window.jarvis?.videoStudio && studioPreviewBridge
-  ? { ...studioPreviewBridge, ...window.jarvis.videoStudio }
-  : window.jarvis?.videoStudio ?? studioPreviewBridge;
+function resolveStudioBridge() {
+  const native = window.jarvis?.videoStudio;
+  const preview = createStudioPreviewBridge();
+  // Only a real gateway can fill gaps in older native bridges.
+  return native && preview ? { ...preview, ...native } : native ?? preview;
+}
 
 declare global {
   interface Window {
@@ -208,11 +205,12 @@ function compressCurrentContext(messages: CompressibleMessage[], locale: "zh" | 
 }
 
 export function App(): JSX.Element {
+  const [studioBridge] = useState(resolveStudioBridge);
   if(new URLSearchParams(window.location.search).get("cast")==="1")return <CastCanvasPage bridge={studioBridge}/>;
-  return <WorkspaceApp/>;
+  return <WorkspaceApp studioBridge={studioBridge}/>;
 }
 
-function WorkspaceApp(): JSX.Element {
+function WorkspaceApp({ studioBridge }: { studioBridge?: VideoStudioBridge }): JSX.Element {
   const [workspaceState, dispatchWorkspace] = useReducer(
     reduceWorkspaceState,
     undefined,

@@ -33,6 +33,29 @@ export type AppendStudioChatInput = { conversationId?: string; projectId: string
 export class ProjectDatabaseError extends Error {
   constructor(public readonly code: "PROJECT_CONFLICT" | "PROJECT_ARCHIVED" | "PROJECT_INVALID" | "PROJECT_ACTIVE" | "PROJECT_DATABASE_VERSION" | "CHAT_CONFLICT", message: string) { super(message); }
 }
+
+const PROJECT_DATABASE_INIT_MESSAGES = {
+  permission: "无法访问本机项目数据库，请检查数据目录权限。",
+  locked: "本机项目数据库正被其他进程占用，请关闭冲突进程后重试。",
+  version: "项目数据库版本较新，已禁止覆盖，请使用匹配版本的客户端。",
+  corrupt: "本机项目数据库已损坏或格式无效，请先备份数据库后再处理。",
+  path: "本机项目数据库路径与现有文件或目录冲突，请检查数据目录。",
+  space: "本机磁盘空间不足，无法初始化项目数据库，请释放空间后重试。",
+  unknown: "本机项目数据库初始化失败，请检查数据目录、权限和磁盘状态。"
+} as const;
+
+export function projectDatabaseInitMessage(error: unknown): string {
+  if (error instanceof ProjectDatabaseError && error.code === "PROJECT_DATABASE_VERSION") return PROJECT_DATABASE_INIT_MESSAGES.version;
+  const value = error && typeof error === "object" ? error as { code?: unknown; message?: unknown } : undefined;
+  const code = typeof value?.code === "string" ? value.code.toUpperCase() : "";
+  const message = typeof value?.message === "string" ? value.message.toLowerCase() : String(error ?? "").toLowerCase();
+  if (["ENOSPC", "SQLITE_FULL"].includes(code) || /database or disk is full|disk full|no space left/.test(message)) return PROJECT_DATABASE_INIT_MESSAGES.space;
+  if (["EACCES", "EPERM", "SQLITE_PERM", "SQLITE_READONLY", "SQLITE_AUTH"].includes(code) || /permission denied|access denied|readonly|read-only/.test(message)) return PROJECT_DATABASE_INIT_MESSAGES.permission;
+  if (["SQLITE_BUSY", "SQLITE_LOCKED", "EBUSY"].includes(code) || /database is locked|database table is locked|resource busy/.test(message)) return PROJECT_DATABASE_INIT_MESSAGES.locked;
+  if (["EEXIST", "ENOTDIR", "EISDIR"].includes(code) || /not a directory|is a directory|path.*conflict/.test(message)) return PROJECT_DATABASE_INIT_MESSAGES.path;
+  if (["SQLITE_CORRUPT", "SQLITE_NOTADB"].includes(code) || /database disk image is malformed|file is not a database|malformed database/.test(message)) return PROJECT_DATABASE_INIT_MESSAGES.corrupt;
+  return PROJECT_DATABASE_INIT_MESSAGES.unknown;
+}
 const invalid = () => new ProjectDatabaseError("PROJECT_INVALID", "项目存储请求无效，原数据未修改。");
 function identifier(value: unknown): string { if (typeof value !== "string" || !value || value.length > 200) throw invalid(); return value; }
 function version(value: unknown): number | null { if (value === null) return null; if (!Number.isSafeInteger(value) || (value as number) < 1) throw invalid(); return value as number; }
@@ -63,6 +86,7 @@ export function createProjectDatabase(filename: string) {
         "CREATE TABLE IF NOT EXISTS projects (id TEXT PRIMARY KEY, title TEXT NOT NULL, snapshot TEXT, digest TEXT, version INTEGER NOT NULL, updated_at TEXT NOT NULL, saved_at TEXT NOT NULL, archived_at TEXT)",
         "CREATE TABLE IF NOT EXISTS project_revisions (project_id TEXT NOT NULL, version INTEGER NOT NULL, snapshot TEXT NOT NULL, saved_at TEXT NOT NULL, PRIMARY KEY(project_id, version))",
         "CREATE TABLE IF NOT EXISTS project_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        "INSERT OR IGNORE INTO project_meta(key,value) VALUES('schema_version','1')",
         "CREATE INDEX IF NOT EXISTS projects_recent ON projects(archived_at, updated_at DESC)",
         "CREATE TABLE IF NOT EXISTS studio_chat_messages (sequence INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL, id TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, local_command INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, UNIQUE(project_id,id))",
         "CREATE TABLE IF NOT EXISTS studio_tool_history (sequence INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL, request_id TEXT NOT NULL, record TEXT NOT NULL)",
@@ -161,6 +185,7 @@ export function createProjectDatabase(filename: string) {
     return { projects, ...(typeof active === "string" && projects.some(p => p.project.id === active) ? { activeProjectId: active } : {}), warnings };
   }
   return {
+    initialize,
     async load(input: LoadProjectLibraryInput = {}): Promise<ProjectLibrary> {
       if (!input || typeof input !== "object" || input.projects && (!Array.isArray(input.projects) || input.projects.length > 25) || input.removedIds && (!Array.isArray(input.removedIds) || input.removedIds.length > 5000)) throw invalid();
       const projects = (input.projects ?? []).map(snapshot);

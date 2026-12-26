@@ -45,6 +45,15 @@ it('keeps node input/continuation actions on their original callbacks without ed
  fireEvent.click(screen.getByRole('button',{name:'接续节点：剧本'}));expect(actions.onContinue).toHaveBeenCalledWith('script','script',{x:0,y:0});
  expect(p).toEqual(before);expect(actions.onDelete).not.toHaveBeenCalled();
 });
+it('anchors keyboard continuation to its button and preserves pointer coordinates',()=>{
+ const {element,actions}=card(seed());render(element,{wrapper:ReactFlowProvider});
+ const next=screen.getByRole('button',{name:'接续节点：剧本'});
+ vi.spyOn(next,'getBoundingClientRect').mockReturnValue(new DOMRect(210,320,72,34));
+ fireEvent.click(next,{detail:0});
+ expect(actions.onContinue).toHaveBeenLastCalledWith('script','script',{x:210,y:320});
+ fireEvent.click(next,{detail:1,clientX:224,clientY:335});
+ expect(actions.onContinue).toHaveBeenLastCalledWith('script','script',{x:224,y:335});
+});
 it('keeps the input and continuation actions together in the card footer, away from the port targets',()=>{
  render(card(seed()).element,{wrapper:ReactFlowProvider});
  const input=screen.getByRole('button',{name:'查看输入：剧本'}),next=screen.getByRole('button',{name:'接续节点：剧本'});

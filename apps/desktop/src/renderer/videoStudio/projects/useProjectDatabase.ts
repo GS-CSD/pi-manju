@@ -13,6 +13,7 @@ export function hasMeaningfulProject(project: VideoProject) {
 }
 
 /** Database is authoritative; localStorage is only legacy input and an unacknowledged-edit backup. */
+import { StudioConnectionError } from "../previewBridge";
 export function useProjectDatabase(project: VideoProject, bridge: VideoStudioBridge | undefined, onHydrate: (project: VideoProject, metadata?: { preserveHostRevision: true }) => void, options: { suspended?: boolean; onUpdate?: (project: VideoProject) => void } = {}) {
   const update = useRef(options.onUpdate); update.current = options.onUpdate;
   const suspended = useRef(options.suspended); suspended.current = options.suspended;
@@ -77,8 +78,13 @@ export function useProjectDatabase(project: VideoProject, bridge: VideoStudioBri
         hydrate.current(selected.project, preserveHostRevision ? { preserveHostRevision: true } : undefined);
       }
       setStatus("ready"); setError("");
-    }).catch(() => {
-      if (!disposed) { initialized.current = false; setStatus("error"); setError("本机项目数据库暂时无法读取，未覆盖任何项目。请备份当前编辑后重试数据库连接。"); }
+    }).catch(cause => {
+      if (!disposed) {
+        initialized.current = false;
+        setStatus("error");
+        setError(cause instanceof StudioConnectionError ? cause.message :
+          "本机项目数据库读取失败，请保留当前编辑，检查数据目录读写权限和磁盘空间后重试。不要删除数据库。");
+      }
     });
     return () => { disposed = true; };
   }, [enabled, bridge, attempt, accept, clearPending]);
@@ -225,5 +231,5 @@ export function useProjectDatabase(project: VideoProject, bridge: VideoStudioBri
       window.removeEventListener("beforeunload", leaving); window.removeEventListener("pagehide", backupAndFlush); document.removeEventListener("visibilitychange", hidden);
     };
   }, [enabled, pendingBackup, flush]);
-  return { enabled, status, error, warnings, records, flush, persist, refresh, get, adoptHostRevision, remove, updateInfo, archive, deleteProject, retry: () => setAttempt(n => n + 1) };
+  return { enabled, status: enabled ? status : "ready" as const, error: enabled ? error : "", warnings, records, flush, persist, refresh, get, adoptHostRevision, remove, updateInfo, archive, deleteProject, retry: () => setAttempt(n => n + 1) };
 }

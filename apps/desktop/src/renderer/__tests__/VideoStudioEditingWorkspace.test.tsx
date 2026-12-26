@@ -41,6 +41,22 @@ describe("single editing node workspace", () => {
     expect(screen.getByRole("dialog", { name: "节点剪辑工作台" })).toBeInTheDocument();
     expect(stored().graph.nodes.filter(n => n.capabilityId === "timeline.compose")).toHaveLength(1); expect(askAi).not.toHaveBeenCalled();
   });
+  it("moves keyboard focus through connected assets without inserting or changing the preview", () => {
+    seed(false); render(<VideoStudio askAi={vi.fn()} />); open();
+    const first = screen.getByRole("button", { name: "预览素材：片头" });
+    const second = screen.getByRole("button", { name: "预览素材：海岸" });
+    first.focus();
+    fireEvent.keyDown(first, { key: "ArrowDown" });
+    expect(second).toHaveFocus();
+    expect(screen.getByRole("tab", { name: "成片" })).toHaveAttribute("aria-selected", "true");
+    fireEvent.click(second);
+    fireEvent.keyDown(second, { key: "Home" });
+    expect(first).toHaveFocus();
+    expect(second).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("源视频：海岸")).toBeVisible();
+    expect(screen.getByRole("region", { name: "时间线轨道" })).toHaveAttribute("tabindex", "0");
+    expect(stored().timeline.clips).toEqual([]);
+  });
   it("appends connected videos in one undoable batch without duplicates", async () => {
     seed(false); render(<VideoStudio askAi={vi.fn()} />); open();
     fireEvent.click(screen.getByRole("button", { name: "一键编排 2 个素材" }));

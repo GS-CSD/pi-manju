@@ -1,0 +1,114 @@
+.studio-chat-panel .studio-chat-messages {
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--hairline) transparent;
+  overflow-wrap: anywhere;
+  scroll-padding-block: var(--studio-gap);
+}
+.studio-chat-panel .studio-chat-messages:focus-visible {
+  outline: 2px solid var(--mint);
+  outline-offset: -2px;
+}
+.studio-chat-panel .studio-chat-message > p {
+  tab-size: 2;
+  user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.studio-chat-panel .studio-chat-message.user > p { border-radius: var(--studio-panel-radius); }
+.studio-chat-panel .studio-welcome-copy {
+  padding: 2px 0 2px var(--studio-gap);
+  border-inline-start: 2px solid var(--mint);
+}
+.studio-chat-panel .studio-welcome-actions button,
+.studio-chat-panel .studio-chat-history-status button,
+.studio-chat-panel .studio-chat-message.planning button {
+  min-height: var(--studio-control-height);
+  padding-inline: 10px;
+  border-radius: var(--studio-control-radius);
+  cursor: pointer;
+}
+.studio-chat-panel .studio-chat-history-status button {
+  background: var(--raised);
+  color: var(--mint);
+  border-color: var(--hairline);
+  font-size: 12px;
+}
+.studio-chat-panel .studio-chat-history-status button:hover:enabled { border-color: var(--mint); }
+.studio-chat-panel .studio-chat-history-status button:disabled { cursor: progress; color: var(--secondary); }
+.studio-chat-panel .studio-chat-history-status > [role=status] { display: block; }
+@media (min-height: 620px) {
+  .studio-chat-panel .studio-chat-history-status:has([role=alert]) {
+    position: sticky;
+    top: 0;
+    background: var(--surface);
+  }
+}
+.studio-chat-panel .studio-chat-history-status [role=alert],
+.studio-chat-panel .studio-chat-messages > .studio-inline-error {
+  margin: 6px 0;
+  padding: 8px var(--studio-gap);
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface));
+  color: var(--danger);
+  border-inline-start: 2px solid currentColor;
+  border-radius: var(--studio-control-radius);
+  line-height: 1.6;
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.studio-chat-panel .studio-chat-history-status [role=alert] p { margin: 0; }
+.studio-chat-panel .studio-chat-message.planning {
+  grid-template-columns: 24px minmax(0, 1fr) auto;
+  align-items: center;
+}
+.studio-chat-panel .studio-chat-message.planning > span { color: var(--mint); }
+@media (prefers-reduced-motion: reduce) {
+  .studio-chat-panel .studio-chat-message.planning > span svg { animation: none; }
+}
+.studio-chat-panel .studio-chat-prompt-bar {
+  margin: 4px var(--studio-gap) 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-height: 24px;
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--secondary);
+}
+.studio-chat-prompt-bar .studio-chat-choice-hint,
+.studio-chat-commands + .studio-chat-prompt-bar .studio-chat-send-hint { display: none; }
+.studio-chat-commands + .studio-chat-prompt-bar .studio-chat-choice-hint { display: inline; }
+.studio-chat-prompt-bar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  background: var(--raised);
+  border: 0;
+  border-radius: var(--studio-control-radius);
+  color: var(--mint);
+  font-size: 12px;
+  cursor: pointer;
+}
+.studio-chat-prompt-bar button:hover { color: var(--surface); background: var(--mint); }
+.studio-chat-prompt-bar > :last-child:not(:first-child) { margin-left: auto; }
+.studio-chat-count { font-variant-numeric: tabular-nums; }
+.studio-chat-count[data-full=true] { color: var(--danger); }
+.studio-chat-panel .studio-chat-composer textarea {
+  caret-color: var(--mint);
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  tab-size: 2;
+}
+.video-studio-workspace.canvas-first.filmcraft-editor .studio-chat-panel .studio-chat-composer:focus-within { border-color: var(--mint); }
+.studio-chat-panel .studio-chat-composer > footer > button[type=submit] {
+  width: var(--studio-control-height);
+  height: var(--studio-control-height);
+  border-radius: var(--studio-control-radius);
+}
+.studio-chat-panel .studio-chat-composer > footer > button[type=submit]:enabled {
+  background: var(--mint);
+  color: var(--surface);
+}
+.studio-chat-panel .studio-chat-composer > footer > button[type=submit]:enabled:hover { background: var(--ink); }

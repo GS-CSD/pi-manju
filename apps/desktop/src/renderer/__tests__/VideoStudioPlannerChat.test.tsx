@@ -16,6 +16,72 @@ function piBridge(askPiStudioAgent = vi.fn().mockResolvedValue({ configured: tru
   return { listProviders: vi.fn().mockResolvedValue([]), listModels: vi.fn().mockResolvedValue([]), askPiStudioAgent, cancelPiStudioAgent: vi.fn().mockResolvedValue(undefined), getPiStudioAgentStatus: vi.fn().mockResolvedValue({ available: true, configured: true, model: { provider: "test", id: "test", name: "Test" }, models: [{ provider: "test", id: "test", name: "Test" }], message: "ready" }) } as unknown as VideoStudioBridge;
 }
 describe("studio planner conversations", () => {
+  it("prefills welcome prompts and lets keyboard users browse commands without sending or interrupting IME", async () => {
+    const bridge = piBridge();
+    render(<VideoStudio askAi={vi.fn()} providerBridge={bridge}/>);
+    await screen.findByText("Test");
+    const input = screen.getByLabelText("Studio prompt") as HTMLTextAreaElement;
+    fireEvent.click(screen.getByRole("button", {name:"检查画布"}));
+    expect(input.value).toContain("查看节点");
+    expect(document.activeElement).toBe(input);
+    fireEvent.change(input, {target:{value:"/h"}});
+    fireEvent.keyDown(input, {key:"ArrowDown", isComposing:true});
+    fireEvent.keyDown(input, {key:"Escape", isComposing:true});
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe("/h");
+    fireEvent.keyDown(input, {key:"ArrowDown"});
+    expect(document.activeElement?.textContent).toContain("/history");
+    fireEvent.keyDown(document.activeElement!, {key:"ArrowDown"});
+    expect(document.activeElement?.textContent).toContain("/help");
+    fireEvent.keyDown(document.activeElement!, {key:"Escape"});
+    expect(screen.queryByLabelText("对话命令")).toBeNull();
+    expect(document.activeElement).toBe(input);
+    expect(bridge.askPiStudioAgent).not.toHaveBeenCalled();
+  });
+
+  it("filters history without renumbering conversations and restores focus on dismissal", async () => {
+    const bridge = piBridge();
+    bridge.loadStudioChat = vi.fn().mockResolvedValue({messages:[],hasMore:false,conversations:[
+      {id:"",title:"初始对话"}, {id:"chat_coast",title:"海岸分镜"}
+    ]});
+    bridge.appendStudioChat = vi.fn();
+    render(<VideoStudio askAi={vi.fn()} providerBridge={bridge}/>);
+    await screen.findByText("聊天记录已保存");
+    const history = screen.getByRole("button", {name:"对话历史"});
+    fireEvent.click(history);
+    const search = screen.getByLabelText("搜索项目对话");
+    expect(document.activeElement).toBe(search);
+    fireEvent.change(search,{target:{value:"不存在的标题"}});
+    expect(screen.getByText(/未找到匹配的对话/)).toBeTruthy();
+    fireEvent.keyDown(search,{key:"Escape"});
+    expect(document.activeElement).toBe(screen.getByLabelText("Studio prompt"));
+    fireEvent.click(history);
+    const reopened = screen.getByLabelText("搜索项目对话");
+    fireEvent.change(reopened,{target:{value:"海岸"}});
+    fireEvent.keyDown(reopened,{key:"ArrowDown"});
+    expect(document.activeElement?.textContent).toContain("海岸分镜");
+    fireEvent.click(document.activeElement!);
+    await waitFor(() => expect(bridge.loadStudioChat).toHaveBeenLastCalledWith(expect.objectContaining({conversationId:"chat_coast"})));
+    expect(bridge.askPiStudioAgent).not.toHaveBeenCalled();
+  });
+
+  it("keeps long drafts intact while reading history and jumping back to the latest turn", async () => {
+    render(<VideoStudio askAi={vi.fn()} providerBridge={piBridge()}/>);
+    await screen.findByText("Test");
+    const input = screen.getByLabelText("Studio prompt") as HTMLTextAreaElement;
+    const draft = "/path/" + "画".repeat(19994);
+    fireEvent.change(input, {target:{value:draft}});
+    fireEvent.keyDown(input, {key:"Escape"});
+    expect(screen.getByText("20000 / 20000")).toBeTruthy();
+    const pane = screen.getByRole("region", {name:"Studio messages"});
+    Object.defineProperties(pane, {scrollHeight:{value:1200}, clientHeight:{value:400}});
+    fireEvent.scroll(pane, {target:{scrollTop:200}});
+    fireEvent.click(screen.getByRole("button", {name:"回到最新"}));
+    expect(pane.scrollTop).toBe(1200);
+    expect(document.activeElement).toBe(pane);
+    expect(screen.queryByText("回到最新")).toBeNull();
+    expect(input.value).toBe(draft);
+  });
   it('does not restore an incompatible model or engine from a late status refresh', async () => {
     const bridge = piBridge();
     render(<VideoStudio askAi={vi.fn()} providerBridge={bridge} />);

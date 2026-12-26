@@ -10,6 +10,7 @@ import { readBody, sendJson } from "./server/http.mjs";
 import { createProgressChannels } from "./server/progress.mjs";
 import { handleModelDiscoveryRequest } from "./model-discovery-api.mjs";
 import { createPreviewStudioBridge, handleStudioPreviewRequest, storeBrowserPlayback, serveStudioLocalMedia, createReferenceMediaGateway } from "../src/videoStudioPreview.ts";
+import { createProjectDatabase, projectDatabaseInitMessage } from "../src/projectDatabase.ts";
 import { createSkillRegistryFromSnapshot } from "@jarvis/runtime/skills";
 import { createSkillChainLedgerFromSnapshot } from "@jarvis/runtime/skillChain";
 import {
@@ -40,9 +41,11 @@ const memoryPath = path.join(dataDirectory, ".jarvis-memory.json");
 const meetingAgentPath = path.join(dataDirectory, ".jarvis-meeting-agent.json");
 const meetingAudioPath = path.join(dataDirectory, ".jarvis-meeting-audio.json");
 const port = Number(process.env.PORT ?? 60219);
-const publicPort = Number(process.env.PUBLIC_PORT ?? port);
-if (!Number.isInteger(publicPort) || publicPort < 1 || publicPort > 65_535) throw new Error("PUBLIC_PORT must be a valid TCP port.");
-const strictPort = process.argv.includes("--strict-port");
+if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("PORT must be a valid TCP port.");
+// A published Docker port can differ from the listener. Otherwise follow the actual local port.
+const publicPort = process.env.PUBLIC_PORT === undefined ? undefined : Number(process.env.PUBLIC_PORT);
+if (publicPort !== undefined && (!Number.isInteger(publicPort) || publicPort < 1 || publicPort > 65_535)) throw new Error("PUBLIC_PORT must be a valid TCP port.");
+const strictPort = process.argv.includes("--strict-port") || publicPort !== undefined;
 const bindHost = process.env.HOST ?? "127.0.0.1";
 const publicHost = process.env.PUBLIC_HOST ?? "127.0.0.1";
 if (!["127.0.0.1", "localhost", "[::1]"].includes(publicHost)) throw new Error("PUBLIC_HOST must be a loopback host.");
@@ -52,6 +55,17 @@ let meetingAgentController;
 let meetingAudioBridgeController;
 let previewAgentRuntime;
 let previewStudioBridge;
+const previewProjects = createProjectDatabase(path.join(dataDirectory, "projects.sqlite"));
+let projectDatabaseInitError;
+let projectDatabaseInitSafeMessage;
+try {
+  await previewProjects.initialize();
+} catch (error) {
+  projectDatabaseInitError = error;
+  projectDatabaseInitSafeMessage = projectDatabaseInitMessage(error);
+  console.error("[Studio] 项目数据库初始化失败：", error);
+  console.error(`[Studio] 操作建议：${projectDatabaseInitSafeMessage}`);
+}
 
 function getPreviewAgentRuntime() {
   if (!previewAgentRuntime) {
@@ -3812,9 +3826,18 @@ async function handleMeetingAudio(request, response) {
 }
 
 async function handleHealth(request, response) {
-  sendJson(response, 200, {
-    ok: true
-  });
+  response.setHeader("Cache-Control", "no-store");
+  if (projectDatabaseInitError) {
+    sendJson(response, 503, {
+      ok: false,
+      mode: "studio",
+      studioBridge: false,
+      code: "PROJECT_DATABASE_INIT",
+      message: projectDatabaseInitSafeMessage
+    });
+    return;
+  }
+  sendJson(response, 200, { ok: true, mode: "studio", studioBridge: true });
 }
 
 async function serveStatic(request, response) {
@@ -3828,6 +3851,7 @@ async function serveStatic(request, response) {
     const stat = await fs.stat(resolvedPath);
     const filePath = stat.isDirectory() ? path.join(resolvedPath, "index.html") : resolvedPath;
     const content = await fs.readFile(filePath);
+    if (path.extname(filePath) === ".html") response.setHeader("Cache-Control", "no-store");
     response.writeHead(200, {
       "Content-Type": MIME_TYPES.get(path.extname(filePath)) ?? "application/octet-stream"
     });
@@ -3835,6 +3859,7 @@ async function serveStatic(request, response) {
   } catch {
     const content = await fs.readFile(path.join(staticRoot, "index.html"));
     response.writeHead(200, {
+      "Cache-Control": "no-store",
       "Content-Type": "text/html; charset=utf-8"
     });
     response.end(content);
@@ -3959,8 +3984,15 @@ function handleRequest(request, response, expectedHost) {
     return;
   }
   if ((request.url ?? "").split("?", 1)[0] === "/api/jarvis/video-studio") {
+    if (projectDatabaseInitError) {
+      sendJson(response, 503, {
+        code: "PROJECT_DATABASE_INIT",
+        error: projectDatabaseInitSafeMessage
+      });
+      return;
+    }
     void handleStudioPreviewRequest(request, response, expectedHost, () => {
-      previewStudioBridge ??= createPreviewStudioBridge(dataDirectory, sendStudioWorkflowEvent);
+      previewStudioBridge ??= createPreviewStudioBridge(dataDirectory, sendStudioWorkflowEvent, previewProjects);
       return previewStudioBridge;
     });
     return;
@@ -4016,7 +4048,7 @@ function handleRequest(request, response, expectedHost) {
 }
 
 function listenOnAvailablePort(nextPort, attemptsLeft = strictPort ? 0 : 100) {
-  const expectedHost = `${publicHost}:${publicPort}`;
+  const expectedHost = `${publicHost}:${publicPort ?? nextPort}`;
   const server = http.createServer((request, response) => {
     handleRequest(request, response, expectedHost);
   });
@@ -4027,7 +4059,7 @@ function listenOnAvailablePort(nextPort, attemptsLeft = strictPort ? 0 : 100) {
   activeServers.add(server);
 
   server.once("error", error => {
-    if ((error.code === "EADDRINUSE" || error.code === "EACCES") && attemptsLeft > 0) {
+    if ((error.code === "EADDRINUSE" || error.code === "EACCES") && attemptsLeft > 0 && nextPort < 65_535) {
       activeServers.delete(server);
       server.close();
       listenOnAvailablePort(nextPort + 1, attemptsLeft - 1);
@@ -4038,9 +4070,9 @@ function listenOnAvailablePort(nextPort, attemptsLeft = strictPort ? 0 : 100) {
   });
 
   server.listen(nextPort, bindHost, () => {
-    const address = server.address();
-    const actualPort = typeof address === "object" && address ? address.port : nextPort;
-    console.log(`pi-漫剧 preview: http://${publicHost}:${actualPort}/`);
+    if (nextPort !== port) console.warn(`端口 ${port} 已被占用。请关闭旧标签页，使用下面的完整 Studio 地址。`);
+    console.log(`pi-漫剧 preview: http://${expectedHost}/`);
+    console.log(`完整 Studio（含本地项目库）：http://${expectedHost}/`);
     console.log("Jarvis AI gateway: /api/jarvis/ask-ai");
     console.log("Jarvis agent progress stream: /api/jarvis/agent-progress");
     console.log("Jarvis agent progress websocket: /api/jarvis/agent-progress-ws");

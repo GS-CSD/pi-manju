@@ -1552,6 +1552,12 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
     }
   }
 
+  function startCanvasBrief(brief: string): void {
+    setChatOpen(true);
+    setPrompt(brief);
+    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Studio prompt"]')?.focus());
+  }
+
   function closeAddMenu(): void {
     setAddMenuOpen(false);
     setPendingAgentLink(undefined);
@@ -3062,22 +3068,23 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
             <strong>项目素材</strong>
             <span>{assets.length}</span>
           </div>
-          <label className="studio-icon-button" title="导入素材">
-            <Upload size={17} />
-            <input
-              accept="image/*,video/*,audio/*,.pdf,.txt,.md,.markdown"
-              aria-label="导入素材"
-              ref={uploadInput}
-              hidden
-              multiple
-              disabled={workflowBusy || localAssetsBusy}
-              onChange={event => { void importFiles(event.target.files); event.target.value = ""; }}
-              type="file"
-            />
-          </label>
+          <button type="button" className="studio-icon-button studio-asset-import" title="导入素材"
+            disabled={workflowBusy || localAssetsBusy} onClick={() => uploadInput.current?.click()}>
+            <Upload size={16} aria-hidden="true" />导入
+          </button>
+          <input
+            accept="image/*,video/*,audio/*,.pdf,.txt,.md,.markdown"
+            aria-label="导入素材"
+            ref={uploadInput}
+            hidden
+            multiple
+            disabled={workflowBusy || localAssetsBusy}
+            onChange={event => { void importFiles(event.target.files); event.target.value = ""; }}
+            type="file"
+          />
         </div>
 
-        <div className="studio-asset-filters">
+        <div className="studio-asset-filters" role="group" aria-label="按素材类型筛选">
           <button aria-pressed={assetFilter === "all"} onClick={() => setAssetFilter("all")} type="button">全部</button>
           <button aria-pressed={assetFilter === "image"} onClick={() => setAssetFilter("image")} type="button">
             <ImageIcon size={14} /> 图片
@@ -3088,7 +3095,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
           <button aria-pressed={assetFilter === "audio"} onClick={() => setAssetFilter("audio")} type="button"><Music2 size={14} /> 音频</button>
         </div>
 
-        <div className="studio-asset-list">
+        <div className="studio-asset-list" aria-busy={localAssetsBusy}>
           {localAssetsBusy && <p role="status">正在保存或恢复本地素材…</p>}
           {localAssetNotice && <p role="status">{localAssetNotice}</p>}
           {visibleAssets.map(asset => (
@@ -3104,11 +3111,12 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
               </button>
             </article>
           ))}
-          {!visibleAssets.length ? (
+          {!visibleAssets.length && !localAssetsBusy ? (
             <div className="studio-assets-empty">
-              <ImageIcon size={22} />
-              <strong>{assets.length ? "当前分类没有素材" : "暂无素材"}</strong>
-              <span>{assets.length ? "切换分类查看其他素材" : "生成结果和导入文件会集中显示在这里"}</span>
+              <ImageIcon size={24} aria-hidden="true" />
+              <strong aria-live="polite">{assets.length ? "当前分类没有素材" : "暂无素材"}</strong>
+              {assets.length ? <button type="button" onClick={() => setAssetFilter("all")}>查看全部素材</button> :
+                <span>点击上方「导入」添加图片、视频或音频。生成结果也会保存在这里。</span>}
             </div>
           ) : null}
         </div>
@@ -3121,7 +3129,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
 
       {mobileAssetsOpen && <StudioPanelResize label="调整素材库宽度" className="studio-library-resize" orientation="vertical" value={libraryWidth} min={EDITOR_PANEL_LIMITS.libraryWidth[0]} max={libraryMax} onChange={value => changePanelSize("libraryWidth", value)} />}
       <section className="studio-center-column timeline-collapsed">
-        {toolbarTarget && createPortal(<header className="studio-toolbar">
+        {toolbarTarget && createPortal(<><header className="studio-toolbar">
           <div className="studio-project-title">
             {onExit ? (
               <button aria-label="切换工作区" className="studio-icon-button" onClick={async () => { if (await chatHistory.flush() && (canBrowseBackground || (database.enabled ? await database.flush() : localPersistence.saveNow()))) onExit(); }} title="切换工作区" type="button">
@@ -3137,11 +3145,9 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
           <span className="studio-autosave-status" role="status">{database.error || localPersistence.projectSaveError ? "保存异常" : database.status === "loading" ? "正在读取…" : "自动保存"}</span>
           <div className="studio-toolbar-actions">
             <button aria-label="打开素材库" className="studio-mobile-assets-toggle studio-icon-button" onClick={() => setMobileAssetsOpen(true)} title="打开素材库" type="button"><ImageIcon size={17} /></button>
-            <button aria-label={chatOpen ? "收起 Agent" : "打开 Agent"} aria-expanded={chatOpen} className="studio-agent-toggle" onClick={() => setChatOpen(value => !value)} type="button"><Sparkles size={16} /><span>Agent</span></button>
-            {(automation.task || automation.busy || automation.error) && <span role="status" style={{ overflowWrap: 'anywhere' }}>Agent：{automation.waitingForAgent ? "等待当前请求结束" : automation.task ? (automation.task.status !== 'running' && automation.task.settling ? '正在收尾已提交的操作' : (automation.task.kind === 'node' ? nodeTaskPhase[automation.task.phase] : automationPhase[automation.task.phase])) : '正在确认任务状态'}{automation.error && ` · ${nodeTaskError(automation.error)}`}{automation.task && project.graph.nodes.some(node=>node.id===automation.task?.nodeId) && <button type="button" aria-label="查看 Agent 执行进度" onClick={()=>openNodeTask(automation.task!.nodeId)}>进度与记录</button>}{automation.busy && <button type="button" onClick={() => void automation.stop()}>停止自动任务</button>}</span>}
-            <button aria-label="导出视频" className="studio-history-button" type="button" disabled={historySwitchLocked || databaseBlocked} onClick={() => setDeliveryOpen(true)}><Download size={17} /><span>导出视频</span></button>
-            {motionExport.task && <MotionRenderProgress task={motionExport.task} cancelling={motionExport.cancelling} onOpen={()=>setMotionProgressOpen(true)} onCancel={()=>void motionExport.cancel()}/>}
-            <button className="studio-agent-toggle" type="button" aria-label="打开剪辑节点" disabled={layoutLocked} onClick={() => openEditingNode()}><Film size={15} /><span>剪辑</span></button>
+            <button aria-label={chatOpen ? "收起 Agent" : "打开 Agent"} title={chatOpen ? "收起 Agent" : "打开 Agent"} aria-expanded={chatOpen} className="studio-agent-toggle" onClick={() => setChatOpen(value => !value)} type="button"><Sparkles size={16} /><span>Agent</span></button>
+            <button aria-label="导出视频" title="导出视频" className="studio-history-button" type="button" disabled={historySwitchLocked || databaseBlocked} onClick={() => setDeliveryOpen(true)}><Download size={17} /><span>导出视频</span></button>
+            <button className="studio-agent-toggle" type="button" aria-label="打开剪辑节点" title="打开剪辑节点" disabled={layoutLocked} onClick={() => openEditingNode()}><Film size={15} /><span>剪辑</span></button>
             <details className="studio-toolbar-more" onKeyDown={event => { if (event.key === "Escape") { event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); } }}>
               <summary aria-label="项目操作" title="项目操作"><MoreHorizontal size={18} /></summary>
               <div onClick={event => { if ((event.target as HTMLElement).closest("button")) event.currentTarget.parentElement?.removeAttribute("open"); }}>
@@ -3159,7 +3165,15 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
               </div>
             </details>
           </div>
-        </header>, toolbarTarget)}
+        </header>
+        <div className="studio-toolbar-activity">
+          {(automation.task || automation.busy || automation.error) && <span role="status">
+            Agent：{automation.waitingForAgent ? "等待当前请求结束" : automation.task ? (automation.task.status !== 'running' && automation.task.settling ? '正在收尾已提交的操作' : (automation.task.kind === 'node' ? nodeTaskPhase[automation.task.phase] : automationPhase[automation.task.phase])) : '正在确认任务状态'}{automation.error && ` · ${nodeTaskError(automation.error)}`}
+            {automation.task && project.graph.nodes.some(node=>node.id===automation.task?.nodeId) && <button type="button" aria-label="查看 Agent 执行进度" onClick={()=>openNodeTask(automation.task!.nodeId)}>进度与记录</button>}
+            {automation.busy && <button type="button" onClick={() => void automation.stop()}>停止自动任务</button>}
+          </span>}
+          {motionExport.task && <MotionRenderProgress task={motionExport.task} cancelling={motionExport.cancelling} onOpen={()=>setMotionProgressOpen(true)} onCancel={()=>void motionExport.cancel()}/>}
+        </div></>, toolbarTarget)}
 
         <section aria-label="Studio canvas workspace" className="studio-canvas-shell">
           {cycle && <div className="studio-cycle-warning" role="alert">
@@ -3180,8 +3194,8 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
             </div>
             <small>{cycle ? '请先处理循环依赖' : productionFlow.nodes.some(node => node.phase === "evaluation") ? "质检失败仅返工问题分支" : "方案需包含质检回路"}</small>
           </details>
-            <div className="studio-canvas-statusbar">
-              <button aria-label="资产管理" aria-expanded={mobileAssetsOpen} onClick={() => setMobileAssetsOpen(value => !value)} type="button"><FolderOpen size={16} /><span>资产管理</span></button>
+            <div className="studio-canvas-statusbar" role="group" aria-label="画布视图">
+              <button aria-label="资产管理" title="资产管理" aria-expanded={mobileAssetsOpen} onClick={() => setMobileAssetsOpen(value => !value)} type="button"><FolderOpen size={16} /><span>资产管理</span></button>
               <span className="studio-status-divider" />
               <button type="button" className="cast-toggle" aria-label="角色预览" title="角色预览" aria-expanded={castOpen} aria-controls={castOpen?'canvas-cast':undefined}
                 onClick={()=>setCastOpen(value=>!value)}><UsersRound size={16}/><span>角色预览</span></button>
@@ -3263,14 +3277,9 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
             multiSelectionKeyCode={['Shift','Meta','Control']}
           >
             <Background color="#2c3038" gap={24} size={1} variant={BackgroundVariant.Dots} />
-            {minimapOpen ? <MiniMap maskColor="rgba(9, 10, 12, 0.72)" pannable zoomable /> : null}
-          </StudioFlowCanvas>
-          </VideoProgressScope>
-          {workflowRun || workflowBusy ? <StudioWorkflowStatus run={workflowRun} busy={workflowBusy} connection={workflowConnection}
-            canStop={Boolean(workflowRunId)} onStop={() => void stopWorkflow()} onClose={() => setWorkflowRun(undefined)} /> : null}
-
+            {minimapOpen ? <MiniMap ariaLabel="画布小地图" maskColor="rgba(9, 10, 12, 0.72)" pannable zoomable /> : null}
           {!nodes.length ? (
-            <div className="studio-canvas-empty">
+            <div className="studio-canvas-empty nowheel nopan">
               <svg className="studio-frame-emblem" viewBox="0 0 112 64" width="112" height="64" fill="none" aria-hidden="true">
                 <path d="M18 5H5v12M94 5h13v12M5 47v12h13m76 0h13V47" stroke="currentColor" strokeWidth="1.5"/>
                 <circle cx="64" cy="26" r="14" fill="#ffc09e"/>
@@ -3278,14 +3287,18 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
                 <path d="M12 50 39 37l14 9 23-12 24 16Z" fill="#b8ebda"/>
               </svg>
               <strong>你的下一部作品，从这里开始</strong>
-              <p>双击画布添加节点，或选一个方向开始创作</p>
+              <p>双击画布或点下方「+」添加节点，也可以让 Agent 帮你策划</p>
               <div className="studio-starter-actions" role="group" aria-label="创作起点">
-                <button aria-label="产品广告" onClick={() => { setChatOpen(true); setPrompt("帮我策划一支 15 秒产品广告，先梳理角色、场景和分镜方案。"); }} type="button"><Clapperboard size={22} /><span>产品广告<small>从创意到镜头策划</small></span></button>
-                <button aria-label="故事短片" onClick={() => { setChatOpen(true); setPrompt("帮我策划一段故事短片，先设计角色卡、背景卡和镜头。"); }} type="button"><Film size={22} /><span>故事短片<small>构建叙事与分镜</small></span></button>
-                <button aria-label="角色与世界" onClick={() => { setChatOpen(true); setPrompt("先帮我建立主角的角色卡和场景背景卡，保持后续镜头的视觉一致性。"); }} type="button"><ImageIcon size={22} /><span>角色与世界<small>保持人物与场景一致</small></span></button>
+                <button aria-label="产品广告" onClick={() => startCanvasBrief("帮我策划一支 15 秒产品广告，先梳理角色、场景和分镜方案。")} type="button"><Clapperboard size={22} /><span>产品广告<small>从创意到镜头策划</small></span></button>
+                <button aria-label="故事短片" onClick={() => startCanvasBrief("帮我策划一段故事短片，先设计角色卡、背景卡和镜头。")} type="button"><Film size={22} /><span>故事短片<small>构建叙事与分镜</small></span></button>
+                <button aria-label="角色与世界" onClick={() => startCanvasBrief("先帮我建立主角的角色卡和场景背景卡，保持后续镜头的视觉一致性。")} type="button"><ImageIcon size={22} /><span>角色与世界<small>保持人物与场景一致</small></span></button>
               </div>
             </div>
           ) : null}
+          </StudioFlowCanvas>
+          </VideoProgressScope>
+          {workflowRun || workflowBusy ? <StudioWorkflowStatus run={workflowRun} busy={workflowBusy} connection={workflowConnection}
+            canStop={Boolean(workflowRunId)} onStop={() => void stopWorkflow()} onClose={() => setWorkflowRun(undefined)} /> : null}
 
           <div className="studio-canvas-bottom">
             {!selectedNodeId && groupSelection.length>0 && <p className="studio-layout-notice" role="status">已选 {groupSelection.length} 个节点</p>}

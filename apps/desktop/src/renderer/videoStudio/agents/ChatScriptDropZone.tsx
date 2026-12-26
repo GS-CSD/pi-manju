@@ -50,6 +50,26 @@ export function ChatScriptDropZone({open, blocked, onFile, onError, children}: P
   }
 
   return <aside aria-label="Studio chat workspace" className="studio-chat-panel" hidden={!open}
+    onKeyDownCapture={event => {
+      if (!(event.target instanceof HTMLTextAreaElement) || !event.target.closest(".studio-chat-composer")) return;
+      // IME confirmation and cancellation belong to the editor, not the command line.
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) {
+        if (event.key === "Enter" || event.key === "Escape") event.stopPropagation();
+        return;
+      }
+      if (event.key === "Escape" && event.target.value.startsWith("/") && !event.currentTarget.querySelector(".studio-chat-commands")) {
+        event.stopPropagation();
+        return;
+      }
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+      const choices = event.currentTarget.querySelectorAll<HTMLButtonElement>(".studio-chat-commands button[data-choice]:enabled");
+      const choice = choices[event.key === "ArrowDown" ? 0 : choices.length - 1];
+      if (choice) {
+        event.preventDefault();
+        event.stopPropagation();
+        choice.focus();
+      }
+    }}
     onDragEnterCapture={over} onDragOverCapture={over} onDropCapture={drop}
     onDragLeave={event => {
       if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;

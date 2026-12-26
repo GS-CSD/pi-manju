@@ -297,6 +297,26 @@ it('filters by modality and limits bulk visibility to the filtered connection wi
   expect(props.onSetCapabilityStatus).not.toHaveBeenCalled();
   expect(props.onSave).not.toHaveBeenCalled();
 });
+it('recovers from empty supplier and model filters without saving or changing visibility',()=>{
+  const props=fixture();
+  render(<ProviderConfigDialog {...props}/>);
+  const providerSearch=screen.getByLabelText('筛选我的供应商');
+  fireEvent.change(providerSearch,{target:{value:'missing'}});
+  fireEvent.click(screen.getByRole('button',{name:'清除供应商筛选'}));
+  expect(providerSearch).toHaveValue('');
+  expect(providerSearch).toHaveFocus();
+  const modelSearch=screen.getByLabelText('筛选连接模型');
+  fireEvent.change(modelSearch,{target:{value:'missing'}});
+  fireEvent.click(screen.getByRole('button',{name:'视频'}));
+  expect(screen.getByText('没有匹配的模型')).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'重置筛选'}));
+  expect(modelSearch).toHaveFocus();
+  expect(modelSearch).toHaveValue('');
+  expect(screen.getByRole('button',{name:'全部',pressed:true})).toBeVisible();
+  expect(screen.getByRole('switch',{name:'显示模型 MiniMax-M3'})).toHaveAttribute('aria-checked','true');
+  expect(props.onSave).not.toHaveBeenCalled();
+});
+
 it('reorders the provider list without renaming or saving accounts',()=>{
   const props=fixture([provider,{...provider,id:'second',name:'第二个连接'}]);
   render(<ProviderConfigDialog {...props}/>);

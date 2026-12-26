@@ -47,10 +47,10 @@ export function StudioTimelineInsert({ project, disabled, commit, close, initial
       submitted.current = true; close();
     } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)); }
   }}>
-    <header><strong>加入时间线</strong><button aria-label="关闭素材编排" type="button" onClick={close}>×</button></header>
+    <header><strong>加入时间线</strong><button autoFocus={!assets.length || disabled} aria-label="关闭素材编排" type="button" onClick={close}>×</button></header>
     {!assets.length ? <p>暂无可编排素材。先在素材库上传图片、视频或音频，或生成素材。</p> : <>
       <fieldset disabled={disabled}>
-        <label>项目素材<select autoFocus aria-label="时间线素材" value={assetId} onChange={event => setAssetId(event.target.value)}>
+        <label>项目素材<select autoFocus={!disabled} aria-label="时间线素材" value={assetId} onChange={event => setAssetId(event.target.value)}>
           {assets.map(item => { const itemShot = shotContinuityForAsset(project, item.id); return <option key={item.id} value={item.id}>{itemShot ? `镜头 ${itemShot.sequence} · ` : ""}{item.name} · {item.kind}</option>; })}
         </select></label>
         {shot && <p className="studio-continuity-insert-summary" role="status">镜头 {shot.sequence} · {shot.relation === "continuation" ? "接续上一镜" : shot.relation === "match" ? "匹配剪辑" : "连续性已登记"}{shot.prevShotId ? ` · 上一镜 ${shot.prevShotId}` : ""}{shot.nextShotId ? ` · 下一镜 ${shot.nextShotId}` : ""}</p>}

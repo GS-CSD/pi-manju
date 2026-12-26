@@ -49,6 +49,27 @@ describe("actual source monitoring", () => {
     expect(insert).not.toHaveBeenCalled(); fireEvent.click(screen.getByRole("button", { name: "加入时间线" })); expect(insert).toHaveBeenCalledOnce();
     fireEvent.error(image); expect(screen.getByRole("status")).toHaveTextContent("素材暂时无法预览");
   });
+  it("routes local stills through the preview gateway and recovers when the same asset gets a new address", () => {
+    const root = "file:///C:/work/.jarvis-video-studio-preview/outputs/project-1/node-2/";
+    const insert = vi.fn();
+    const view = render(<StudioSourceMonitor active asset={{ ...photo, uri: `${root}still.png` }} onInsert={insert} />);
+    const image = screen.getByRole("img", { name: photo.name });
+    expect(image).toHaveAttribute("src", "/api/jarvis/studio-image/project-1/node-2/still.png");
+    fireEvent.error(image);
+    expect(screen.getByRole("status")).toHaveTextContent("素材暂时无法预览");
+    view.rerender(<StudioSourceMonitor active asset={{ ...photo, uri: `${root}updated.webp` }} onInsert={insert} />);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByRole("img", { name: photo.name })).toHaveAttribute("src", "/api/jarvis/studio-image/project-1/node-2/updated.webp");
+    expect(insert).not.toHaveBeenCalled();
+  });
+  it("recovers a failed video when only its local playback address changes", () => {
+    const asset = { ...photo, kind: "video" as const, uri: "https://media.example/video.mp4" };
+    const view = render(<StudioSourceMonitor active asset={asset} />);
+    fireEvent.error(screen.getByLabelText(`源视频：${asset.name}`));
+    const localVideoUri = `/api/jarvis/studio-media/project/playback/${"a".repeat(64)}.mp4`;
+    view.rerender(<StudioSourceMonitor active asset={{ ...asset, localVideoUri }} />);
+    expect(screen.getByLabelText(`源视频：${asset.name}`)).toHaveAttribute("src", localVideoUri);
+  });
   it("preserves execution/save locks on source insertion", () => {
     const insert = vi.fn(); render(<StudioSourceMonitor active asset={photo} disabled onInsert={insert} />);
     expect(screen.getByRole("button", { name: "加入时间线" })).toBeDisabled();

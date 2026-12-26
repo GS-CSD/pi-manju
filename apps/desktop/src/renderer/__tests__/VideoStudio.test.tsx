@@ -656,10 +656,30 @@ describe("AI Video Studio", () => {
     expect(screen.getByText("你的下一部作品，从这里开始")).toBeInTheDocument();
   });
 
-  it("lets creators prepare an idea and expand the canvas without calling a model", () => {
+  it("navigates filtered node choices without leaving the dialog or creating a node", () => {
+    render(<VideoStudio askAi={vi.fn()} />);
+    const trigger = screen.getByRole("button", { name: "添加节点" });
+    fireEvent.click(trigger);
+    const dialog = within(screen.getByRole("dialog", { name: "添加节点" }));
+    const search = dialog.getByLabelText("搜索节点");
+    fireEvent.change(search, { target: { value: "图片生成节点" } });
+    const choice = dialog.getByRole("button", { name: /^图片/ });
+    fireEvent.keyDown(search, { key: "ArrowDown", isComposing: true });
+    expect(search).toHaveFocus();
+    fireEvent.keyDown(search, { key: "ArrowDown" });
+    expect(choice).toHaveFocus();
+    fireEvent.keyDown(choice, { key: "Tab" });
+    expect(dialog.getByRole("button", { name: "关闭添加节点" })).toHaveFocus();
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(trigger).toHaveFocus();
+    expect(screen.queryByTestId("studio-flow-node")).not.toBeInTheDocument();
+  });
+
+  it("lets creators prepare an idea and expand the canvas without calling a model", async () => {
     const askAi = vi.fn();
     render(<VideoStudio askAi={askAi} />);
     fireEvent.click(screen.getByRole("button", { name: "角色与世界" }));
+    await waitFor(() => expect(screen.getByLabelText("Studio prompt")).toHaveFocus());
     expect(screen.getByLabelText("Studio prompt")).toHaveValue("先帮我建立主角的角色卡和场景背景卡，保持后续镜头的视觉一致性。");
     expect(askAi).not.toHaveBeenCalled();
     expect(screen.queryByLabelText("Studio timeline workspace")).not.toBeInTheDocument();

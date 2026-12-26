@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { previewMediaUri } from "../previewMediaUri";
-import { Film, Pause, Play, Plus, RotateCcw, Undo2, Redo2, Captions, Activity, X } from "lucide-react";
+import { Film, Pause, Play, Plus, RotateCcw, StepBack, StepForward, Undo2, Redo2, Captions, Activity, X } from "lucide-react";
 import { StudioSubtitleTools } from "./StudioSubtitleTools";
 import { StudioTimelineInsert } from "./StudioTimelineInsert";
 import { appendEditingInputs, pendingEditingAssets } from "./editingNode";
@@ -125,6 +125,12 @@ export function StudioTimeline({ project, hidden = false, editingDisabled = fals
   const closeTrack = () => { setTrackId(""); requestAnimationFrame(() => document.getElementById(`track-control-${trackId}`)?.focus()); };
   useEffect(() => { if (previewOpen || insertOpen || subtitlesOpen) setTrackId(""); }, [previewOpen, insertOpen, subtitlesOpen]);
   useEffect(() => { setTrackId(""); }, [project.id]);
+  const screeningButton = useRef<HTMLButtonElement>(null);
+  const closeScreening = () => {
+    setScreening(false);
+    setPreviewOpen(false);
+    screeningButton.current?.focus();
+  };
   const subtitleButton = useRef<HTMLButtonElement>(null);
   const closeSubtitles = () => { setSubtitlesOpen(false); subtitleButton.current?.focus(); };
   const insertButton = useRef<HTMLButtonElement>(null);
@@ -227,8 +233,8 @@ export function StudioTimeline({ project, hidden = false, editingDisabled = fals
   return <section aria-label="Studio timeline workspace" className="studio-timeline" hidden={hidden}>
     <header className="studio-timeline-toolbar">
       <div>
-        {onEdit && <button ref={insertButton} type="button" className="studio-icon-button" aria-label="添加素材到时间线" title="添加素材到时间线" disabled={editingDisabled} onClick={() => { setPlaying(false); setPreviewOpen(false); setSubtitlesOpen(false); setInsertAssetId(""); setInsertOpen(value => !value); }}><Plus size={16} /></button>}
-        {onEdit && <button ref={subtitleButton} type="button" className="studio-icon-button" aria-label="字幕工具" title="字幕工具" disabled={editingDisabled} onClick={() => { setPlaying(false); setPreviewOpen(false); setInsertOpen(false); setSubtitlesOpen(value => !value); }}><Captions size={16} /></button>}
+        {onEdit && <button ref={insertButton} aria-expanded={insertOpen} aria-haspopup="dialog" type="button" className="studio-icon-button" aria-label="添加素材到时间线" title="添加素材到时间线" disabled={editingDisabled} onClick={() => { setPlaying(false); setPreviewOpen(false); setSubtitlesOpen(false); setInsertAssetId(""); setInsertOpen(value => !value); }}><Plus size={16} /></button>}
+        {onEdit && <button ref={subtitleButton} aria-expanded={subtitlesOpen} aria-haspopup="dialog" type="button" className="studio-icon-button" aria-label="字幕工具" title="字幕工具" disabled={editingDisabled} onClick={() => { setPlaying(false); setPreviewOpen(false); setInsertOpen(false); setSubtitlesOpen(value => !value); }}><Captions size={16} /></button>}
         <button aria-label={playing ? "暂停预览" : "播放预览"} className="studio-icon-button" disabled={!duration}
           onClick={() => { onMonitorRequested?.(); setError(""); setPreviewOpen(true); if (time >= duration) setTime(0); setPlaying(value => !value); }} type="button">
           {playing ? <Pause size={16} /> : <Play size={16} />}
@@ -239,7 +245,7 @@ export function StudioTimeline({ project, hidden = false, editingDisabled = fals
         <strong aria-label="当前播放时间">{timelineTimecode(time)}</strong><span>/ {timelineTimecode(duration)}</span>
         {!docked && <button className="studio-icon-button" aria-label={previewOpen ? "关闭成片预览" : "打开成片预览"} aria-pressed={previewOpen}
           onClick={() => { setScreening(false); setPreviewOpen(value => !value); }} type="button"><Film size={16} /></button>}
-        <button type="button" className="studio-screening-launch" disabled={!duration} onClick={() => { onMonitorRequested?.(); setScreening(true); setPreviewOpen(true); setPlaying(false); setHandles(false); setInsertOpen(false); setSubtitlesOpen(false); if (time >= duration - 1 / project.timeline.fps) seek(0); }}>大屏预览</button>
+        <button ref={screeningButton} type="button" className="studio-screening-launch" disabled={!duration} onClick={() => { onMonitorRequested?.(); setScreening(true); setPreviewOpen(true); setPlaying(false); setHandles(false); setInsertOpen(false); setSubtitlesOpen(false); if (time >= duration - 1 / project.timeline.fps) seek(0); }}>大屏预览</button>
         {onEdit && <button type="button" aria-label="撤销剪辑" title="撤销剪辑" className="studio-undo-edit" disabled={!canUndo} onClick={() => {
           if (!canUndo) return;
           try {
@@ -260,8 +266,12 @@ export function StudioTimeline({ project, hidden = false, editingDisabled = fals
     {trackId && onEdit && !hidden && <StudioTrackControls key={`${project.id}:${trackId}`} project={project} trackId={trackId} disabled={editingDisabled} commit={commit} close={closeTrack} />}
     {insertOpen && !hidden && <StudioTimelineInsert key={`${project.id}:${project.headRevision}:${insertAssetId}`} project={project} initialAssetId={insertAssetId} disabled={editingDisabled} commit={commit} close={closeInsert} />}
     {subtitlesOpen && !hidden && <StudioSubtitleTools key={`${project.id}:${project.headRevision}`} project={project} disabled={editingDisabled} commit={commit} close={closeSubtitles} />}
-    {(previewOpen || docked) && !hidden && renderMonitor(<div className={`studio-playback-preview${screening ? " is-screening" : docked ? " is-docked" : ""}`}  onKeyDown={event => { if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setPlaying(false); setScreening(false); setPreviewOpen(false); } }}>
-      {screening && <header className="studio-screening-header"><strong>成片预览 · 字幕与配音</strong><button autoFocus type="button" onClick={() => { setScreening(false); setPreviewOpen(false); }}>关闭大屏预览</button></header>}
+    {(previewOpen || docked) && !hidden && renderMonitor(<div className={`studio-playback-preview${screening ? " is-screening" : docked ? " is-docked" : ""}`}  onKeyDown={event => {
+        if (event.key !== "Escape" || event.defaultPrevented) return;
+        event.preventDefault(); event.stopPropagation(); setPlaying(false);
+        if (screening) closeScreening(); else setPreviewOpen(false);
+      }}>
+      {screening && <header className="studio-screening-header"><strong>成片预览 · 字幕与配音</strong><button autoFocus type="button" onClick={closeScreening}>关闭大屏预览</button></header>}
       <button className="studio-preview-close" type="button" aria-label="关闭预览面板" onClick={() => setPreviewOpen(false)}><X size={14} /></button>
       <div className={`studio-playback-screen${!duration ? " is-empty" : ""}`} aria-label="成片预览画面" style={{ aspectRatio: `${project.renderSettings.width} / ${project.renderSettings.height}`, ...(docked && !screening ? { width: `max(120px, min(calc(100cqw - 32px), calc((100cqh - 90px) * ${project.renderSettings.width / project.renderSettings.height})))` } : {}) }}>
         {!visual && <span className="studio-playback-placeholder">{duration ? "当前为音频或空白片段" : "将素材编排到时间线后预览"}</span>}
@@ -298,9 +308,9 @@ export function StudioTimeline({ project, hidden = false, editingDisabled = fals
       </div>}
       {docked && !screening && duration > 0 && <div className="studio-monitor-transport" aria-label="成片监看控制">
         <div className="studio-monitor-buttons">
-        <button type="button" aria-label="上一帧" disabled={!duration} onClick={() => { setPlaying(false); seek(time - 1 / project.timeline.fps); }}>◀</button>
+        <button type="button" aria-label="上一帧" disabled={!duration} onClick={() => { setPlaying(false); seek(time - 1 / project.timeline.fps); }}><StepBack size={16} /></button>
         <button type="button" aria-label={playing ? "暂停成片" : "播放成片"} disabled={!duration} onClick={() => { setError(""); if (time >= duration) seek(0); setPlaying(value => !value); }}>{playing ? <Pause size={16} /> : <Play size={16} />}</button>
-        <button type="button" aria-label="下一帧" disabled={!duration} onClick={() => { setPlaying(false); seek(time + 1 / project.timeline.fps); }}>▶</button>
+        <button type="button" aria-label="下一帧" disabled={!duration} onClick={() => { setPlaying(false); seek(time + 1 / project.timeline.fps); }}><StepForward size={16} /></button>
         </div><div className="studio-monitor-time"><output aria-label="监看时间码">{timelineTimecode(time)}</output><span>/ {timelineTimecode(duration)}</span></div>
         <input aria-label="监看播放位置" type="range" min="0" max={duration || 0} step={1 / project.timeline.fps} disabled={!duration} value={time} onChange={event => seek(Number(event.target.value))} />
       </div>}
@@ -318,12 +328,12 @@ export function StudioTimeline({ project, hidden = false, editingDisabled = fals
     </div>)}
     <input className="studio-playback-seek" aria-label="播放位置" type="range" min="0" max={duration || 0} step={1 / project.timeline.fps}
       disabled={!duration} value={time} onChange={event => seek(Number(event.target.value))} />
-    <div className="studio-timeline-scroll"><div className="studio-timeline-content" style={{ width: width + 112 }}>
+    <div className="studio-timeline-scroll" role="region" aria-label="时间线轨道" tabIndex={0}><div className="studio-timeline-content" style={{ width: width + 112 }}>
       <div className="studio-time-ruler"><span /><div style={{ width }} onClick={event => seek((event.clientX - event.currentTarget.getBoundingClientRect().left) / zoom)}>
         {Array.from({ length: Math.floor(Math.max(15, duration) / tickStep) + 1 }, (_, index) => <i key={index} style={{ left: index * tickStep * zoom }}>{index * tickStep}s</i>)}
       </div></div>
       {project.timeline.tracks.map(track => <div className={`studio-track${track.locked ? " is-locked" : ""}`} key={track.id}><strong>
-        {onEdit ? <button id={`track-control-${track.id}`} type="button" className="studio-track-control" aria-label={`轨道设置：${track.title}`} aria-expanded={trackId === track.id} onClick={() => { setPlaying(false); setPreviewOpen(false); setInsertOpen(false); setSubtitlesOpen(false); setTrackId(track.id); }}>
+        {onEdit ? <button id={`track-control-${track.id}`} type="button" className="studio-track-control" title={track.title} aria-label={`轨道设置：${track.title}`} aria-expanded={trackId === track.id} onClick={() => { setPlaying(false); setPreviewOpen(false); setInsertOpen(false); setSubtitlesOpen(false); setTrackId(track.id); }}>
           <span>{track.title}</span><small>{track.locked ? "锁定 " : ""}{track.muted ? "M " : ""}{track.solo ? "S " : ""}···</small>
         </button> : track.title}</strong>
         <div className={`studio-track-lane kind-${track.kind}${project.timeline.clips.some(clip => clip.trackId === track.id && clip.dissolveTo) ? " has-dissolve" : ""}`} data-timeline-track={track.id} style={{ width }}>

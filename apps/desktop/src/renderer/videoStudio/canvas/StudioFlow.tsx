@@ -2,7 +2,7 @@ import {portraitFor} from './ScriptCast';
 import {sceneMovie} from '../modeling/sceneMovie';
 import {indexStoryboardFrames,type StoryboardFrames} from './storyboardFrames';
 import { Handle, MarkerType, Position, useStore, type Connection, type Edge, type Node, type NodeProps } from "@xyflow/react";
-import { memo, type CSSProperties } from 'react';
+import { memo, type CSSProperties, type MouseEvent } from 'react';
 import { ChevronDown, Link2, Plus, Trash2, Tag } from "lucide-react";
 import { linkedStoryboardText } from "@jarvis/runtime/videoStudio/browser";
 import type { CapabilityDefinition, CapabilityPort, StudioAsset, StudioNode, VideoProject, createVideoStudioCapabilityRegistry } from "@jarvis/runtime/videoStudio/browser";
@@ -49,6 +49,14 @@ const StudioFlowNodeCard = memo(function StudioFlowNodeCard({ data, selected, is
   const outputPorts = visibleStudioOutputPorts(capability,data.node.capabilityId,Boolean(data.legacyTimelineOutput));
   const media=['image.generate','image.edit','video.generate'].includes(data.node.capabilityId);
   const connectable=isConnectable && !data.chainLocked;
+  function continueFrom(event: MouseEvent<HTMLButtonElement>, port: string) {
+    event.stopPropagation();
+    const button = event.currentTarget;
+    // Keyboard activation has no pointer position. Measure before closing the port list.
+    const rect = event.detail === 0 ? button.getBoundingClientRect() : undefined;
+    button.closest('details')?.removeAttribute('open');
+    data.onContinue(port, rect ? { x: rect.left, y: rect.top } : { x: event.clientX, y: event.clientY });
+  }
   return (
     <article data-media={media||undefined} data-linking={!!connectionOrigin||undefined} style={data.boardWidth ? {'--board-width':data.boardWidth+'px'} as CSSProperties : undefined} aria-label={`${data.title}节点`} className={`studio-flow-node node-kind-${studioNodeKind(data.node.capabilityId)} ${selected ? "selected" : ""} status-${data.node.status}`}>
       {inputs.map((port, index) => {
@@ -83,11 +91,16 @@ const StudioFlowNodeCard = memo(function StudioFlowNodeCard({ data, selected, is
       {media?<div className="mc-card-links nodrag nopan">
         <button type="button" aria-label={'查看输入：'+data.title} title="查看输入连线" onClick={event=>{event.stopPropagation();data.onInput();}}><Plus size={16}/></button>
         <button type="button" aria-label={'接续节点：'+data.title} title="添加下游节点" disabled={data.chainLocked||!data.nextPorts.length}
-          onClick={event=>{event.stopPropagation();data.onContinue(data.nextPorts[0],{x:event.clientX,y:event.clientY});}}><Plus size={16}/></button>
+          onClick={event=>continueFrom(event, data.nextPorts[0])}><Plus size={16}/></button>
       </div>:<footer className="studio-node-actions nodrag nopan">
         <button type="button" className="studio-node-open" onClick={event=>{event.stopPropagation();data.onOpen()}}>{studioNodeAction(data.node)}<ChevronDown size={13}/></button>
       {Boolean(capability?.inputPorts.length) && <button type="button" className="studio-node-input-action nodrag nopan" aria-label={`查看输入：${data.title}`} title="查看输入与参考素材" onClick={event => { event.stopPropagation(); data.onInput(); }}><Link2 size={14} aria-hidden="true"/><span>输入{data.incomingCount ? ` ${data.incomingCount}` : ""}</span></button>}
-        {data.nextPorts.length===1?<button type="button" disabled={data.chainLocked} aria-label={`接续节点：${data.title}`} title="添加并连接下一节点" onClick={event=>{event.stopPropagation();data.onContinue(data.nextPorts[0],{x:event.clientX,y:event.clientY})}}><Plus size={13}/>接续</button>:data.nextPorts.length>1?<details onClick={event=>event.stopPropagation()}><summary aria-label={`接续节点：${data.title}`}>接续 <Plus size={13}/></summary><div>{data.nextPorts.map(port=><button type="button" disabled={data.chainLocked} key={port} onClick={event=>{event.currentTarget.closest('details')?.removeAttribute('open');data.onContinue(port,{x:event.clientX,y:event.clientY})}}>{portLabel(port)}输出</button>)}</div></details>:null}
+        {data.nextPorts.length===1?<button type="button" disabled={data.chainLocked} aria-label={`接续节点：${data.title}`} title="添加并连接下一节点" onClick={event=>continueFrom(event, data.nextPorts[0])}><Plus size={13}/>接续</button>:data.nextPorts.length>1?<details onClick={event=>event.stopPropagation()} onKeyDown={event=>{
+          if (event.key !== 'Escape' || !event.currentTarget.open) return;
+          event.stopPropagation();
+          event.currentTarget.open = false;
+          event.currentTarget.querySelector('summary')?.focus();
+        }}><summary aria-label={`接续节点：${data.title}`}>接续 <Plus size={13}/></summary><div>{data.nextPorts.map(port=><button type="button" disabled={data.chainLocked} key={port} onClick={event=>continueFrom(event, port)}>{portLabel(port)}输出</button>)}</div></details>:null}
       </footer>}
       {connectable && connectionOrigin?.nodeId===data.node.id && <span className="studio-connection-help" role="status">选择高亮端口连接；再点起点可取消点选。</span>}
       {outputPorts.map((port, index) => {
@@ -159,6 +172,7 @@ export function flowNodes(project: VideoProject, registry: ReturnType<typeof cre
     return {
       id: node.id,
       type: "studio",
+      ariaLabel: `${node.title}，${studioNodeCategory(node)}，${statusLabel(node.status)}`,
       position: node.position,
       selected: node.id === actions.selectedId || selected.has(node.id),
       data: {

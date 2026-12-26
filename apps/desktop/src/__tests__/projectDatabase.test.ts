@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { Session } from "node:inspector/promises";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { createClient } from "@libsql/client/sqlite3";
 import { createEmptyVideoProject } from "@jarvis/runtime/videoStudio/browser";
 import { createProjectDatabase } from "../projectDatabase";
@@ -10,9 +12,34 @@ const project = (id = "p", title = "Video") => createEmptyVideoProject({ id, tit
 let directory: string;
 let stores: ReturnType<typeof createProjectDatabase>[];
 beforeEach(async () => { directory = await mkdtemp(path.join(os.tmpdir(), "jarvis-project-db-")); stores = []; });
-afterEach(async () => { for (const store of stores) await store.close(); await rm(directory, { recursive: true, force: true }); });
-function open() { const store = createProjectDatabase(path.join(directory, "projects.sqlite")); stores.push(store); return store; }
+afterEach(async () => {
+  for (const store of stores) await store.close();
+  if (process.platform === "win32") {
+    // libSQL detaches transaction connections; Windows locks their files until finalization.
+    const session = new Session();
+    session.connect();
+    try { await session.post("HeapProfiler.collectGarbage"); }
+    finally { session.disconnect(); }
+  }
+  await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+});
+function open(filename = path.join(directory, "projects.sqlite")) { const store = createProjectDatabase(filename); stores.push(store); return store; }
 describe("local SQLite project library", () => {
+  it("creates a missing data directory with the versioned schema before saving, then reopens the same library", async () => {
+    const filename = path.join(directory, "漫剧 #100%", "data", "projects.sqlite");
+    const db = open(filename);
+    expect(await db.load()).toEqual({ projects: [], warnings: [] });
+    expect((await stat(filename)).isFile()).toBe(true);
+    const inspect = createClient({ url: pathToFileURL(filename).href });
+    try {
+      const tables = (await inspect.execute("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")).rows.map(row => String(row.name));
+      expect(tables).toEqual(expect.arrayContaining(["projects", "project_revisions", "project_meta", "studio_chat_messages"]));
+      expect((await inspect.execute("SELECT value FROM project_meta WHERE key='schema_version'")).rows[0]?.value).toBe("1");
+    } finally { inspect.close(); }
+    const saved = await db.save({ project: project(), expectedVersion: null, makeActive: true });
+    await db.close();
+    expect(await open(filename).load()).toEqual({ activeProjectId: "p", projects: [saved], warnings: [] });
+  });
   it("persists a complete project and reopens it without browser storage", async () => {
     const p = project(); p.graph.viewport = { x: 123, y: 456, zoom: 0.8 };
     p.graph.nodes.push({ id: "image", capabilityId: "image.generate", capabilityVersion: "1", title: "Image", inputs: {}, params: { prompt: "Product" }, position: { x: 0, y: 0 }, approval: "approved", status: "running", jobId: "original-job", outputAssetIds: [] });
@@ -51,6 +78,24 @@ describe("local SQLite project library", () => {
     await expect(second.save({ project: project("p", "Window B"), expectedVersion: 1 })).rejects.toMatchObject({ code: "PROJECT_CONFLICT" });
     expect((await second.get("p"))?.project.title).toBe("Window A");
   });
+  it("migrates a legacy chat table without losing its existing messages", async () => {
+    const filename = path.join(directory, "projects.sqlite");
+    const legacy = createClient({ url: pathToFileURL(filename).href });
+    try {
+      await legacy.execute("CREATE TABLE studio_chat_messages (sequence INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL, id TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, local_command INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, UNIQUE(project_id,id))");
+      await legacy.execute({ sql: "INSERT INTO studio_chat_messages(project_id,id,role,text,local_command,created_at) VALUES(?,?,?,?,?,?)", args: ["legacy", "m1", "user", "旧消息仍在", 0, NOW] });
+      await legacy.execute("PRAGMA user_version=1");
+    } finally { legacy.close(); }
+    const db = open(filename);
+    const page = await db.loadChat({ projectId: "legacy" });
+    expect(page.messages).toEqual([{ id: "m1", role: "user", text: "旧消息仍在", sequence: 1, createdAt: NOW }]);
+    const inspect = createClient({ url: pathToFileURL(filename).href });
+    try {
+      const columns = (await inspect.execute("PRAGMA table_info(studio_chat_messages)")).rows.map(row => String(row.name));
+      expect(columns).toContain("conversation_id");
+      expect((await inspect.execute("SELECT conversation_id FROM studio_chat_messages WHERE id='m1'")).rows[0]?.conversation_id).toBe("");
+    } finally { inspect.close(); }
+  });
   it("migrates legacy snapshots once without overwriting an existing newer database row", async () => {
     const db = open(); await db.load({ projects: [project()], currentProjectId: "p" });
     await db.save({ project: project("p", "Database newer"), expectedVersion: 1 });
@@ -85,7 +130,7 @@ describe("local SQLite project library", () => {
   it("keeps the latest twenty revision snapshots while retaining all projects", async () => {
     const db = open(); let version: number | null = null;
     for (let i = 0; i < 24; i++) version = (await db.save({ project: project("p", `Revision ${i}`), expectedVersion: version })).version;
-    const inspect = createClient({ url: `file:${path.join(directory, "projects.sqlite")}` });
+    const inspect = createClient({ url: pathToFileURL(path.join(directory, "projects.sqlite")).href });
     try { expect(Number((await inspect.execute("SELECT COUNT(*) AS count FROM project_revisions WHERE project_id='p'")).rows[0].count)).toBe(20); }
     finally { inspect.close(); }
   });
@@ -98,10 +143,11 @@ describe("local SQLite project library", () => {
     expect(await db.get("new")).toBeUndefined();
   });
   it("does not overwrite databases from future versions", async () => {
-    const db = open(); await db.save({ project: project(), expectedVersion: null }); await db.close();
-    const inspect = createClient({ url: `file:${path.join(directory, "projects.sqlite")}` }); await inspect.execute("PRAGMA user_version=99"); inspect.close();
-    await expect(open().load()).rejects.toMatchObject({ code: "PROJECT_DATABASE_VERSION" });
-    const verify = createClient({ url: `file:${path.join(directory, "projects.sqlite")}` });
+    const filename = path.join(directory, "projects.sqlite");
+    const db = open(filename); await db.save({ project: project(), expectedVersion: null }); await db.close();
+    const inspect = createClient({ url: pathToFileURL(filename).href }); await inspect.execute("PRAGMA user_version=99"); inspect.close();
+    await expect(open(filename).load()).rejects.toMatchObject({ code: "PROJECT_DATABASE_VERSION" });
+    const verify = createClient({ url: pathToFileURL(filename).href });
     try { expect(Number((await verify.execute("PRAGMA user_version")).rows[0].user_version)).toBe(99); }
     finally { verify.close(); }
   });

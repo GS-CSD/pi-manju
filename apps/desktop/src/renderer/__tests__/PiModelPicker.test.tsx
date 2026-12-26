@@ -26,6 +26,21 @@ describe("conversation model picker", () => {
     expect(within(screen.getByRole("listbox")).getByRole("group", { name: /OpenAI Codex/ })).toBeTruthy();
     expect(props.onChange).not.toHaveBeenCalled();
   });
+  it('distinguishes an entirely hidden catalog from an empty one and restores focus on close', async () => {
+    const {setVisibility,visibilityKey}=await import('../videoStudio/providers/cindy/modelVisibility');
+    const keys=models.map(model=>visibilityKey(model.provider,model.id));
+    setVisibility(keys,false);
+    try {
+      const {props}=setup();
+      expect(screen.getByRole('status')).toHaveTextContent('所有模型均已隐藏');
+      expect(screen.getByText('0 个可用')).toBeVisible();
+      fireEvent.click(screen.getByRole('button',{name:'已隐藏'}));
+      expect(screen.getAllByRole('option')).toHaveLength(4);
+      fireEvent.click(screen.getByRole('button',{name:'关闭对话模型选择'}));
+      expect(screen.getByRole('button',{name:'对话模型'})).toHaveFocus();
+      expect(props.onChange).not.toHaveBeenCalled();
+    } finally { cleanup(); setVisibility(keys,true); }
+  });
   it("searches names, identifiers and provider names, and resets an empty filter", () => {
     setup(); const input = screen.getByRole("combobox");
     fireEvent.change(input, { target: { value: "OPENAI sol" } });

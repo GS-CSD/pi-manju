@@ -8,9 +8,9 @@
   },
   "type": "module",
   "scripts": {
-    "dev": "corepack pnpm --filter @jarvis/desktop dev",
+    "dev": "node apps/desktop/scripts/dev-with-ai.mjs",
     "build": "tsc -p packages/shared/tsconfig.json --noEmit && tsc -p packages/runtime/tsconfig.json --noEmit && corepack pnpm --filter @jarvis/desktop build",
-    "start": "corepack pnpm --filter @jarvis/desktop start",
+    "start": "node apps/desktop/scripts/start-web.mjs",
     "test": "vitest run --config config/vitest.config.ts",
     "test:watch": "vitest --config config/vitest.config.ts",
     "test:blender-gateway": "node tools/verify-blender-gateway.mjs",

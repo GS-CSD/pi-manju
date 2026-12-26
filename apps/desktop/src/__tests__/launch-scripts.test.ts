@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -22,8 +24,10 @@ describe("launch scripts", () => {
     expect(compose).toContain('./.secrets/master.key:/run/secrets/master.key:ro');
     expect(compose).toContain("read_only: true");
     expect(installShell).toContain("openssl rand -hex 32");
+    expect(installShell).toContain("mkdir -p data/home .secrets logs");
     expect(installShell).toContain("data/credentials.encrypted.json");
     expect(installWindows).toContain("RandomNumberGenerator");
+    expect(installWindows).toContain('"data\\home"');
     expect(installWindows).toContain("data\\credentials.encrypted.json");
     for (const script of [installShell, installWindows, stopShell, stopWindows]) {
       expect(script).toContain("docker compose --project-directory");
@@ -33,6 +37,19 @@ describe("launch scripts", () => {
     expect(stopShell + stopWindows).not.toMatch(/rm\s+-rf|Remove-Item/);
     expect(dockerfile).toContain("pnpm --filter @jarvis/desktop build");
     expect(dockerfile).toContain('JARVIS_SECRET_KEY_FILE=/run/secrets/master.key');
+
+    for (const script of [installShell, installWindows]) {
+      expect(script).toContain("/health");
+      expect(script).toContain("ok:true");
+      expect(script).toContain("mode:studio");
+      expect(script).toContain("studioBridge:true");
+      expect(script).toContain("logs --tail=200 pi-manju");
+      expect(script).toContain("宿主 /health 返回 503");
+    }
+    expect(installShell).not.toMatch(/HEALTH_STATUS.*=\s*"200"[\s\S]{0,120}exit 0/);
+    expect(installWindows).toContain('$Payload.ok -eq $true');
+    expect(installWindows).toContain('$Payload.mode -eq "studio"');
+    expect(installWindows).toContain('$Payload.studioBridge -eq $true');
   });
   it("documents the install path and protects existing encrypted credentials from key replacement", () => {
     const readme = readFileSync(path.join(workspaceRoot, "README.md"), "utf8");
@@ -156,6 +173,51 @@ describe("launch scripts", () => {
 
     expect(plannerSource).not.toContain('from "@jarvis/runtime"');
     expect(plannerSource).toContain('from "@jarvis/runtime/scheduler"');
+  });
+
+  it("builds only missing Studio entries and runs a prebuilt deployment without build scripts", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "studio start-"));
+    try {
+      const scripts = path.join(root, "apps/desktop/scripts");
+      const manifest = JSON.parse(readFileSync(path.join(workspaceRoot, "package.json"), "utf8"));
+      expect(manifest.scripts.start).toBe("node apps/desktop/scripts/start-web.mjs");
+      mkdirSync(scripts, { recursive: true });
+      copyFileSync(path.join(workspaceRoot, "apps/desktop/scripts/start-web.mjs"), path.join(scripts, "start-web.mjs"));
+      writeFileSync(path.join(scripts, "log-process.mjs"), "export function captureProcessLogs() {}");
+      const entries = [
+        ["build-renderer.mjs", "renderer/index.html", "ready"],
+        ["build-preview-gateway.mjs", "server/preview-with-ai.mjs", 'console.log("host", process.argv.includes("--strict-port"))']
+      ] as const;
+      for (const [build, entry, content] of entries) {
+        mkdirSync(path.dirname(path.join(scripts, "../dist", entry)), { recursive: true });
+        writeFileSync(path.join(scripts, build), `
+          import { writeFileSync } from "node:fs";
+          writeFileSync(new URL("../dist/${entry}", import.meta.url), ${JSON.stringify(content)}, { flag: "wx" });
+        `);
+      }
+      const start = () => execFileSync(process.execPath, ["apps/desktop/scripts/start-web.mjs", "--strict-port"], { cwd: root, encoding: "utf8" });
+      expect(start()).toContain("host true");
+      for (const [build, entry, content] of entries) {
+        const output = path.join(scripts, "../dist", entry);
+        rmSync(output);
+        expect(start()).toContain("host true");
+        expect(readFileSync(output, "utf8")).toBe(content);
+        rmSync(path.join(scripts, build));
+      }
+      expect(start().trim()).toBe("host true");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("marks frontend development mode while keeping Vite dependency discovery enabled", () => {
+    const dev = readFileSync(path.join(workspaceRoot, "apps/desktop/scripts/dev-with-ai.mjs"), "utf8");
+    expect(dev).not.toContain("noDiscovery");
+    expect(dev).toContain('process.env.NODE_ENV = "development"');
+    expect(dev).toContain("transformIndexHtml");
+    expect(dev).toContain('tag: "meta", attrs: { name: "pi-manju-mode", content: "frontend-dev" }');
+    expect(dev).toContain("无数据库");
+    expect(dev).toContain("corepack pnpm start");
   });
 
   it("starts the web API without Electron", () => {

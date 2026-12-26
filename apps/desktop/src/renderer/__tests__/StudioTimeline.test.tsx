@@ -34,6 +34,17 @@ function monitorHosts() {
 }
 
 describe("timeline preview", () => {
+  it("keeps Escape inside an empty insertion dialog and restores toolbar focus", () => {
+    render(<StudioTimeline project={emptyProject()} onEdit={vi.fn()} />);
+    const insert = screen.getByRole("button", { name: "添加素材到时间线" });
+    fireEvent.click(insert);
+    expect(insert).toHaveAttribute("aria-expanded", "true");
+    const close = screen.getByRole("button", { name: "关闭素材编排" });
+    expect(close).toHaveFocus();
+    fireEvent.keyDown(close, { key: "Escape" });
+    expect(insert).toHaveAttribute("aria-expanded", "false");
+    expect(insert).toHaveFocus();
+  });
   it("opens a large preview and shows subtitles at their timeline position", () => {
     const value = project();
     value.timeline.tracks.push({ id: "captions", kind: "caption", title: "字幕", exclusive: true });
@@ -46,6 +57,7 @@ describe("timeline preview", () => {
     expect(screen.getByLabelText("成片预览画面")).toHaveTextContent("别相信任何人！");
     fireEvent.click(screen.getByRole("button", { name: "关闭大屏预览" }));
     expect(screen.queryByLabelText("成片预览画面")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "大屏预览" })).toHaveFocus();
   });
   it("docks one existing player and inspector and preserves parameter drafts when viewing source", () => {
     const value = project(), { monitor, inspector } = monitorHosts();
@@ -79,7 +91,8 @@ describe("timeline preview", () => {
     fireEvent.click(screen.getByRole("button", { name: "大屏预览" }));
     expect(screen.getByLabelText("成片预览画面").parentElement).toHaveClass("is-screening");
     expect(monitor).not.toContainElement(screen.getByLabelText("成片预览画面"));
-    fireEvent.click(screen.getByRole("button", { name: "关闭大屏预览" }));
+    fireEvent.keyDown(screen.getByRole("button", { name: "关闭大屏预览" }), { key: "Escape" });
+    expect(screen.getByRole("button", { name: "大屏预览" })).toHaveFocus();
     expect(monitor).toContainElement(screen.getByLabelText("成片预览画面"));
     expect(screen.getByLabelText("Studio timeline workspace")).toBe(timeline);
   });

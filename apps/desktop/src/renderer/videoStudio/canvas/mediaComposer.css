@@ -95,16 +95,10 @@
 }
 
 /* Shared canvas visual language. Port handles stay independent of the action buttons. */
-.canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node:not([data-media]) {
-  --card-base:#1a1d20;--card-surface:#131619;--card-line:#34383a;
-  background:var(--card-base);border-color:#363b3f;border-radius:12px;box-shadow:0 6px 18px #0003
-}
-.canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node:not([data-media]).selected {border-color:#e7edf0;box-shadow:0 0 0 1px #dbe2e433}
-.canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node:not([data-media])>header {min-height:43px;padding:6px 11px;gap:8px;grid-template-columns:24px minmax(0,1fr) auto 26px}
-.canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node:not([data-media])>header .studio-node-icon {width:24px;height:24px;background:none;color:#cbd2d8}
+.canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node:not([data-media])>header {min-height:46px;padding:7px 11px;gap:8px;grid-template-columns:28px minmax(0,1fr) auto 28px}
+.canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node:not([data-media])>header .studio-node-icon {width:28px;height:28px}
 .canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node:not([data-media])>header small{display:none}
 .canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node:not([data-media])>.studio-node-actions {padding:7px 10px;border-top:none}
-.canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node>header .studio-node-status.status-draft{display:none}
 .canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node[data-media] {
   background:transparent;border:0;box-shadow:none;display:block;padding:0;min-height:0;overflow:visible;
   --node-accent:#d2d7da;
@@ -118,9 +112,9 @@
 .mc-card-tag,.mc-card-links button{display:grid;place-items:center;cursor:pointer;border:0;color:#f0f2f3;flex:none;padding:0}
 .mc-card-tag{background:none;width:24px;height:24px;margin-left:auto}
 .mc-stage {position:relative;display:grid;place-items:center;width:100%;aspect-ratio:16/9;overflow:hidden;box-sizing:border-box;
-  border:1px solid #454a4e;border-radius:6px;background:#1b1e20;color:#8f9395}
+  border:1px solid var(--hairline);border-radius:var(--studio-control-radius);background:var(--surface);color:var(--secondary)}
 .node-kind-image .mc-stage{aspect-ratio:4/3}
-.selected>.mc-stage{border-color:#f3f5f5}
+.selected>.mc-stage{border-color:var(--mint);box-shadow:0 0 0 1px var(--mint)}
 .mc-stage>:is(video,img){position:absolute;width:100%;height:100%;inset:0;object-fit:contain;display:block}
 .mc-stage small{position:absolute;bottom:7px;left:7px;font-size:11px;line-height:1.4;padding:4px 7px;border-radius:6px;background:#0a0d10d9;color:#d6dfdf}
 .mc-card-links {position:absolute;inset:31px 0 0;display:flex;align-items:center;justify-content:space-between;pointer-events:none}
@@ -202,23 +196,7 @@
   width:106px;background:#34383a;color:#b6bbbd;border-radius:9px
 }
 .canvas-first.is-node-editing .studio-canvas-shell .studio-node-composer:not(.media-composer,.inspector-storyboard) .studio-composer-identity .studio-composer-meta {display:none}
-.canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node:not([data-media]) > .studio-node-actions {position:static}
-.canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node:not([data-media]) > .studio-node-actions > :is(.studio-node-input-action,button:last-child:not(.studio-node-open):not(.studio-node-input-action)){
- position:absolute;z-index:3;top:50%;transform:translateY(-50%);display:grid;place-items:center;
- height:23px;width:23px;min-width:23px;min-height:23px;padding:0;border-radius:50%;font-size:0;
- color:#f0f2f3;background:#383d42;border:1px solid #52585f;gap:0
-}
-.canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node:not([data-media]) > .studio-node-actions > .studio-node-input-action {left:-36px}
-.canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node:not([data-media]) > .studio-node-actions > button:last-child:not(.studio-node-open):not(.studio-node-input-action) {right:-36px}
-.studio-flow-node:not([data-media]) .studio-node-input-action :is(svg,span){display:none}
-.studio-flow-node:not([data-media]) .studio-node-input-action::after{content:'+';font:18px/1 system-ui}
-.studio-flow-node .studio-node-actions > button:not(.studio-node-open):not(:focus-visible){transition:opacity .12s}
-.studio-flow-node:not(:hover,:focus-within,.selected) .studio-node-actions>button:not(.studio-node-open){opacity:0;pointer-events:none}
 .canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node:not([data-media]) .react-flow__handle:not(:hover,:focus-visible,.can-connect,.is-connection-origin) .studio-port-label {opacity:0;visibility:hidden}
-.studio-flow-node:is([data-linking],:has(.react-flow__handle:hover)) .studio-node-actions>button:not(.studio-node-open){visibility:hidden}
-.canvas-first.is-node-editing .studio-canvas-shell .studio-flow-node:not([data-media]) > .studio-node-actions > button.studio-node-open {
-  background:transparent;border:0;color:#bcc4c8;min-height:25px;justify-content:space-between;flex:1;
-}
 .canvas-first .studio-canvas-shell .studio-node-composer:not(.media-composer,.inspector-storyboard) .studio-composer-heading {border-radius:18px 18px 0 0}
 .canvas-first .studio-canvas-shell .studio-node-composer:not(.media-composer) .studio-composer-execution button.studio-composer-run>svg:not(.is-spinning) {display:none}
 .canvas-first .studio-canvas-shell .studio-node-composer:not(.media-composer) .studio-composer-execution button.studio-composer-run>span {font-size:14px;font-weight:600}

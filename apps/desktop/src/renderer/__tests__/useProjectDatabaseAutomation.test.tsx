@@ -19,6 +19,16 @@ function setup() {
   const bridge = { loadProjectLibrary: vi.fn(async () => ({ projects: [record], activeProjectId: 'p', warnings: [] })), getStoredProject: get, saveStoredProject: save, removeStoredProject: async () => {} } as unknown as VideoStudioBridge;
   return { original, get, save, bridge, host(revision: string, version = 2) { record = { project: { ...original, headRevision: revision }, version, savedAt: original.updatedAt }; return record; } };
 }
+it('reports a real host failure but does not retain it after disconnecting', async () => {
+  const { original, bridge } = setup();
+  vi.mocked(bridge.loadProjectLibrary!).mockRejectedValueOnce(new Error('offline'));
+  const hook = renderHook((connected: boolean) => useProjectDatabase(original, connected ? bridge : undefined, vi.fn()), { initialProps: true });
+  await waitFor(() => expect(hook.result.current.status).toBe('error'));
+  expect(hook.result.current.error).toContain('数据库');
+  hook.rerender(false);
+  expect(hook.result.current).toMatchObject({ enabled: false, status: 'ready', error: '' });
+  expect(bridge.loadProjectLibrary).toHaveBeenCalledOnce();
+});
 it('adopts two exact host revisions through the queue and then persists with the accepted CAS token', async () => {
   const api = setup();
   const hook = renderHook(() => {

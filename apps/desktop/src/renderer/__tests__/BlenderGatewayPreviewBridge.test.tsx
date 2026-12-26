@@ -36,6 +36,33 @@ const json = (result: unknown) => new Response(JSON.stringify({ result }), {
   status: 200, headers: { 'Content-Type': 'application/json' },
 });
 
+it.each([
+  ['404', () => new Response('<html/>', { status: 404, headers: { 'Content-Type': 'text/html' } }), /Studio API（404）/],
+  ['non-json', () => new Response('<html/>', { status: 200, headers: { 'Content-Type': 'text/html' } }), /网页而非 Studio API/],
+  ['forbidden host', () => new Response('{}', { status: 403, headers: { 'Content-Type': 'application/json' } }), /Host 不匹配/],
+  ['incomplete', () => new Response('{"other":true}', { status: 200, headers: { 'Content-Type': 'application/json' } }), /不完整的 Studio 数据/],
+] as const)('gives a safe actionable preview bridge message for %s', async (_name, response, expected) => {
+  vi.stubGlobal('fetch', vi.fn(async () => response()));
+  const bridge = createStudioPreviewBridge();
+  await expect(bridge!.loadProjectLibrary!()).rejects.toThrow(expected);
+});
+
+it('does not expose transport or server exception details', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('C:\\private\\db.sqlite secret'); }));
+  const bridge = createStudioPreviewBridge();
+  await expect(bridge!.loadProjectLibrary!()).rejects.toThrow(/无法连接预览服务/);
+  expect(vi.mocked(fetch).mock.results[0]).toBeDefined();
+});
+
+it('gives a safe actionable database-operation message for server errors', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: 'C:\\private\\db.sqlite' }), {
+    status: 500, headers: { 'Content-Type': 'application/json' },
+  })));
+  const bridge = createStudioPreviewBridge();
+  await expect(bridge!.loadProjectLibrary!()).rejects.toThrow(/Studio 数据操作失败/);
+  await expect(bridge!.loadProjectLibrary!()).rejects.not.toThrow(/private|sqlite/i);
+});
+
 // Only the external HTTP boundary is controlled; both the panel and public bridge are real.
 function setup() {
   const project = createEmptyVideoProject({

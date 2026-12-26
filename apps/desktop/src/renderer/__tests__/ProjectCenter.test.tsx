@@ -14,6 +14,89 @@ function setup(overrides: Partial<VideoStudioBridge> = {}, currentProjectId = "o
 }
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 describe("project center UI", () => {
+  it("separates connection loss from an empty library and disables stale actions", async () => {
+    const props = setup();
+    const open = await screen.findByRole("button", { name: "进入工作区" });
+    props.rerender(<ProjectCenter {...props} ready={false} />);
+    expect(open).toBeDisabled();
+    expect(screen.getByRole("region", { name: "项目列表" })).toHaveAttribute("aria-busy", "true");
+    props.rerender(<ProjectCenter {...props} bridge={undefined} error="上次读取失败" />);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "刷新" })).toBeDisabled();
+    expect(screen.getByRole("status")).toHaveTextContent("未连接项目数据库");
+    expect(screen.queryByText("还没有项目")).toBeNull();
+    expect(screen.queryByText("我的视频")).toBeNull();
+    expect(screen.getByRole("button", { name: "新建项目" })).toBeDisabled();
+  });
+
+  it("offers a first project action and restores focus after cancelling the dialog", async () => {
+    const props = setup({ loadProjectCatalog: vi.fn().mockResolvedValue({ projects: [], total: 0, warnings: [] }) });
+    const start = await screen.findByRole("button", { name: "创建第一个项目" });
+    start.focus();
+    fireEvent.click(start);
+    const title = screen.getByLabelText("项目名称");
+    expect(title).toHaveFocus();
+    fireEvent.keyDown(title, { key: "Escape", isComposing: true });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.keyDown(title, { key: "Escape" });
+    expect(start).toHaveFocus();
+    expect(props.onCreate).not.toHaveBeenCalled();
+  });
+
+  it("returns to all projects from a failed search and respects IME composition", async () => {
+    const full = { projects: [projectCard(project, 1)], total: 1, warnings: [] };
+    const catalog = vi.fn().mockResolvedValueOnce(full).mockResolvedValueOnce({ projects: [], total: 0, warnings: [] }).mockResolvedValue(full);
+    setup({ loadProjectCatalog: catalog });
+    await screen.findByText("我的视频");
+    const search = screen.getByRole("searchbox");
+    fireEvent.change(search, { target: { value: "夏天" } });
+    fireEvent.click(screen.getByRole("button", { name: "搜索" }));
+    fireEvent.click(await screen.findByRole("button", { name: "查看全部项目" }));
+    expect(search).toHaveFocus();
+    expect(search).toHaveValue("");
+    await screen.findByText("我的视频");
+    expect(catalog).toHaveBeenLastCalledWith({ query: "", offset: 0, limit: 12 });
+    fireEvent.change(search, { target: { value: "xia" } });
+    fireEvent.keyDown(search, { key: "Escape", isComposing: true });
+    expect(search).toHaveValue("xia");
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(search).toHaveValue("");
+  });
+
+  it("keeps the custom preset editable and rejects blank titles before saving", async () => {
+    const props = setup();
+    await screen.findByText("我的视频");
+    fireEvent.click(screen.getByRole("button", { name: "新建项目" }));
+    const title = screen.getByLabelText("项目名称");
+    const preset = screen.getByLabelText("画幅预设");
+    const width = screen.getByLabelText("画幅宽度");
+    fireEvent.change(preset, { target: { value: "custom" } });
+    expect(preset).toHaveValue("custom");
+    fireEvent.change(width, { target: { value: "" } });
+    expect(width).toHaveValue(null);
+    fireEvent.change(width, { target: { value: "1440" } });
+    fireEvent.change(title, { target: { value: "   " } });
+    const save = screen.getByRole("button", { name: "创建并进入" });
+    fireEvent.click(save);
+    expect(props.onCreate).not.toHaveBeenCalled();
+    expect(title).toHaveAccessibleDescription(/不能只输入空格/);
+    expect(title).toHaveFocus();
+    fireEvent.change(title, { target: { value: "  夏天  " } });
+    fireEvent.click(save);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(props.onCreate).toHaveBeenCalledWith(expect.objectContaining({ title: "夏天", width: 1440, height: 1080 }));
+  });
+
+  it("clears stale open errors on a successful retry without repeating the open", async () => {
+    const props = setup({ getStoredProject: vi.fn().mockResolvedValue(undefined) });
+    fireEvent.click(await screen.findByRole("button", { name: "进入工作区" }));
+    fireEvent.click(await screen.findByRole("button", { name: "重试读取" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "进入工作区" })).toBeEnabled());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(props.bridge.getStoredProject).toHaveBeenCalledOnce();
+    expect(props.bridge.loadProjectCatalog).toHaveBeenCalledTimes(2);
+  });
+
   it("announces parent deletion notices and removes them when cleared", async () => {
     const props = setup(); await screen.findByRole("heading", { name: "我的视频" });
     props.rerender(<ProjectCenter {...props} notice="删除成功；共享文件已保留。" />);

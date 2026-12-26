@@ -7,7 +7,7 @@ try {
   docker info | Out-Null
   if ($LASTEXITCODE -ne 0) { throw "Docker Desktop is not running. Start it and retry." }
 
-  New-Item -ItemType Directory -Force -Path "data", ".secrets", "logs" | Out-Null
+  New-Item -ItemType Directory -Force -Path "data", "data\home", ".secrets", "logs" | Out-Null
   $KeyPath = Join-Path $Root ".secrets\master.key"
   if (-not (Test-Path $KeyPath) -or (Get-Item $KeyPath).Length -eq 0) {
     if (Test-Path (Join-Path $Root "data\credentials.encrypted.json")) {
@@ -29,8 +29,49 @@ try {
   }
   docker compose --project-directory "$Root" -f "$Root/config/docker/compose.yaml" up --build -d
   if ($LASTEXITCODE -ne 0) { throw "Docker Compose failed to start pi-漫剧." }
-  Write-Host "pi-漫剧 is starting at http://127.0.0.1:$env:HOST_PORT/"
-  Write-Host "Check startup with: docker compose --project-directory . -f config/docker/compose.yaml ps"
+
+  $HealthUrl = "http://127.0.0.1:$env:HOST_PORT/health"
+  $LastStatus = 0
+  $LastMessage = $null
+  $Healthy = $false
+  for ($Attempt = 1; $Attempt -le 30; $Attempt++) {
+    try {
+      $Response = Invoke-WebRequest -Uri $HealthUrl -UseBasicParsing -TimeoutSec 5
+      $LastStatus = [int]$Response.StatusCode
+      $Payload = $Response.Content | ConvertFrom-Json
+      if ($LastStatus -eq 200 -and $Payload.ok -eq $true -and $Payload.mode -eq "studio" -and $Payload.studioBridge -eq $true) {
+        $Healthy = $true
+        break
+      }
+    } catch {
+      $LastStatus = 0
+      $Response = $_.Exception.Response
+      if ($null -ne $Response) {
+        try { $LastStatus = [int]$Response.StatusCode } catch {}
+        if ($LastStatus -eq 503) {
+          try {
+            $Stream = $Response.GetResponseStream()
+            if ($null -ne $Stream) {
+              $Reader = New-Object IO.StreamReader($Stream)
+              try {
+                $Body = $Reader.ReadToEnd() | ConvertFrom-Json
+                if ($Body.message -is [string] -and $Body.message.Trim().Length -gt 0) { $LastMessage = $Body.message.Trim() }
+              } finally { $Reader.Dispose() }
+            }
+          } catch {}
+        }
+      }
+    }
+    Start-Sleep -Seconds 2
+  }
+  if (-not $Healthy) {
+    [Console]::Error.WriteLine("Studio startup verification failed: $HealthUrl did not return ok:true, mode:studio, studioBridge:true.")
+    if ($LastStatus -eq 503 -and $LastMessage) { [Console]::Error.WriteLine("宿主 /health 返回 503：$LastMessage") }
+    [Console]::Error.WriteLine("Inspect container state with: docker compose --project-directory `"$Root`" -f `"$Root/config/docker/compose.yaml`" ps")
+    [Console]::Error.WriteLine("Inspect startup logs with: docker compose --project-directory `"$Root`" -f `"$Root/config/docker/compose.yaml`" logs --tail=200 pi-manju")
+    throw "pi-漫剧 failed Studio health verification."
+  }
+  Write-Host "pi-漫剧 is ready at http://127.0.0.1:$env:HOST_PORT/"
 } finally {
   Pop-Location
 }

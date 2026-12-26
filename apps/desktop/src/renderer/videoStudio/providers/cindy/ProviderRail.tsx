@@ -1,7 +1,7 @@
 import {useState,type ReactNode} from 'react';
 import {legacyOrder,legacyOrderKey,type LayoutController} from './useProviderLayout';
 
-export function ProviderRail({items,filtered,layout}:{layout?:LayoutController;filtered?:boolean;items:Array<{id:string;row:ReactNode}>}){
+export function ProviderRail({items,filtered,clearFilter,layout}:{layout?:LayoutController;filtered?:boolean;clearFilter():void;items:Array<{id:string;row:ReactNode}>}){
   const [fallback,setOrder]=useState(legacyOrder);
   const order=layout?.data.order ?? fallback;
   const locked=filtered || (!!layout && layout.status!=='ready');
@@ -26,9 +26,12 @@ export function ProviderRail({items,filtered,layout}:{layout?:LayoutController;f
     {layout?.status==='error' && <div className="cy-layout-error" role="alert">
       供应商显示设置未同步。<button type="button" onClick={layout.reload}>重新读取</button>
     </div>}
-    <div className="cy-sort-caption"><p className="cy-sort-label">{layout?.status==='saving'?'保存中…':layout?.status==='loading'?'读取中…':filtered ? `找到 ${items.length} 个供应商` : '拖动排序'}</p>
+    <div className="cy-sort-caption"><p className="cy-sort-label" aria-live="polite">{layout?.status==='saving'?'保存中…':layout?.status==='loading'?'读取中…':filtered ? `找到 ${items.length} 个供应商` : items.length>1 ? '拖动排序' : '我的供应商'}</p>
       {!filtered && items.length>1 && <button type="button" disabled={locked} aria-pressed={sorting} onClick={()=>setSorting(!sorting)}>{sorting?'完成':'排序'}</button>}
     </div>
+    {!items.length && <div className="cy-no-match">
+      {filtered ? <button type="button" className="cy-button" onClick={clearFilter}>清除供应商筛选</button> : '尚未接入供应商。请选择官方渠道，或添加自己的连接。'}
+    </div>}
     {sorted.map(({id,row},i)=><div className="cy-sortable" key={id} draggable={!locked} title="拖动排序，或按 Alt + 上下方向键"
       onDragStart={e=>{setDrag(id);e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',id);}}
       onDragOver={e=>{if(drag)e.preventDefault();}}

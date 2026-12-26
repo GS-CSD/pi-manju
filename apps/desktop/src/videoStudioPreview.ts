@@ -56,7 +56,7 @@ function gatewayConfig() {
   return { endpoint, gatewayId, hostId, dshSessionId, agentId, sessionId, instanceId };
 }
 
-export function createPreviewStudioBridge(directory: string, onWorkflowChanged?: (event: CanvasWorkflowEvent) => void): VideoStudioBridge {
+export function createPreviewStudioBridge(directory: string, onWorkflowChanged?: (event: CanvasWorkflowEvent) => void, initializedProjects?: ReturnType<typeof createProjectDatabase>): VideoStudioBridge {
   // Containers use an explicit external master key; Windows continues to use DPAPI.
   const secretKeyFile = process.env.JARVIS_SECRET_KEY_FILE?.trim() || path.join(directory, "secret.key");
   if (process.platform !== "win32" && !process.env.JARVIS_SECRET_KEY_FILE) ensureFileSecretKey(secretKeyFile);
@@ -71,7 +71,7 @@ export function createPreviewStudioBridge(directory: string, onWorkflowChanged?:
   const mediaStorage = createMediaStorageService({ directory: path.join(directory, 'media-storage'), publicBaseUrl: process.env.JARVIS_PUBLIC_MEDIA_BASE_URL });
   const blenderScene = createBlenderSceneRenderService(path.join(directory, "outputs"));
   const sceneReviews = createSceneReviewEvidenceStore(path.join(directory, 'scene-reviews'));
-  const projects = createProjectDatabase(path.join(directory, "projects.sqlite"));
+  const projects = initializedProjects ?? createProjectDatabase(path.join(directory, "projects.sqlite"));
   const desktopRoot = process.env.JARVIS_DESKTOP_ROOT ?? path.dirname(directory);
   const testThree=createThreeSmokeTest(desktopRoot);
   const motionRenders=createMotionRenderService({testThree,directory:path.join(directory,'outputs'),script:path.join(process.env.JARVIS_DESKTOP_ROOT??path.dirname(directory),'scripts/motion-render-worker.mjs'),getProject:id=>projects.get(id),saveProject:input=>projects.save(input)});

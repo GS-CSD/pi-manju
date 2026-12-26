@@ -56,6 +56,10 @@ export function NodeModelPicker({ node, models, providers, disabled, onBind, onC
   const active = Math.max(0, items.findIndex(item => item.value === highlight));
   const label = current?.model.displayName ?? binding?.modelId ?? `选择${category}模型`;
   const state = binding && (!provider || !current ? '不可用' : !current.cap.verified ? '待确认' : '');
+  const hasHidden = available.some(({model}) => hidden.has(visibilityKey(model.connectionId, model.remoteId)));
+  function show() {
+    setQuery(''); setHighlight(selected); setShowHidden(false); setOpen(true);
+  }
   function close() {
     setOpen(false);
     trigger.current?.focus();
@@ -112,27 +116,37 @@ export function NodeModelPicker({ node, models, providers, disabled, onBind, onC
     <button type="button" ref={trigger} className="node-model-trigger" disabled={disabled}
       aria-label="选择节点模型" title={provider ? `${provider.name} · ${label}` : label}
       aria-expanded={open} aria-haspopup="dialog" aria-controls={open ? id : undefined}
-      onClick={() => { setQuery(''); setHighlight(selected); setShowHidden(false);setOpen(!open); }}>
+      onClick={() => open ? close() : show()} onKeyDown={event => {
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') { event.preventDefault(); show(); }
+      }}>
       <Cpu size={16}/><span>{label}</span>{state && <small>{state}</small>}<ChevronUp size={14}/>
     </button>
-    {open && createPortal(<section className="node-model-menu" role="dialog" aria-label="节点模型配置" id={id} ref={popup}
+    {open && createPortal(<section className="studio-model-popover node-model-menu" role="dialog" aria-label="节点模型配置" id={id} ref={popup}
       onKeyDown={event => {
+        event.stopPropagation();
         if (event.nativeEvent.isComposing) return;
-        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); }
-        if (event.target !== search.current || !items.length) return;
+        if (event.key === 'Escape') { event.preventDefault(); close(); }
+        if (event.target !== search.current) return;
+        if (event.key === 'Enter') { event.preventDefault(); if (items.length) choose(items[active]); }
+        if (!items.length) return;
+        if (event.key === 'Home' || event.key === 'End') {
+          event.preventDefault();
+          setHighlight(items[event.key === 'Home' ? 0 : items.length - 1].value);
+        }
         if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
           event.preventDefault();
           setHighlight(items[(active + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].value);
         }
-        if (event.key === 'Enter') { event.preventDefault(); choose(items[active]); }
       }}>
       <header><strong>{category}模型</strong><span>选择后保存，不会自动运行</span>
         <button type="button" aria-label="关闭模型选择" onClick={close}><X size={16}/></button>
       </header>
-      <label><Search size={16}/><input ref={search} placeholder="搜索模型或供应商" aria-label="搜索节点模型"
+      <div className="node-model-search"><Search size={16}/><input ref={search} placeholder="搜索模型或供应商" aria-label="搜索节点模型"
         role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls={id+'-list'}
         aria-activedescendant={items.length ? `${id}-${active}` : undefined}
-        value={query} onChange={event => { setQuery(event.target.value); setHighlight(''); }}/></label>
+        value={query} onChange={event => { setQuery(event.target.value); setHighlight(''); }}/>
+        {query && <button type="button" aria-label="清空节点模型搜索" onClick={()=>{setQuery('');setHighlight(selected);search.current?.focus();}}><X size={14}/></button>}
+      </div>
       <div className="node-model-scroll">
         <div role="listbox" id={id+'-list'} aria-label="节点模型">
           {groups.map(({provider,items: group}) => <div key={provider.id} role="group" aria-label={provider.name}>
@@ -145,7 +159,7 @@ export function NodeModelPicker({ node, models, providers, disabled, onBind, onC
             </button>)}
           </div>)}
         </div>
-        {!items.length && <p>{term ? '没有匹配的模型，请调整搜索条件。' : `暂无${category}模型，请先配置对应接口。`}</p>}
+        {!items.length && <p role="status">{term ? '没有匹配的模型，请调整搜索条件。' : hasHidden && !showHidden ? `所有${category}模型均已隐藏，点击「已隐藏」查看。` : `暂无${category}模型，请先配置对应接口。`}</p>}
         {node.capabilityId==='image.generate' && !providers.some(p=>p.manifestId==='studio-codex-image') &&
           (!term || 'codex image chatgpt'.includes(term)) && <button type="button" onClick={()=>{close();onConfigure('chatgpt-subscription');}}>
             <Plus size={14}/>连接 Codex Image<small>ChatGPT 订阅</small>
@@ -156,7 +170,7 @@ export function NodeModelPicker({ node, models, providers, disabled, onBind, onC
             onClick={() => { close(); onConfigure(template.id); }}><Plus size={14}/>{template.label}{connections.length > 0 && <small>完善配置</small>}</button>)}
         </section>}
       </div>
-      <footer>{available.some(({model})=>hidden.has(visibilityKey(model.connectionId,model.remoteId))) && <button type="button" aria-pressed={showHidden} onClick={()=>{setShowHidden(!showHidden);search.current?.focus();}}>{showHidden?'收起隐藏':'已隐藏'}</button>}
+      <footer>{hasHidden && <button type="button" aria-pressed={showHidden} onClick={()=>{setShowHidden(!showHidden);search.current?.focus();}}>{showHidden?'收起隐藏':'已隐藏'}</button>}
         <button type="button" onClick={() => { close(); onConfigure(); }}><Settings2 size={15}/>管理模型与凭证</button>
         {binding && <button type="button" onClick={() => choose()}>解除绑定</button>}
       </footer>

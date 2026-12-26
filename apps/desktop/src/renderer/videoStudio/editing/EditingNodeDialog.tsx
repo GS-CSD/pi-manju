@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Film, Download, Link2, ListVideo, Sparkles } from "lucide-react";
+import { AudioLines, Film, Download, Image, Link2, ListVideo, Sparkles } from "lucide-react";
 import { readShotContinuity, shotContinuityForAsset, validateShotContinuity, type ProjectOperation, type StudioNode, type VideoProject } from "@jarvis/runtime/videoStudio/browser";
 import { StudioNodeDialog } from "../StudioNodeDialog";
 import type {StudioNodeAgentAction} from '../canvas/StudioNodeAgentPanel';
@@ -65,7 +65,7 @@ export function EditingNodeDialog({ autoExport, project, node, disabled, initial
   },[autoExport,project,locked,canExport]);
   return <StudioNodeDialog label="节点剪辑工作台" closeLabel="关闭剪辑页面" className="studio-editing-dialog filmcraft-editor" closeDisabled={exporting}
     onClose={onClose}>
-    <header className="editing-node-heading"><div><strong><Film size={20} />{node.title || "剪辑"}</strong><span>{inputs.length} 个输入节点 · {project.timeline.clips.length} 个片段 · {timelineDuration(project).toFixed(2)} 秒</span></div>
+    <header className="editing-node-heading"><div><strong><Film size={20} /><span title={node.title}>{node.title || "剪辑"}</span></strong><span>{inputs.length} 个输入节点 · {project.timeline.clips.length} 个片段 · {timelineDuration(project).toFixed(2)} 秒</span></div>
       <div>{agentAction && <button type="button" disabled={exporting||Boolean(batchRequest)||agentAction.disabled} aria-label={agentAction.ariaLabel??agentAction.label} title={agentAction.description} onClick={agentAction.onClick}><Sparkles size={16} aria-hidden="true"/></button>}<button type="button" disabled={locked || !extraConnections.length} onClick={() => onConnect(extraConnections)}><Link2 size={15} />汇入全部产物节点</button>
         <button type="button" disabled={locked || !pending.length} onClick={() => {
           setTab("program"); setBatchRequest({ id: crypto.randomUUID(), projectId: project.id, nodeId: node.id, assetIds: pending.map(asset => asset.id) });
@@ -79,17 +79,31 @@ export function EditingNodeDialog({ autoExport, project, node, disabled, initial
     {status && <p className="editing-node-notice" role="status">{status}</p>}{error && <p className="editing-node-notice" role="alert">{error}</p>}
     {evidencePanel && <details className="editing-node-notice"><summary>成片抽帧与复核记录</summary>{evidencePanel}</details>}
     <div className="editing-node-layout" style={{ "--editing-timeline-height": `${timelineHeight}px` } as CSSProperties}>
-      <aside className="editing-node-inputs" aria-label="剪辑输入素材"><header><strong>已连接素材</strong><small>{available.length} 个就绪</small></header>
+      <aside className="editing-node-inputs" aria-label="剪辑输入素材" onKeyDown={event => {
+        if (!(event.target instanceof HTMLButtonElement) || !["ArrowUp", "ArrowDown", "Home", "End"].includes(event.key)) return;
+        const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button[aria-pressed]:enabled"));
+        const index = items.indexOf(event.target);
+        if (index < 0) return;
+        event.preventDefault();
+        const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : index + (event.key === "ArrowDown" ? 1 : -1);
+        items[next]?.focus();
+      }}><header><strong>已连接素材</strong><small>{available.length} 个就绪</small></header>
         {!inputs.length && <div className="editing-input-empty"><Film size={24}/><strong>暂无素材</strong><p>连接图片、视频或音频节点，即可开始剪辑。</p></div>}
         {exported && <section>
           <strong>已导出成片</strong>
           <button type="button" aria-pressed={tab==='source' && sourceId===exported.id}
             onClick={()=>{setSourceId(exported.id);setTab('source');}}>预览成片 MP4</button>
         </section>}
-        {inputs.map((input, index) => <section key={`${input.node.id}:${index}`}><strong>{String(index + 1).padStart(2, "0")} · {input.node.title}</strong>
+        {inputs.map((input, index) => <section key={`${input.node.id}:${index}`}><strong title={input.node.title}>{String(index + 1).padStart(2, "0")} · {input.node.title}</strong>
           {!input.assets.length && <small>{input.node.status === "failed" ? "上游生成失败" : input.node.status === "cancelled" ? "上游已取消" : input.node.status === "stale" ? "上游已修改，等待新结果" : "等待可用生成结果"}</small>}
-          {input.assets.map(asset => { const shot = shotContinuityForAsset(project, asset.id); return <button type="button" key={asset.id} aria-label={`预览素材：${asset.name}`} aria-pressed={sourceId === asset.id && tab === "source"}
-            onClick={() => { setSourceId(asset.id); setTab("source"); }}><span>{shot ? `镜头 ${shot.sequence} · ` : ""}{asset.name}</span><small>{asset.kind === "video" ? "视频" : asset.kind === "audio" ? input.node.capabilityId === "audio.music" ? "音乐" : input.node.capabilityId === "audio.tts" ? "配音" : "音频" : "图片"} · {shot ? (shot.relation === "continuation" ? "接续上一镜 · " : "连续性已登记 · ") : ""}{project.timeline.clips.some(clip => clip.assetId === asset.id) ? "已编排" : "待编排"}</small></button>; })}
+          {input.assets.map(asset => {
+            const shot = shotContinuityForAsset(project, asset.id);
+            const Icon = asset.kind === "video" ? Film : asset.kind === "audio" ? AudioLines : Image;
+            return <button type="button" className="editing-input-asset" key={asset.id} title={asset.name} aria-label={`预览素材：${asset.name}`} aria-pressed={sourceId === asset.id && tab === "source"}
+              onClick={() => { setSourceId(asset.id); setTab("source"); }}>
+              <Icon size={16} aria-hidden="true" /><span>{shot ? `镜头 ${shot.sequence} · ` : ""}{asset.name}</span><small>{asset.kind === "video" ? "视频" : asset.kind === "audio" ? input.node.capabilityId === "audio.music" ? "音乐" : input.node.capabilityId === "audio.tts" ? "配音" : "音频" : "图片"} · {shot ? (shot.relation === "continuation" ? "接续上一镜 · " : "连续性已登记 · ") : ""}{project.timeline.clips.some(clip => clip.assetId === asset.id) ? "已编排" : "待编排"}</small>
+            </button>;
+          })}
         </section>)}
       </aside>
       <section className="studio-editing-stage" aria-label="剪辑监看工作区"><header className="studio-monitor-tabs"><div role="tablist" aria-label="监看视图" onKeyDown={event => {

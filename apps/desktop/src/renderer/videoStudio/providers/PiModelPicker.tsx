@@ -40,6 +40,8 @@ export function PiModelPicker({ deepSeekConnection,models, value, onChange, onOp
   }, [models,hidden,showHidden,deepSeekConnection]);
   const providerName = (key: string) => byProvider.get(key)?.name ?? defaultProviderName(key);
   const providers = [...byProvider.keys()];
+  const visibleCount = [...byProvider.values()].reduce((count, group) => count + group.models.length, 0);
+  const allHidden = catalog.size > 0 && visibleCount === 0;
   const current = catalog.get(value);
   const filter = byProvider.has(provider) ? provider : '';
   const {groups, ordered, positions} = useMemo(() => {
@@ -121,7 +123,11 @@ export function PiModelPicker({ deepSeekConnection,models, value, onChange, onOp
         event.stopPropagation();
         if (!event.nativeEvent.isComposing && event.key === "Escape") { event.preventDefault(); close(true); }
       }}>
-      <header className="studio-model-popover-header"><div><Cpu size={15} /><strong>对话模型</strong></div><span aria-live="polite">{query || filter ? `${ordered.length} / ${catalog.size} 个模型` : `${catalog.size} 个可用`}</span></header>
+      <header className="studio-model-popover-header">
+        <div><Cpu size={15} /><strong>对话模型</strong></div>
+        <span aria-live="polite">{query || filter ? `${ordered.length} / ${visibleCount} 个模型` : `${visibleCount} 个可用`}</span>
+        <button type="button" aria-label="关闭对话模型选择" onClick={()=>close(true)}><X size={16}/></button>
+      </header>
       <div className="studio-model-search"><Search size={15} aria-hidden="true" />
         <input ref={search} role="combobox" aria-label="搜索对话模型" aria-autocomplete="list" aria-expanded="true"
           aria-controls={`${id}-list`} aria-activedescendant={activeId} placeholder="搜索模型或服务商…" value={query}
@@ -138,8 +144,8 @@ export function PiModelPicker({ deepSeekConnection,models, value, onChange, onOp
       </div>
       <div className="studio-model-provider-filters" role="group" aria-label="按服务商筛选">
         {["", ...providers].map(key => <button type="button" key={key} aria-pressed={filter === key}
-          onClick={() => { setProvider(key); setActiveKey(""); }}>
-          {key ? providerName(key) : "全部"}<span>{key ? byProvider.get(key)?.models.length : catalog.size}</span>
+          onClick={() => { setProvider(key); setActiveKey(""); search.current?.focus(); }}>
+          {key ? providerName(key) : "全部"}<span>{key ? byProvider.get(key)?.models.length : visibleCount}</span>
         </button>)}
       </div>
       <div className="studio-pi-model-list" role="listbox" id={`${id}-list`} aria-label="可用对话模型">
@@ -164,11 +170,12 @@ export function PiModelPicker({ deepSeekConnection,models, value, onChange, onOp
             </button>;
           })}
         </div>)}
-        {!ordered.length && <div className="studio-pi-model-empty" role="status"><Search size={22} /><strong>{catalog.size ? "没有找到匹配模型" : "暂无可用模型"}</strong>
-          <span>{catalog.size ? "试试其他关键词或服务商" : "请检查模型连接后刷新状态"}</span>
-          {catalog.size > 0 && <button type="button" onClick={() => { setQuery(""); setProvider(""); search.current?.focus(); }}>重置筛选</button>}
-        </div>}
       </div>
+      {!ordered.length && <div className="studio-pi-model-empty" role="status"><Search size={22} />
+          <strong>{allHidden ? "所有模型均已隐藏" : catalog.size ? "没有找到匹配模型" : "暂无可用模型"}</strong>
+          <span>{allHidden ? "点击「已隐藏」临时查看模型" : catalog.size ? "试试其他关键词或服务商" : "请检查模型连接后刷新状态"}</span>
+          {visibleCount > 0 && <button type="button" onClick={() => { setQuery(""); setProvider(""); search.current?.focus(); }}>重置筛选</button>}
+      </div>}
       <footer className="studio-model-popover-footer">
         {models.some(m=>hidden.has(visibilityKey(m.provider==='deepseek' && deepSeekConnection ? deepSeekConnection : m.provider.replace(/^studio-api-/,''),m.id))) && <button type="button" aria-pressed={showHidden} onClick={()=>{setProvider('');setShowHidden(!showHidden);search.current?.focus();}}>{showHidden?'收起隐藏':'已隐藏'}</button>}{onManage?<button type="button" onClick={()=>{close();onManage();}}>管理模型供应商</button>:<span>仅切换后续对话使用的模型</span>}<span><kbd>↑</kbd><kbd>↓</kbd>选择 <kbd>↵</kbd>确认</span></footer>
     </div>, document.body)}

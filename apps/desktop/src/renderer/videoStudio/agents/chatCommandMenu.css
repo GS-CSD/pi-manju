@@ -1,14 +1,24 @@
 .studio-chat-panel .studio-chat-commands {
-  flex:none; max-height:min(210px,28vh); overflow:auto; margin:6px 12px 0; padding:4px;
-  border:1px solid #39474d; border-radius:10px; background:#1a2429; overscroll-behavior:contain;
+  flex:0 1 auto; min-height:68px; max-height:min(230px,30dvh); overflow:auto; margin:6px var(--studio-gap) 0; padding:4px;
+  border:1px solid var(--hairline); border-radius:var(--studio-panel-radius); background:var(--surface); overscroll-behavior:contain;
 }
 .studio-chat-panel .studio-chat-commands button {
   display:flex; width:100%; gap:10px; padding:8px; align-items:center;
-  color:#cadbdc; text-align:left; border:0; background:none; border-radius:6px; font-size:12px;
+  scroll-margin-block:42px 4px; min-height:var(--studio-control-height);
+  color:var(--ink); text-align:left; border:0; background:none; border-radius:var(--studio-control-radius); font-size:12px;
 }
 .studio-chat-panel .studio-chat-commands span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.studio-chat-panel .studio-chat-commands code { color:#9bd9c7; }
-.studio-chat-panel .studio-chat-commands button:is(:hover,:focus-visible,[aria-current=true]) { background:#293e3c; }
+.studio-chat-panel .studio-chat-commands code { color:var(--mint); min-width:2ch; }
+.studio-chat-panel .studio-chat-commands button:is(:enabled:hover,:focus-visible,[aria-current=true]) { background:var(--raised); }
+.studio-chat-panel .studio-chat-commands button[aria-current=true] svg { color:var(--mint); margin-left:auto; flex:none; }
+.studio-chat-panel .studio-chat-search {
+  position:sticky; top:-4px; display:flex; align-items:center; padding:2px 4px 2px 8px; gap:8px;
+  color:var(--secondary); background:var(--surface); border-bottom:1px solid var(--hairline);
+}
+.studio-chat-panel .studio-chat-search:focus-within { border-color:var(--mint); }
+.studio-chat-panel .studio-chat-search input { flex:1; min-width:0; font:inherit; color:var(--ink); background:none; border:none; outline:none; }
+.studio-chat-panel .studio-chat-search button { width:var(--studio-control-height); justify-content:center; }
+.studio-chat-panel .studio-chat-commands p { margin:var(--studio-gap); color:var(--secondary); font-size:12px; }
 .studio-chat-panel .studio-chat-commands button:disabled { opacity:.6; }
 .studio-chat-panel .studio-chat-header strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:block; }
 .studio-chat-panel .studio-chat-header div div { min-width:0; }

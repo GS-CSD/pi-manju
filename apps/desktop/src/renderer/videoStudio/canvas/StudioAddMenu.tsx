@@ -32,14 +32,31 @@ export function StudioAddMenu({ onAdd, onClose, onUpload, onLibrary, onHistory, 
   return (
     <div className="studio-add-backdrop" onClick={onClose}>
       <section aria-label="添加节点" aria-modal="true" role="dialog" className="studio-add-menu" style={anchor ? { ...anchor, maxHeight: `calc(100dvh - ${anchor.bottom + 20}px)` } : undefined} onClick={event => event.stopPropagation()} onKeyDown={event => {
-        if (event.key === "Escape") { event.stopPropagation(); onClose(); }
+        if (event.nativeEvent.isComposing) return;
+        if (event.key === "Escape") { event.stopPropagation(); onClose(); return; }
+        const dialog = event.currentTarget;
+        if (event.key === "Tab") {
+          const controls = dialog.querySelectorAll<HTMLElement>('button:enabled, input:enabled');
+          const first = controls[0], last = controls[controls.length - 1];
+          if (event.target === (event.shiftKey ? first : last)) {
+            event.preventDefault();
+            (event.shiftKey ? last : first).focus();
+          }
+        }
+        if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+        const choices = Array.from(dialog.querySelectorAll<HTMLElement>('.studio-add-search input, .studio-add-options button'));
+        const index = choices.indexOf(event.target as HTMLElement);
+        if (index < 0 || choices.length < 2) return;
+        event.preventDefault();
+        event.stopPropagation();
+        choices[(index + (event.key === "ArrowDown" ? 1 : -1) + choices.length) % choices.length].focus();
       }}>
         <header><strong>{source?"接续节点":"添加节点"}</strong><button aria-label="关闭添加节点" onClick={onClose} type="button"><X size={17} /></button></header>
         {source&&<div className="studio-add-source"><strong title={source.title}>{source.title}</strong><span>{source.port}输出 → 下一步</span></div>}
         {compatibleIds ? <p className="studio-add-note">选择下一步，自动连接兼容端口；不会执行模型。</p> : null}
         <label className="studio-add-search"><Search size={16} /><input autoFocus aria-label="搜索节点" placeholder="搜索节点能力" value={query} onChange={event => setQuery(event.target.value)} /></label>
         <div className="studio-add-options">{options.map(({id, title, detail, icon: Icon}) => <button key={id} onClick={() => onAdd(id, title)} type="button"><Icon size={19} /><span><strong>{title}</strong><small>{detail}</small></span></button>)}
-          {!options.length ? <p>没有匹配的节点</p> : null}
+          {!options.length ? <p role="status">没有匹配的节点</p> : null}
         </div>
         {!query.trim() && !compatibleIds ? <><p className="studio-add-note">逐帧拉片：尚未接入视频解析能力</p><footer><span>添加资源</span><button onClick={onLibrary} type="button"><FolderOpen size={18} /> 素材库</button><button onClick={onUpload} type="button"><Upload size={18} /> 上传</button><button onClick={onHistory} type="button"><History size={18} /> 从本项目生成历史选择</button></footer></> : null}
       </section>
