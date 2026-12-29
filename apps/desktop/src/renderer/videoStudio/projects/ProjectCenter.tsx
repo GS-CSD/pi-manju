@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { StudioConnectionError } from "../previewBridge";
 import { ProjectInfoDialog } from "./ProjectInfoDialog";
-import { ArrowLeft, ArrowUpRight, Archive, FolderOpen, LayoutGrid, List, Pencil, Plus, RefreshCw, Search, X, Trash } from "lucide-react";
+import { ProjectLibraryCard } from "./ProjectLibraryCard";
+import { ArrowLeft, FolderOpen, LayoutGrid, List, Plus, RefreshCw, Search, X, PanelsTopLeft, Monitor, Smartphone, Square, HardDrive } from "lucide-react";
 import type { VideoStudioBridge } from "../../../videoStudioBridge";
 import type { StoredStudioProject } from "../../../projectDatabase";
 import { projectCard, type ProjectCard, type ProjectCatalog, type ProjectInfo } from "../../../studioProjectInfo";
 import { isFrontendDev } from "../previewBridge";
 import "./projectCenter.css";
 
-type Props = { bridge?: VideoStudioBridge; ready: boolean; currentProjectId: string; error?: string; notice?: string; onRetry(): void; onExit?(): void; onOpen(record: StoredStudioProject): Promise<void>; onCreate(info: ProjectInfo): Promise<void>; onEdit(record: StoredStudioProject, info: ProjectInfo): Promise<void>; onArchive(card: ProjectCard): Promise<void>; onDelete?(card: ProjectCard): Promise<void> };
+type Props = { initialCreationBrief?: string; initialContinueId?: string; onEntryHandled?(): void; bridge?: VideoStudioBridge; ready: boolean; currentProjectId: string; error?: string; notice?: string; onRetry(): void; onExit?(): void; onOpen(record: StoredStudioProject): Promise<void>; onCreate(info: ProjectInfo): Promise<void>; onEdit(record: StoredStudioProject, info: ProjectInfo): Promise<void>; onArchive(card: ProjectCard): Promise<void>; onDelete?(card: ProjectCard): Promise<void> };
 function deletionMessage(cause: unknown): string {
   const message = cause instanceof Error ? cause.message : "";
   const safeMessages = [
@@ -21,7 +22,7 @@ function deletionMessage(cause: unknown): string {
   if (safeMessages.includes(message) || /^项目仍有 \d+ 条未结束或结果未知的任务，暂时无法删除。请先处理任务记录。$/.test(message)) return message;
   return "删除未完成，未自动重试。请取消后刷新核对项目状态；如有运行中的任务，请先停止后再操作。";
 }
-export function ProjectCenter({ bridge, ready, currentProjectId, error: externalError, notice, onRetry, onExit, onOpen, onCreate, onEdit, onArchive, onDelete }: Props) {
+export function ProjectCenter({ initialCreationBrief, initialContinueId, onEntryHandled, bridge, ready, currentProjectId, error: externalError, notice, onRetry, onExit, onOpen, onCreate, onEdit, onArchive, onDelete }: Props) {
   const [layout, setLayout] = useState<'grid'|'list'>(() => {
     try { return localStorage.getItem('jarvis.studio.libraryLayout') === 'list' ? 'list' : 'grid'; }
     catch { return 'grid'; }
@@ -33,7 +34,7 @@ export function ProjectCenter({ bridge, ready, currentProjectId, error: external
   const [catalog, setCatalog] = useState<ProjectCatalog>();
   const [query, setQuery] = useState(""), [search, setSearch] = useState(""), [offset, setOffset] = useState(0), [refresh, setRefresh] = useState(0);
   const [loading, setLoading] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState(""), [catalogError, setCatalogError] = useState(""), [compatibility, setCompatibility] = useState(false);
-  const [form, setForm] = useState<{ record?: StoredStudioProject }>(), [archive, setArchive] = useState<ProjectCard>();
+  const [form, setForm] = useState<{ record?: StoredStudioProject; brief?: string; size?: [number, number] }>(), [archive, setArchive] = useState<ProjectCard>();
   const searchInput = useRef<HTMLInputElement>(null);
   const connected = Boolean(bridge?.loadProjectLibrary);
   const available = connected && ready;
@@ -48,12 +49,13 @@ export function ProjectCenter({ bridge, ready, currentProjectId, error: external
     onRetry();
     setRefresh(value => value + 1);
   }
-  function startProject() {
+  function startProject(size?: [number, number], brief?: string) {
     returnFocus.current = document.activeElement as HTMLElement | null;
-    setForm({});
+    setForm({ size, brief });
     setError("");
   }
   const [deleting, setDeleting] = useState<ProjectCard[]>();
+  const [managing, setManaging] = useState(false);
   const [selectedIds,setSelectedIds] = useState<string[]>([]);
   const [deleteResults,setDeleteResults] = useState<Array<{id:string;title:string;error?:string}>>();
   const [deleteProgress,setDeleteProgress] = useState("");
@@ -116,6 +118,26 @@ export function ProjectCenter({ bridge, ready, currentProjectId, error: external
     catch (cause) { if (alive.current) setError(cause instanceof Error ? cause.message : "操作失败，未自动覆盖原项目。请刷新后核对。"); }
     finally { operation.current = false; if (alive.current) setBusy(false); }
   }
+  function enterProject(id: string) {
+    return perform(async () => {
+      const record = await bridge?.getStoredProject?.(id);
+      if (!record) throw new Error("项目已归档或不存在。");
+      if (alive.current) await onOpen(record);
+    });
+  }
+  const consumed = useRef(false);
+  useEffect(() => {
+    if (consumed.current || !available || !catalog || loading || busy || externalError) return;
+    if (initialCreationBrief === undefined && !initialContinueId) return;
+    consumed.current = true;
+    onEntryHandled?.();
+    if (initialCreationBrief !== undefined) startProject(undefined, initialCreationBrief);
+    else if (initialContinueId) {
+      const card = catalog.projects.find(item => item.id === initialContinueId);
+      if (!card || card.status === '删除待完成') setError('该项目已不在最近作品中，请刷新后重新选择。');
+      else void enterProject(initialContinueId);
+    }
+  }, [available, catalog, loading, busy, externalError, initialCreationBrief, initialContinueId, onEntryHandled]);
   async function confirmDelete() {
     if (!deleting?.length || !onDelete || !ready || loading || busy) return;
     const targets = [...deleting];
@@ -135,7 +157,7 @@ export function ProjectCenter({ bridge, ready, currentProjectId, error: external
         }
       }
       if (alive.current) {
-        setDeleteProgress(""); setDeleting(undefined); setSelectedIds([]);
+        setDeleteProgress(""); setDeleting(undefined); setSelectedIds([]); setManaging(false);
         if (targets.length > 1) setDeleteResults(results);
         setOffset(0); setRefresh(value => value + 1);
       }
@@ -159,8 +181,29 @@ export function ProjectCenter({ bridge, ready, currentProjectId, error: external
   const actionsDisabled = !available || busy || loading;
   const selectedCards = rows.filter(card=>selectedIds.includes(card.id));
   const pageError = !connected || form || archive || deleting ? "" : error || externalError || catalogError;
+  const featured = layout === 'grid' && !search && catalog?.total === 1;
   return <main className="studio-project-center" data-layout={layout} aria-label="项目中心">
-    <header className="project-center-header"><div>{onExit ? <button type="button" aria-label="返回启动器" disabled={busy} onClick={onExit}><ArrowLeft size={18} /></button> : null}<div className="library-title"><span className="studio-wordmark" aria-hidden="true">pi<em>/</em></span><h1>项目中心</h1></div></div><button type="button" className="project-center-primary" disabled={!available || busy} onClick={startProject}><Plus size={17} />新建项目</button></header>
+    <nav className="project-rail" aria-label="工作室导航">
+      <span className="project-logo">pi<em>/</em></span>
+      {onExit && <button type="button" aria-label="返回启动器" title="返回创作首页" disabled={busy} onClick={onExit}><PanelsTopLeft size={18} />创作</button>}
+      <span aria-current="page"><FolderOpen size={18}/>项目</span>
+      <small><HardDrive size={15}/>{connected ? '本地工作室' : '项目库未连接'}</small>
+    </nav>
+    <div className="library-workspace">
+    <header className="project-center-header">
+      <div>{onExit && <button type="button" className="library-back" aria-label="返回创作首页" disabled={busy} onClick={onExit}><ArrowLeft size={17}/></button>}<h1>项目中心</h1></div>
+      <button type="button" className="project-center-primary" disabled={!available || busy} onClick={() => startProject()}><Plus size={17} />新建项目</button>
+    </header>
+    {available && !search && !managing && offset === 0 && <section className="project-starters" aria-label="按画幅开始创作">
+      {([
+        [Monitor, '横屏影片', '16:9', 1920, 1080],
+        [Smartphone, '竖屏短片', '9:16', 720, 1280],
+        [Square, '方形视频', '1:1', 1080, 1080]
+      ] as const).map(([Icon, label, ratio, width, height]) => <button key={ratio} type="button" disabled={busy}
+        onClick={() => startProject([width, height])} aria-label={`新建${label}`}>
+        <Icon size={20} aria-hidden="true"/><span>{label}<small>{ratio} <span>{width} × {height}</span></small></span><Plus size={16} aria-hidden="true"/>
+      </button>)}
+    </section>}
     <div className="project-center-controls">
       <div className="library-section-title"><h2>我的作品</h2><span aria-live="polite">{connected && catalog && !reading ? `${search ? "找到 " : ""}${catalog.total} 个项目` : "本地项目"}</span></div>
       <form role="search" aria-label="搜索项目" onSubmit={event => { event.preventDefault(); setOffset(0); setSearch(query.trim()); }}>
@@ -180,8 +223,11 @@ export function ProjectCenter({ bridge, ready, currentProjectId, error: external
         <button type="button" title="卡片视图" aria-label="卡片视图" aria-pressed={layout==='grid'} onClick={()=>selectLayout('grid')}><LayoutGrid size={16}/></button>
         <button type="button" title="列表视图" aria-label="列表视图" aria-pressed={layout==='list'} onClick={()=>selectLayout('list')}><List size={17}/></button>
       </div>
-      <button type="button" aria-label="刷新" title="刷新" disabled={!connected || loading || busy} onClick={retryRead}><RefreshCw size={15} /></button></div>
-    {onDelete && rows.length > 0 && <div className="project-center-selection">
+      <button type="button" aria-label="刷新" title="刷新" disabled={!connected || loading || busy} onClick={retryRead}><RefreshCw size={15} /></button>
+      {onDelete && rows.length > 0 && <button type="button" className="library-manage" disabled={actionsDisabled} aria-pressed={managing}
+        onClick={() => { setManaging(!managing); setSelectedIds([]); }}>{managing ? "完成" : "管理"}</button>}
+    </div>
+    {managing && onDelete && rows.length > 0 && <div className="project-center-selection">
       <label><input type="checkbox" aria-label="全选当前页" disabled={!ready || busy || loading}
         checked={selectedCards.length === rows.length}
         ref={element=>{if(element)element.indeterminate=selectedCards.length>0 && selectedCards.length<rows.length;}}
@@ -207,23 +253,30 @@ export function ProjectCenter({ bridge, ready, currentProjectId, error: external
     {connected && compatibility ? <p className="project-center-warning">兼容模式：当前后台仅提供最近20个项目，封面编辑暂不可用。安全重启为新版后台后可启用完整目录分页与封面编辑。</p> : null}
     {connected && catalog?.warnings.map((warning, index) => <p className="project-center-warning" key={index}>{warning}</p>)}
     {available && catalog && !loading && !error && !externalError && !catalogError && rows.length === 0 && <section className="project-center-empty">
-      {search ? <Search size={32} aria-hidden="true" /> : <FolderOpen size={36} aria-hidden="true" />}
+      {search ? <Search size={32} aria-hidden="true" /> : <span className="library-slate" aria-hidden="true" />}
       <h2>{search ? "没有匹配的项目" : "还没有项目"}</h2>
       <p>{search ? `未找到与「${search}」匹配的项目，试试其他关键词。` : "创建一个独立项目，开始搭建你的画布与时间线。"}</p>
       {search ? <button type="button" disabled={busy} onClick={clearSearch}>查看全部项目</button> :
-        <button type="button" className="project-center-primary" disabled={busy} onClick={startProject}><Plus size={16} />创建第一个项目</button>}
+        <button type="button" className="project-center-primary" disabled={busy} onClick={() => startProject()}><Plus size={16} />创建第一个项目</button>}
     </section>}
-    <section className="project-center-grid" aria-label="项目列表" aria-busy={reading || busy}>{rows.map((card,index) => <article className={`project-center-card${card.id === currentProjectId ? " is-current" : ""}${selectedIds.includes(card.id) ? " is-selected" : ""}`} key={card.id} data-project-id={card.id}>
-      <div className="project-center-card-body">
-        <div className="project-card-meta"><i aria-hidden="true">{String(offset+index+1).padStart(2,'0')}</i><span className="project-card-status" data-status={card.status}>{card.status}</span>{card.id === currentProjectId && <b>当前项目</b>}{onDelete && <label className="project-center-card-select"><input type="checkbox" aria-label={`选择项目：${card.title}`} disabled={!ready || busy || loading} checked={selectedIds.includes(card.id)} onChange={event=>setSelectedIds(ids=>event.target.checked?[...ids,card.id]:ids.filter(id=>id!==card.id))}/>选择</label>}</div>
-        <h3 title={card.title}>{card.title}</h3><p>{card.prompt === "等待用户定义视频需求" ? "尚未填写创作简介" : card.prompt}</p><div className="project-center-facts"><span>{card.width} × {card.height} · {card.fps} FPS</span><span>{card.nodes} 节点 · {card.assets} 素材 · {card.clips} 片段</span></div><small><time dateTime={card.updatedAt} title={new Date(card.updatedAt).toLocaleString()}>更新于 {new Date(card.updatedAt).toLocaleString("zh-CN", {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"})}</time></small><footer><button type="button" className="project-center-primary" disabled={actionsDisabled || card.status === "删除待完成"} onClick={() => void perform(async () => { const record = await bridge!.getStoredProject!(card.id); if (!record) throw new Error("项目已归档或不存在。"); await onOpen(record); })}>进入工作区<ArrowUpRight size={15} /></button><button type="button" aria-label={`编辑项目：${card.title}`} disabled={actionsDisabled || card.status === "删除待完成"} onClick={() => void edit(card)}><Pencil size={14} />编辑</button><button type="button" aria-label={`归档项目：${card.title}`} title={card.id === currentProjectId || card.id === catalog?.activeProjectId ? "请先进入其他项目，再归档此项目" : "归档项目，保留素材和历史"} disabled={actionsDisabled || card.status === "删除待完成" || card.id === currentProjectId || card.id === catalog?.activeProjectId} onClick={() => { returnFocus.current = document.activeElement as HTMLElement | null; setArchive(card); setError(""); }}><Archive size={14} />归档</button><button type="button" className="project-center-danger" aria-label={`删除项目：${card.title}`} disabled={!onDelete || busy || loading || !ready} onClick={() => { returnFocus.current = document.activeElement as HTMLElement | null; setDeleting([card]); setError(""); }}><Trash size={14} />删除</button></footer></div>
-    </article>)}</section>
+    <section className="project-center-grid" aria-label="项目列表" aria-busy={reading || busy}>
+      {rows.map(card => <ProjectLibraryCard key={card.id} card={card} featured={featured}
+        current={card.id === currentProjectId} active={card.id === catalog?.activeProjectId}
+        disabled={actionsDisabled} selected={selectedIds.includes(card.id)}
+        onSelect={managing && onDelete ? checked => setSelectedIds(ids => checked ? [...ids, card.id] : ids.filter(id => id !== card.id)) : undefined}
+        onOpen={() => void enterProject(card.id)}
+        onEdit={() => void edit(card)}
+        onArchive={() => { returnFocus.current = document.activeElement as HTMLElement | null; setArchive(card); setError(""); }}
+        onDelete={onDelete ? () => { returnFocus.current = document.activeElement as HTMLElement | null; setDeleting([card]); setError(""); } : undefined}
+      />)}
+    </section>
     {connected && catalog && catalog.total > 12 ? <nav className="project-center-pagination" aria-label="项目目录分页">
       <button type="button" disabled={actionsDisabled || offset === 0} onClick={() => setOffset(value => Math.max(0, value - 12))}>上一页</button>
       <span aria-live="polite">第 {page} / {Math.ceil(catalog.total / 12)} 页</span>
       <button type="button" disabled={actionsDisabled || offset + 12 >= catalog.total} onClick={() => setOffset(value => value + 12)}>下一页</button>
     </nav> : null}
-    {form && <ProjectInfoDialog record={form.record} compatibility={compatibility} busy={busy} error={error}
+    </div>
+    {form && <ProjectInfoDialog record={form.record} initialSize={form.size} initialBrief={form.brief} compatibility={compatibility} busy={busy} error={error}
       onCancel={() => { setForm(undefined); setError(""); }} onSave={submit} />}
     {archive ? <div className="project-center-overlay"><section role="dialog" aria-modal="true" aria-label="确认归档项目"><h2>归档「{archive.title}」？</h2><p>从项目列表隐藏，保留数据库记录、素材文件、聊天和节点历史。不会取消或重新运行任务。</p>{error ? <p role="alert">{error}</p> : null}<footer><button type="button" disabled={busy} onClick={() => { setArchive(undefined); setError(""); }}>取消</button><button type="button" disabled={busy} onClick={() => void perform(async () => { await onArchive(archive); if (alive.current) { setArchive(undefined); setOffset(0); setRefresh(value => value + 1); } })}>确认归档</button></footer></section></div> : null}
     {deleting ? <div className="project-center-overlay"><section role="dialog" aria-modal="true" aria-label="确认删除项目" aria-describedby="project-delete-warning">

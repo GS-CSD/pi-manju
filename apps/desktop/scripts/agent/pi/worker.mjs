@@ -117,7 +117,7 @@ try {
   } else {
     if (!model) throw Error('PI_MODEL_UNAVAILABLE');
     // Pi may silently replace attachments with a text placeholder on text-only routes.
-    if(input.storyboardAnalysis && input.imageDataUrls?.length && !model.input?.includes('image'))
+    if((input.storyboardAnalysis||input.scopedTask) && input.imageDataUrls?.length && !model.input?.includes('image'))
       throw Error('PI_MODEL_UNAVAILABLE');
     const { Type } = await import(pathToFileURL(createRequire(input.sdkPath).resolve('typebox')).href);
     const project = input.project;

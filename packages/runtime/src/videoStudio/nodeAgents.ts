@@ -1,3 +1,7 @@
+import {assertResolvedVideoImages,assertReviewedResolvedImages} from './imageReferenceSafety';
+import {assertExplicitImageAnchors} from './explicitImageAnchors';
+import {hasExplicitFirstFrame} from './frameLinks';
+import {assertVisualLocks} from './visualLocks';
 import {continuousInput} from './motionWorkflow';
 import {shotStart,resolvedShotStart} from './shotContinuationFrame';
 import {previousShotImage} from './storyboardModeling';
@@ -12,9 +16,8 @@ const registry = createVideoStudioCapabilityRegistry();
 export type CanvasAgentSpec = { id: string; inputs: Record<string, JsonValue[]>; outputs: Record<string, JsonValue[]> };
 export type CanvasAgentGraph = { targetId: string; nodes: CanvasAgentSpec[]; edges: StudioEdge[] };
 
-export function hasExplicitFirstFrame(node: StudioNode): boolean {
-  return node.capabilityId === 'video.generate' && node.params.image_mode !== 'reference_image' && node.params.firstFrameAssetId !== undefined;
-}
+export {hasExplicitFirstFrame} from './frameLinks';
+
 function selectedFirstFrame(project: VideoProject, node: StudioNode, nodes: ReadonlyMap<string, StudioNode>): JsonValue[] | undefined {
   if (!hasExplicitFirstFrame(node)) return undefined;
   const id = node.params.firstFrameAssetId;
@@ -30,8 +33,44 @@ function selectedFirstFrame(project: VideoProject, node: StudioNode, nodes: Read
   return [assetValue(project, id)];
 }
 
+function unavailableAsset(project:VideoProject,nodes:ReadonlyMap<string,StudioNode>,id:string){
+  const origin=project.assetIndex[id]?.provenance;
+  const source=origin?.source==='generated'&&origin.nodeId?nodes.get(origin.nodeId):undefined;
+  if(!source||!['image.generate','image.edit','video.generate'].includes(source.capabilityId))return false;
+  if(!['succeeded','cached'].includes(source.status))return true;
+  if(source.outputAssetIds.includes(id))return false;
+  // A separately prepared reference can belong to the same current remote
+  // result. Node identity alone never establishes that a variant is current.
+  return !origin?.providerTaskId||!origin.revisionId||!source.outputAssetIds.some(output=>{
+    const current=project.assetIndex[output]?.provenance;
+    return current?.nodeId===source.id&&current.revisionId===origin.revisionId&&
+      current.providerConnectionId===origin.providerConnectionId&&current.providerTaskId===origin.providerTaskId;
+  });
+}
+
+export function assertBoundInputsCurrent(project:VideoProject,node:StudioNode,nodes:ReadonlyMap<string,StudioNode>){
+  assertExplicitImageAnchors(project,node,nodes);
+  if(node.status==='blocked'||node.status==='stale'){
+    const capability=registry.get(node.capabilityId,node.capabilityVersion);
+    for(const port of capability?.inputPorts??[]){
+      if(!port.required||node.inputs[port.id]?.length)continue;
+      if(port.id==='prompt'&&node.capabilityId==='image.generate'&&typeof node.params.prompt==='string'&&node.params.prompt.trim())continue;
+      if(project.graph.edges.some(e=>e.targetNodeId===node.id&&(e.targetPortId===port.id||
+        (node.capabilityId==='storyboard.plan'&&port.id==='brief'&&e.targetPortId==='shots'))))continue;
+      throw Error('请先重新连接必需输入 '+port.id+'。');
+    }
+  }
+  for(const [port,bindings] of Object.entries(node.inputs)){
+    if(port==='image'&&hasExplicitFirstFrame(node))continue;
+    if(bindings.some(binding=>binding.kind==='asset'&&unavailableAsset(project,nodes,binding.assetId)))
+      throw Error('引用的上游结果已变化，请重新选择素材。');
+  }
+}
+
 function directInputsFor(project: VideoProject, node: StudioNode, nodes: ReadonlyMap<string, StudioNode>): Record<string, JsonValue[]> {
-  const inputs = Object.fromEntries(Object.entries(node.inputs).map(([port, bindings]) => [port, bindings.map(binding => binding.kind === 'literal' ? structuredClone(binding.value) : assetValue(project, binding.assetId))]));
+  assertExplicitImageAnchors(project,node,nodes);
+  const inputs = Object.fromEntries(Object.entries(node.inputs).map(([port, bindings]) => [port, bindings.filter(binding=>binding.kind!=='asset'||!unavailableAsset(project,nodes,binding.assetId))
+    .map(binding => binding.kind === 'literal' ? structuredClone(binding.value) : assetValue(project, binding.assetId))]));
   const frame = selectedFirstFrame(project, node, nodes);
   if (frame !== undefined) inputs.image = frame;
   return inputs;
@@ -59,6 +98,8 @@ export function resolveCanvasAgentInputs(project: VideoProject, nodeId: string):
   const nodes = new Map(project.graph.nodes.map(item => [item.id, item]));
   const node = nodes.get(nodeId);
   if (!node) throw new Error(`Agent ${nodeId} was not found.`);
+  assertVisualLocks(project,node);
+  assertBoundInputsCurrent(project,node,nodes);
   const timed = readTimedShot(node);
   const local = timed && assertTimedShotCurrent(project, node);
   if(node.capabilityId==='video.generate' && node.params.storyboardInput && !timed)throw Error('请先按视频模型切分分镜表，不能直接发送整表。');
@@ -72,6 +113,7 @@ export function resolveCanvasAgentInputs(project: VideoProject, nodeId: string):
       return assetValue(project,asset.id);
     });
     inputs.prompt=[{kind:'text',text:prompt}];
+    assertReviewedResolvedImages(node,inputs);
     return inputs;
   }
   const start=shotStart(project,node);
@@ -115,6 +157,8 @@ export function resolveCanvasAgentInputs(project: VideoProject, nodeId: string):
     const refs=inputs.reference??[];
     inputs.reference=[assetValue(project,previous.id),...refs.filter(v=>!v||typeof v!=='object'||Array.isArray(v)||v.id!==previous.id)];
   }
+  assertResolvedVideoImages(node,inputs);
+  assertReviewedResolvedImages(node,inputs);
   return inputs;
 }
 

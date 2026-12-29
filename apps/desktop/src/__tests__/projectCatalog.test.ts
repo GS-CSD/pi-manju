@@ -1,6 +1,7 @@
 // @vitest-environment node
+import { removeTestDatabase } from "./removeTestDatabase";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import os from "node:os"; import path from "node:path";
 import { createEmptyVideoProject } from "@jarvis/runtime/videoStudio/browser";
 import { createProjectDatabase } from "../projectDatabase";
@@ -8,7 +9,7 @@ import { applyProjectInfo, readProjectInfo } from "../studioProjectInfo";
 let root: string, db: ReturnType<typeof createProjectDatabase>;
 const project = (id: string) => createEmptyVideoProject({ id, title: id, prompt: "original brief", createdAt: "2026-09-15T00:00:00Z", initialRevisionId: "r1" });
 beforeEach(async () => { root = await mkdtemp(path.join(os.tmpdir(), "jarvis-catalog-")); db = createProjectDatabase(path.join(root, "projects.sqlite")); });
-afterEach(async () => { await db.close(); await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { await db.close(); await removeTestDatabase(root); });
 describe("project center database catalog", () => {
   it("paginates all projects beyond recent20, excludes archives, and treats search wildcards literally", async () => {
     for (let i = 0; i < 26; i++) await db.save({ project: project(`p${String(i).padStart(2, "0")}`), expectedVersion: null });

@@ -1,7 +1,7 @@
 import { markBrowserProjectDeleted } from "./projectDeletionMarker";
 import { deleteLocalProjectAssets } from "../localAssetStore";
 import { CURRENT_PROJECT_RECOVERY_KEY, HISTORY_KEY, HISTORY_RECOVERY_KEY, LEGACY_HISTORY_KEY, PREVIOUS_PROJECT_KEY, PROJECT_STORAGE_KEY } from "./projectHistory";
-import { DATABASE_PENDING_KEY } from "./useProjectDatabase";
+import { DATABASE_PENDING_KEY,projectPrefix } from "./pendingDrafts";
 
 /** Call synchronously before host prepare; unresolved jobs are never discarded. */
 export function assertNoLocalProjectTasks(projectId: string): void {
@@ -50,6 +50,13 @@ export async function deleteProjectBrowserData(projectId: string): Promise<void>
         if (retained.length !== value.length) changes.set(key, JSON.stringify(retained));
       } else if (matches(value, key)) changes.set(key, null);
     } else if (matches(value, key)) changes.set(key, null);
+  }
+  for(let i=0;i<localStorage.length;i++){
+    const key=localStorage.key(i);
+    if(!key?.startsWith(projectPrefix(projectId)))continue;
+    try{if(!matches(JSON.parse(localStorage.getItem(key)!).project,key))failed(key);}
+    catch{failed(key);}
+    changes.set(key,null);
   }
   const qualityKey = "jarvis.videoStudio.shotQuality.v1";
   const qualityRaw = localStorage.getItem(qualityKey);

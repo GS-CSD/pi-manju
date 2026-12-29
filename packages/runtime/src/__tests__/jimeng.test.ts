@@ -77,10 +77,14 @@ it('ignores mismatched query results and preserves the original ID without repla
     .mockResolvedValueOnce(Response.json({code:10000,data:{task_id:'original'}}))
     .mockResolvedValueOnce(Response.json({code:10000,data:{status:'done',task_id:'other',video_url:'https://example.org/other.mp4'}}))
     .mockResolvedValueOnce(Response.json({code:10000,data:{status:'done',video_url:'https://example.org/ok.mp4'}}));
-  const runner=createVideoStudioJobRunner({fetchImpl,resolveSecret:async()=>'private',saveJob:async()=>{},signRequest:async input=>input.headers});
+  let clock = '2026-09-08T00:00:00.000Z';
+  const runner=createVideoStudioJobRunner({fetchImpl,now:()=>clock,resolveSecret:async()=>'private',saveJob:async()=>{},signRequest:async input=>input.headers});
   const created=await runner.submit(f.project,f.node,f.provider);
   const wrong=await runner.poll(created,f.provider);
   expect(wrong).toMatchObject({status:'retrying',remoteTaskId:'original',outputs:[]});
+  expect(await runner.poll(wrong,f.provider)).toEqual(wrong);
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+  clock=wrong.nextPollAt!;
   expect(await runner.poll(wrong,f.provider)).toMatchObject({status:'succeeded',outputs:[{uri:'https://example.org/ok.mp4'}]});
   expect(fetchImpl.mock.calls.slice(1).every(([,opts])=>JSON.parse(String(opts?.body)).task_id==='original')).toBe(true);
 });

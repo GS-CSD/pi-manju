@@ -1,0 +1,14 @@
+.scene-assembly { min-width: 0; padding-bottom: 9px; border-bottom: 1px solid #383838; }
+.scene-assembly > summary { cursor: pointer; color: #d7e5f8; }
+.scene-assembly > fieldset { display: grid; min-width: 0; margin: 10px 0 0; padding: 0; border: none; gap: 9px; }
+.scene-assembly-type, .scene-assembly-size, .scene-assembly-preview { display: grid; align-items: center; gap: 7px; }
+.scene-assembly-type { grid-template-columns: minmax(0, 1fr) 54px; }
+.scene-assembly-size { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+.scene-assembly label { min-width: 0; gap: 3px; }
+.scene-assembly input { padding: 3px 5px; }
+.scene-assembly-preview { grid-template-columns: 28% minmax(0, 1fr); background: #151515; border-radius: 5px; padding: 8px; font-variant-numeric: tabular-nums; }
+.scene-assembly-preview svg { width: 100%; height: 54px; }
+.scene-assembly-preview small { margin-top: 3px; color: #aaa; }
+.scene-assembly-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.scene-assembly-actions button { flex: 1 1 auto; }
+.scene-assembly-actions button:first-child { background: #303e50; border-color: #607995; }

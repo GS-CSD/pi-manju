@@ -497,11 +497,25 @@ describe("AI Video Studio", () => {
     expect(screen.getByLabelText("Studio asset workspace")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "关闭素材库" }));
     expect(screen.getByLabelText("Studio asset workspace")).not.toBeVisible();
+    const workflow = within(screen.getByRole("group", { name: "工作流操作" }));
+    expect(workflow.getByRole("button", { name: "运行流程" })).toBeDisabled();
+    expect(workflow.getByLabelText("Dynamic production flow")).toBeInTheDocument();
+    const zoom = within(screen.getByRole("group", { name: "缩放工具" }));
+    expect(zoom.getByRole("combobox", { name: "画布缩放" })).toBeInTheDocument();
+    for (const name of ["缩小画布", "放大画布", "适应画布"]) {
+      expect(zoom.getByRole("button", { name })).toBeEnabled();
+    }
+    const dock = screen.getByRole("navigation", { name: "画布工具栏" });
+    expect(within(dock).getByRole("button", { name: "添加节点" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "收起 Agent" }));
     expect(screen.getByLabelText("Studio chat workspace")).not.toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "打开 Agent" }));
     expect(screen.getByLabelText("Studio chat workspace")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "移动画布" }));
+    fireEvent.click(screen.getByRole("button", { name: "关闭聊天面板" }));
+    const reopen = screen.getByRole("button", { name: "打开 Agent", expanded: false });
+    expect(reopen).toHaveFocus();
+    fireEvent.click(reopen);
+    fireEvent.click(within(dock).getByRole("button", { name: "移动画布" }));
     expect(screen.getByTestId("react-flow")).toHaveAttribute("data-pan-mode", "true");
     expect(screen.getByTestId("react-flow")).toHaveAttribute("data-selection", "false");
     fireEvent.keyDown(window, { key: "v" });
@@ -558,6 +572,37 @@ describe("AI Video Studio", () => {
     expect((screen.getByLabelText("Studio prompt") as HTMLTextAreaElement).value).toContain(`agentId=${agentId}`);
     expect(askAi).not.toHaveBeenCalled();
     expect(agentPanel).toHaveTextContent("输入未就绪时禁止提交");
+  });
+
+  it('creates and undoes a batch of library first frames without submitting generation or deleting assets', () => {
+    const key = 'jarvis.videoStudio.project.v1';
+    const createdAt = '2026-09-10T00:00:00Z';
+    const project = createEmptyVideoProject({ id: 'frames', title: '首帧', prompt: '场景', initialRevisionId: 'r', createdAt });
+    for (const id of ['lake', 'boat']) project.assetIndex[id] = {
+      id, name: id, kind: 'image', uri: `/api/jarvis/studio-image/frames/shots/${id}.jpg`, createdAt,
+      provenance: { source: 'upload', parentAssetIds: [] }
+    };
+    localStorage.setItem(key, JSON.stringify(project));
+    const askAi = vi.fn();
+    render(<VideoStudio askAi={askAi} />);
+    const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+    click('项目素材库'); click(/从项目图片创建视频草稿/); click('选择 lake');
+    fireEvent.keyDown(screen.getByLabelText('镜头 1 运镜提示词'), { key: 'Escape' });
+    expect(screen.queryByTestId('studio-flow-node')).toBeNull();
+    click(/从项目图片创建视频草稿/); click('选择 boat'); click('选择 lake'); click('环绕');
+    click('创建 2 个草稿'); click('切换镜头');
+    expect((screen.getByLabelText('节点内容') as HTMLTextAreaElement).value).toContain('绕主体');
+    click('保存项目');
+    const saved = JSON.parse(localStorage.getItem(key)!);
+    expect(saved.graph.nodes.map((n: StudioNode) => n.params.firstFrameAssetId)).toEqual(['boat', 'lake']);
+    fireEvent.keyDown(screen.getByLabelText('节点内容'), { key: 'z', ctrlKey: true });
+    expect(screen.getAllByTestId('studio-flow-node')).toHaveLength(2);
+    fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
+    click('保存项目');
+    const restored = JSON.parse(localStorage.getItem(key)!);
+    expect(restored.graph.nodes).toHaveLength(0);
+    expect(Object.keys(restored.assetIndex)).toEqual(['lake', 'boat']);
+    expect(askAi).not.toHaveBeenCalled();
   });
 
   it("shows an honest empty generation history and closes the node menu with Escape", () => {
@@ -653,7 +698,13 @@ describe("AI Video Studio", () => {
     expect(screen.getByLabelText("角色卡")).toHaveTextContent("等待生成");
     expect(screen.getByLabelText("场景背景卡")).toHaveTextContent("等待生成");
     expect(screen.queryByTestId("studio-flow-node")).not.toBeInTheDocument();
-    expect(screen.getByText("你的下一部作品，从这里开始")).toBeInTheDocument();
+    expect(screen.getByRole('button', {name: '预览成片'})).toBeDisabled();
+    expect(within(screen.getByRole('group', {name:'创作起点'})).getAllByRole('button')).toHaveLength(3);
+    const starts = within(screen.getByRole('group', {name:'快速添加节点'}));
+    expect(starts.getAllByRole('button')).toHaveLength(4);
+    fireEvent.click(starts.getByRole('button', {name:'添加图片'}));
+    expect(screen.queryByRole('group', {name:'快速添加节点'})).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Dynamic production flow')).toHaveTextContent('1 节点');
   });
 
   it("navigates filtered node choices without leaving the dialog or creating a node", () => {

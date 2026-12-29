@@ -151,6 +151,8 @@ export function shotHierarchyOperations(project:VideoProject,board:StudioNode,ta
  * stored as text for exporting and for older project readers. */
 export function syncShotRows(project:VideoProject,board:StudioNode,table:ShotTable){
   let ms=0;
+  const prior=parseShotTable(String(board.params.prompt));
+  const order=prior?castOrder(prior,table):undefined;
   const starts=table.rows.map(r=>{const start=ms/1000;ms+=Math.round(r.duration*1000);return start;});
   for(const n of project.graph.nodes){
     if(isLocalShot(n)&&n.params.boardId===board.id){
@@ -162,10 +164,19 @@ export function syncShotRows(project:VideoProject,board:StudioNode,table:ShotTab
     if(n.capabilityId!=='image.generate')continue;
     const tag=readTimedShot(n);
     if(!tag||tag.boardId!==board.id)continue;
-    const row=table.rows[tag.sequence-1];if(!row)continue;
+    const row=table.rows[tag.sequence-1];
+    if(n.visualLocks?.length&&(!row||order?.[tag.sequence-1]!==tag.sequence))
+      throw Error('第 '+tag.sequence+' 镜已锁定视觉设定，请先解锁再调整镜头顺序。');
+    if(!row)continue;
     const prompt=shotImagePrompt(table.shared,row);
     if(tag.basis!==shotBasis(prompt)){
-      if(shotBasis(String(n.params.prompt))===tag.basis)n.params.prompt=prompt;
+      // Preserve the exact locked suffix only when the original row has no independent edits.
+      const suffix=(n.visualLocks??[]).map(lock=>'\n'+lock.text).join('');
+      const current=String(n.params.prompt);
+      if(suffix&&current.endsWith(suffix)&&shotBasis(current.slice(0,-suffix.length))===tag.basis){
+        if(prompt.length+suffix.length>2000)throw Error('分镜描述和锁定设定合计超过 2000 字。');
+        n.params.prompt=prompt+suffix;
+      }else if(shotBasis(current)===tag.basis)n.params.prompt=prompt;
       else if(n.params.prompt!==prompt && !matchesImageBasis(tag.basis,table.shared,row))
         throw Error('第 '+tag.sequence+' 镜首帧有独立修改，请先核对图片提示词。');
     }

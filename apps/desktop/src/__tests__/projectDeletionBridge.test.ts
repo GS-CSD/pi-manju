@@ -1,5 +1,6 @@
+import { removeTestDatabase } from "./removeTestDatabase";
 import {afterEach, expect, it, vi} from 'vitest';
-import {mkdtemp, mkdir, writeFile, access, rm} from 'node:fs/promises';
+import {mkdtemp, mkdir, writeFile, access} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {createEmptyVideoProject} from '@jarvis/runtime/videoStudio/browser';
@@ -9,7 +10,7 @@ import type {VideoStudioBridge} from '../videoStudioBridge';
 const disposers:Array<()=>Promise<void>>=[];
 afterEach(async()=>{for(const dispose of disposers.splice(0).reverse())await dispose();});
 async function setup(){
- const directory=await mkdtemp(path.join(tmpdir(),'delete-bridge-'));disposers.push(()=>rm(directory,{recursive:true,force:true}));
+ const directory=await mkdtemp(path.join(tmpdir(),'delete-bridge-'));disposers.push(()=>removeTestDatabase(directory));
  const projects=createProjectDatabase(path.join(directory,'projects.sqlite'));disposers.push(()=>projects.close());
  const project=createEmptyVideoProject({id:'p',title:'Delete me',prompt:'test',createdAt:'2026-01-01T00:00:00Z',initialRevisionId:'r'});
  await projects.save({project,expectedVersion:null,makeActive:true});await mkdir(path.join(directory,'outputs/p'),{recursive:true});await writeFile(path.join(directory,'outputs/p/scene.mp4'),'fixture');

@@ -1,5 +1,8 @@
 import type {StudioEdge,StudioNode} from './model';
 
+export function hasExplicitFirstFrame(node: StudioNode): boolean {
+  return node.capabilityId === 'video.generate' && node.params.image_mode !== 'reference_image' && node.params.firstFrameAssetId !== undefined;
+}
 export function frameInput(imageId:string,boardId:string) {
   return {sourceNodeId:imageId,sourcePortId:'image',targetNodeId:boardId,targetPortId:'reference'};
 }

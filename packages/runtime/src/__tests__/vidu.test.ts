@@ -99,13 +99,18 @@ describe('Vidu official API',()=>{
     expect(fetchImpl).not.toHaveBeenCalled();
   });
   it('rejects mismatched results and never repeats submission',async()=>{
-    const {node,project,runner,fetchImpl,provider}=fixture();
+    const {node,project,fetchImpl,provider}=fixture();
+    let clock = project.createdAt;
+    const runner=createVideoStudioJobRunner({fetchImpl,now:()=>clock,resolveSecret:async()=>'only-for-test',saveJob:async()=>{}});
     fetchImpl.mockResolvedValueOnce(Response.json({task_id:'one',state:'created'}))
       .mockResolvedValueOnce(Response.json({id:'other',state:'success',creations:[{url:clip}]}))
       .mockResolvedValueOnce(Response.json({id:'one',state:'failed',creations:[{url:clip}]}));
     const job=await runner.submit(project,node,provider);
     const retry=await runner.poll(job,provider);
     expect(retry).toMatchObject({status:'retrying',remoteTaskId:'one',outputs:[]});
+    expect(await runner.resume(retry,project,node,provider)).toEqual(retry);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    clock=retry.nextPollAt!;
     expect(await runner.resume(retry,project,node,provider)).toMatchObject({status:'failed',outputs:[]});
     expect(fetchImpl.mock.calls.map(([,init])=>init?.method)).toEqual(['POST','GET','GET']);
   });

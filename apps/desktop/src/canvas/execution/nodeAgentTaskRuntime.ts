@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, open, opendir, realpath, rename, rm } from 'node:fs/promises';
-import { join, parse, resolve } from 'node:path';
+import { join, parse, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import type { NodeAgentTask, NodeAgentTaskAdapter, NodeAgentTaskContext, NodeAgentTaskRuntime, NodeAgentTaskRuntimeOptions, NodeAgentTaskStart } from './nodeAgentTaskTypes';
 
@@ -22,7 +22,7 @@ export function nodeAgentTaskSafeError(error: unknown, prefix = 'NODE_AGENT_TASK
 }
 // Type erasure is confined to the registry: each registered adapter creates and consumes its own state.
 type Adapter = NodeAgentTaskAdapter<any, any, any>;
-type Runtime = NodeAgentTaskContext<NodeAgentTaskStart, NodeAgentTask, any> & { adapter:Adapter; modelRounds:Set<number>; repeats:Map<string,number>; serial:Promise<unknown>; timer?:ReturnType<typeof setTimeout>; storageFailed:boolean; drained?:boolean; finalization?:Promise<void> };
+type Runtime = NodeAgentTaskContext<NodeAgentTaskStart, NodeAgentTask, any> & { adapter:Adapter; roleRequests:Set<string>; modelRounds:Set<number>; repeats:Map<string,number>; serial:Promise<unknown>; timer?:ReturnType<typeof setTimeout>; storageFailed:boolean; drained?:boolean; finalization?:Promise<void>; stopping?:Promise<void> };
 export function createNodeAgentTaskRuntime(options: NodeAgentTaskRuntimeOptions): NodeAgentTaskRuntime {
   const root = resolve(options.directory), tasks = new Map<string,NodeAgentTask>(), active = new Map<string,Runtime>(), starting = new Set<string>(), adapters = new Map<string,Adapter>();
   let writes = Promise.resolve();
@@ -32,7 +32,7 @@ export function createNodeAgentTaskRuntime(options: NodeAgentTaskRuntimeOptions)
   const busy = (projectId?:string) => projectId ? starting.has(projectId) || [...active.values()].some(r=>r.task.projectId===projectId) : starting.size>0 || active.size>0;
   async function directory(path:string, create:boolean) {
     const absolute=resolve(path); let cursor=parse(absolute).root;
-    for(const segment of absolute.slice(cursor.length).split('/').filter(Boolean)) {
+    for(const segment of absolute.slice(cursor.length).split(sep).filter(Boolean)) {
       cursor=join(cursor,segment);
       if(create) try {await mkdir(cursor,{mode:0o700});} catch(e) {if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e;}
       const stat=await lstat(cursor);
@@ -100,9 +100,11 @@ export function createNodeAgentTaskRuntime(options: NodeAgentTaskRuntimeOptions)
     code.parse(eventCode);phase.parse(nextPhase);
     r.task.phase=nextPhase;r.task.history.push({at:new Date().toISOString(),phase:nextPhase,code:eventCode});r.task.history=r.task.history.slice(-64);await persist(r.task);
   }
-  async function stopEffects(r:Runtime) {
-    r.controller.abort();try{options.cancelAsk(r.task.id);}catch{/* Late replies remain fenced. */}
+  function stopEffects(r:Runtime):Promise<void> {
+    return r.stopping ??= Promise.resolve().then(async () => {
+    r.controller.abort();for(const id of r.roleRequests){try{options.cancelAsk(id)}catch{}}try{options.cancelAsk(r.task.id);}catch{/* Late replies remain fenced. */}
     await r.adapter.stopEffects(r);
+    });
   }
   async function finish(r:Runtime,status:'cancelled'|'needs_attention',error:string) {
     if(r.task.status!=='running')return;
@@ -114,8 +116,7 @@ export function createNodeAgentTaskRuntime(options: NodeAgentTaskRuntimeOptions)
     try {
       await current(r,signal);
       if(!r.adapter.tools.some((tool:any)=>tool.name===name))fail('UNKNOWN_TOOL',r);
-      if(r.task.toolCalls>=r.task.policy.maxToolCalls)fail('TOOL_BUDGET',r);
-      r.task.toolCalls++;await event(r,`${prefix(r)}TOOL_RESERVED`);await current(r,signal);
+      reserveTool(r);await event(r,`${prefix(r)}TOOL_RESERVED`);await current(r,signal);
       if(!Number.isSafeInteger(context?.modelRound)||context.modelRound<=0)fail('MODEL_ROUND_REQUIRED',r);
       if(!r.modelRounds.has(context.modelRound))fail('MODEL_ROUND_UNRESERVED',r);
       const result=await r.adapter.execute(r,name,args,signal,context);
@@ -133,6 +134,10 @@ export function createNodeAgentTaskRuntime(options: NodeAgentTaskRuntimeOptions)
       return {error:errorCode,message:errorCode.endsWith('REVIEW_ROUND_REQUIRED')?'本批次调用前模型尚未收到图像；必须在工具图像反馈后的下一模型轮阅读三图，再决定是否接受。':'本工具未完成；保持原目标与输出规格，inspect当前源码后修正，不能声称成功。'};
     }
   }
+  function reserveTool(r:Runtime) {
+    if(r.task.toolCalls+(r.adapter.workUnits?.(r.task)??0)>=r.task.policy.maxToolCalls)fail('TOOL_BUDGET',r);
+    r.task.toolCalls++;
+  }
   async function reserveModel(r:Runtime,round:number,signal:AbortSignal) {
     try {
       await current(r,signal);
@@ -141,6 +146,37 @@ export function createNodeAgentTaskRuntime(options: NodeAgentTaskRuntimeOptions)
       r.modelRounds.add(round);r.task.modelCalls++;
       await event(r,`${prefix(r)}MODEL_RESERVED`);await current(r,signal);
     }catch(error){if(r.task.status==='running')await finish(r,'needs_attention',nodeAgentTaskSafeError(error,prefix(r)));throw Error(nodeAgentTaskSafeError(error,prefix(r)));}
+  }
+  async function roleSession(r:Runtime,spec:Parameters<NodeAgentTaskContext<any,any,any>['roleSession']>[0]){
+    if(!spec.authorized)fail('MODEL_APPROVAL_REQUIRED',r);
+    await current(r);
+    if(!/^[a-z][a-z0-9_-]{0,59}$/.test(spec.role)||spec.project.id!==r.task.projectId
+      ||spec.project.graph.nodes.some(node=>node.id!==r.task.nodeId)||r.roleRequests.size>=2)fail('ROLE_SCOPE',r);
+    const requestId=randomUUID();r.roleRequests.add(requestId);
+    let rounds=0;
+    const serial=<T>(fn:()=>Promise<T>)=>{
+      const operation=r.serial.then(fn);r.serial=operation.catch(()=>{});return operation;
+    };
+    try{
+      await spec.onStart?.(requestId);await current(r);
+      const reply=await options.runAgent({requestId,project:structuredClone(spec.project),request:spec.request,
+        selectedNodeId:r.task.nodeId,...(spec.imageDataUrls?{imageDataUrls:spec.imageDataUrls}:{}),engine:r.input.engine,model:r.input.model,thinkingLevel:r.input.thinkingLevel},{
+        tools:structuredClone(spec.tools),timeoutMs:Math.max(1,r.deadline-Date.now()),maxToolCalls:r.task.policy.maxToolCalls,
+        beforeModelRequest(round,signal){return serial(async()=>{
+          if(round!==rounds+1)fail('MODEL_ROUND_REPLAY',r);
+          await reserveModel(r,r.modelRounds.size+1,AbortSignal.any([r.controller.signal,signal]));rounds++;
+        });},
+        execute(name,args,signal,context){return serial(async()=>{
+          await current(r,signal);
+          if(r.controller.signal.aborted||!rounds||context.modelRound!==rounds||!spec.tools.some(t=>t.name===name))fail('ROLE_SCOPE',r);
+          reserveTool(r);await event(r,`${prefix(r)}ROLE_TOOL_RESERVED`);
+          const result=await spec.execute(name,args);await current(r,signal);return result;
+        });}
+      });
+      await current(r);
+      if(reply.engine!==r.input.engine||reply.provider!==r.input.model.provider||reply.model!==r.input.model.id)fail('MODEL_CHANGED',r);
+      return reply;
+    }finally{r.roleRequests.delete(requestId);}
   }
   function finalize(r:Runtime):Promise<void> {
     if(r.finalization)return r.finalization;
@@ -160,6 +196,7 @@ export function createNodeAgentTaskRuntime(options: NodeAgentTaskRuntimeOptions)
     let deliver=false;
     try {
       await current(r);
+      if(await r.adapter.runLocal?.(r)){await persist(r.task);return;}
       const aborted=new Promise<never>((_resolve,reject)=>{const abort=()=>reject(Error(`${prefix(r)}CANCELLED`));if(r.controller.signal.aborted)abort();else r.controller.signal.addEventListener('abort',abort,{once:true});});
       native=Promise.resolve().then(()=>{live(r);return options.runAgent({requestId:r.task.id,project:structuredClone(r.stored.project),request:r.adapter.request,imageDataUrls:r.adapter.initialImages?.(r),selectedNodeId:r.task.nodeId,engine:r.input.engine,model:r.input.model,thinkingLevel:r.input.thinkingLevel},{
         beforeModelRequest(round,signal){const operation=r.serial.then(()=>reserveModel(r,round,signal));r.serial=operation.catch(()=>{});return operation;},
@@ -184,6 +221,7 @@ export function createNodeAgentTaskRuntime(options: NodeAgentTaskRuntimeOptions)
       // the shared reservation until the original owners report actual drain.
       try {
         while(options.isAgentBusy()) await new Promise<void>(resolve=>setTimeout(resolve,25));
+        await r.stopping;
         await r.adapter.drainEffects?.(r);
       } catch {
         if(r.task.status==='completed'){r.task.status='needs_attention';r.task.phase='finished';}
@@ -222,7 +260,7 @@ export function createNodeAgentTaskRuntime(options: NodeAgentTaskRuntimeOptions)
         const prepared=await adapter.prepare(input,stored!);
         const now=new Date().toISOString();
         const task=adapter.taskSchema.parse({...prepared.task,kind:taskKind,id:randomUUID(),projectId:input.projectId,nodeId:input.nodeId,baseRevision:input.baseRevision,currentRevision:input.baseRevision,status:prepared.task?.status??'running',settling:!prepared.task?.status||prepared.task.status==='running',phase:prepared.task?.phase??(prepared.task?.status&&prepared.task.status!=='running'?'finished':'rendering'),toolCalls:0,modelCalls:0,repairs:0,policy:input.policy,route:{engine:input.engine,provider:input.model.provider,modelId:input.model.id,...(input.thinkingLevel?{thinkingLevel:input.thinkingLevel}:{})},history:[],createdAt:now,updatedAt:now}) as NodeAgentTask;
-        const r:Runtime={adapter,task,input,state:prepared.state,controller:new AbortController(),stored:structuredClone(stored!),fingerprint:adapter.fingerprint(stored!.project),deadline:Date.now()+input.policy.maxDurationMs,modelRounds:new Set(),repeats:new Map(),serial:Promise.resolve(),storageFailed:false,getProject:id=>options.getProject(id),saveProject:input=>options.saveProject(input),updateStored(saved){if(saved.project.id!==r.task.projectId)fail('STALE',r);r.stored=saved;r.fingerprint=adapter.fingerprint(saved.project);r.task.currentRevision=saved.project.headRevision;},current:signal=>current(r,signal),live:signal=>live(r,signal),event:(eventCode,nextPhase)=>event(r,eventCode,nextPhase),persist:()=>persist(r.task),stopEffects:()=>stopEffects(r)};
+        const r:Runtime={adapter,task,input,state:prepared.state,controller:new AbortController(),stored:structuredClone(stored!),fingerprint:adapter.fingerprint(stored!.project),roleRequests:new Set(),deadline:Date.now()+input.policy.maxDurationMs,modelRounds:new Set(),repeats:new Map(),serial:Promise.resolve(),storageFailed:false,getProject:id=>options.getProject(id),saveProject:input=>options.saveProject(input),updateStored(saved){if(saved.project.id!==r.task.projectId)fail('STALE',r);r.stored=saved;r.fingerprint=adapter.fingerprint(saved.project);r.task.currentRevision=saved.project.headRevision;},reserveTool:()=>reserveTool(r),roleSession:spec=>roleSession(r,spec),current:signal=>current(r,signal),live:signal=>live(r,signal),event:(eventCode,nextPhase)=>event(r,eventCode,nextPhase),persist:()=>persist(r.task),stopEffects:()=>stopEffects(r)};
         tasks.set(task.id,task);active.set(task.id,r);
         try{await persist(task);}catch(error){active.delete(task.id);throw error;}
         if(task.status!=='running'){active.delete(task.id);return structuredClone(task);}

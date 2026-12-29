@@ -1,5 +1,6 @@
+import {assertGraphVideoImages} from './imageReferenceSafety';
 import {findCanvasCycle,shotDependencies} from './graphDependencies';
-import {isRowFrame} from './frameLinks';
+import {hasExplicitFirstFrame,isRowFrame} from './frameLinks';
 import type { CapabilityDefinition, StudioEdge, StudioGraph, StudioNode, VideoProject } from "./model";
 import { cloneVideoProject } from "./model";
 
@@ -51,7 +52,7 @@ function checkEdge(edge: StudioEdge, nodesById: ReadonlyMap<string, StudioNode>,
       const key = `${target.id}:${input.id}`;
       const count = (incomingByPort.get(key) ?? 0) + 1;
       if (commit) incomingByPort.set(key, count);
-      if (!input.multiple && count > 1) {
+      if (!input.multiple && !(target.capabilityId==='video.generate' && input.id==='image' && target.params.image_mode==='reference_image') && count > 1) {
         errors.push(`Input port ${key} accepts only one connection or binding.`);
       }
     }
@@ -83,7 +84,7 @@ function inspectGraph(project: VideoProject, capabilities: ReadonlyMap<string, C
         const key = `${node.id}:${portId}`;
         const count = (incomingByPort.get(key) ?? 0) + bindings.length;
         incomingByPort.set(key, count);
-        if (!port.multiple && count > 1) {
+        if (!port.multiple && !(node.capabilityId==='video.generate' && portId==='image' && node.params.image_mode==='reference_image') && count > 1) {
           errors.push(`Input port ${key} accepts only one connection or binding.`);
         }
       }
@@ -100,6 +101,7 @@ function inspectGraph(project: VideoProject, capabilities: ReadonlyMap<string, C
       }
     }
   }
+  for(const node of project.graph.nodes)try{assertGraphVideoImages(project,node);}catch(error){errors.push((error as Error).message);}
   for (const edge of project.graph.edges) {
     if (edgeIds.has(edge.id)) errors.push(`Duplicate edge id: ${edge.id}.`);
     edgeIds.add(edge.id);
@@ -192,7 +194,28 @@ export function invalidateNodePath(project: VideoProject, rootNodeIds: Iterable<
 export function affectedCanvasNodes(next: VideoProject, rootNodeIds: Iterable<string>) {
   const affected = new Set(rootNodeIds);
   const nodes=new Map(next.graph.nodes.map(n=>[n.id,n]));
-  const edges=next.graph.edges.filter(e=>!isRowFrame(e,nodes.get(e.sourceNodeId)));
+  const edges=next.graph.edges.filter(e=>{
+    const target=nodes.get(e.targetNodeId);
+    if(target&&e.targetPortId==='image'&&hasExplicitFirstFrame(target))return false;
+    return !isRowFrame(e,nodes.get(e.sourceNodeId));
+  });
+  // A local binding can consume a generated result without a visible wire.
+  // An uploaded replacement frame is independent of the old image edge.
+  for(const node of next.graph.nodes){
+    const depend=(source:unknown)=>{
+      if(typeof source==='string'&&source!==node.id&&nodes.has(source))
+        edges.push({id:'bound-'+node.id,sourceNodeId:source,sourcePortId:'asset',targetNodeId:node.id,targetPortId:'asset'});
+    };
+    if(hasExplicitFirstFrame(node))depend(node.params.firstFrameSourceNodeId);
+    for(const [port,bindings] of Object.entries(node.inputs)){
+      if(port==='image'&&hasExplicitFirstFrame(node))continue;
+      for(const binding of bindings){
+        if(binding.kind!=='asset')continue;
+        const origin=next.assetIndex[binding.assetId]?.provenance;
+        if(origin?.source==='generated')depend(origin.nodeId);
+      }
+    }
+  }
   for(const link of shotDependencies(next.graph.nodes))if(nodes.get(link.targetNodeId)?.params.continuousBoardId)
     edges.push({...link,id:'phase-'+link.sourceNodeId,sourcePortId:'image',targetPortId:'image'});
   // A sampled frame is a materialized dependency, even though no graph edge
@@ -220,8 +243,10 @@ export function affectedCanvasNodes(next: VideoProject, rootNodeIds: Iterable<st
 }
 
 /** @internal Only for an already cloned, private patch draft. */
-export function invalidateDraftPath(next: VideoProject, rootNodeIds: Iterable<string>): VideoProject {
-  const affected=affectedCanvasNodes(next,rootNodeIds);
+export function invalidateDraftPath(next: VideoProject, rootNodeIds: Iterable<string>, keepSources=false): VideoProject {
+  const roots=new Set(rootNodeIds);
+  const affected=affectedCanvasNodes(next,roots);
+  if(keepSources)for(const id of roots)affected.delete(id);
   for (const node of next.graph.nodes) {
     if (affected.has(node.id) && ["succeeded", "cached", "queued", "running", "retrying"].includes(node.status)) {
       node.status = "stale";

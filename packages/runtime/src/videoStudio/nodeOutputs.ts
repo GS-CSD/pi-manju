@@ -3,9 +3,10 @@ import {formatShotTable,parseShotTable} from './shotTable';
 import { createVideoStudioCapabilityRegistry } from './capabilityRegistry';
 import type { JsonObject, JsonValue, StudioNode, VideoProject } from './model';
 
-const registry = createVideoStudioCapabilityRegistry();
+// Edge identity validation shares this resolver with graph validation; defer registry creation until use.
+let registry:ReturnType<typeof createVideoStudioCapabilityRegistry>|undefined;
 const TEXT_NODES = new Set(['storyboard.text','brief.input','script.write','storyboard.plan','character.design','scene.design']);
-const UNAVAILABLE = new Set(['stale','failed','cancelled','running','queued','retrying','paused']);
+const UNAVAILABLE = new Set(['blocked','stale','failed','cancelled','running','queued','retrying','paused']);
 
 export function assetValue(project: VideoProject, id: string): JsonObject {
   const asset = project.assetIndex[id];
@@ -34,7 +35,7 @@ export function outputsFor(project: VideoProject, node: StudioNode): Record<stri
   }
   const linked = linkedStoryboardText(project,node);
   if (linked) return { storyboard: [{kind:'text',text:linked}] };
-  const capability = registry.get(node.capabilityId, node.capabilityVersion);
+  const capability = (registry??=createVideoStudioCapabilityRegistry()).get(node.capabilityId, node.capabilityVersion);
   for (const port of capability?.outputPorts ?? []) {
     const assets = ['succeeded','cached'].includes(node.status)
       ? node.outputAssetIds.filter(id => port.assetKinds.includes(project.assetIndex[id]?.kind)).map(id => assetValue(project, id)) : [];

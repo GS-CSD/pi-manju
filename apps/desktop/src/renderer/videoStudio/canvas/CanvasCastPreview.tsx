@@ -1,3 +1,4 @@
+import {AnchorImage} from './CanvasImageAnchors';
 import {useEffect,useMemo,useState} from 'react';
 import {ChevronLeft,ChevronRight,LocateFixed,UserRound,X} from 'lucide-react';
 import type {VideoProject} from '@jarvis/runtime/videoStudio/browser';
@@ -33,7 +34,7 @@ function Role({card,locate,project,getTail}:Source & {card:CastView;locate(id:st
   return <article className="cast-tile" aria-label={card.name}>
     <div className="cast-media" data-portrait={Boolean(card.portrait)}>
       {!view?<div className="cast-letter"><UserRound size={30}/>暂无角色图片</div>
-        :'asset' in view?<NodeImagePreview compact key={view.asset.id} uri={view.asset.uri} title={card.name}/>
+        :'asset' in view?<AnchorImage compact key={view.asset.id} asset={view.asset} characterId={card.portrait?card.id:undefined} label={card.name}/>
         :<ReferenceStill key={view.sourceId} sourceId={view.sourceId} project={project} getTail={getTail} name={card.name}/>}
     </div>
     <div className="cast-caption">

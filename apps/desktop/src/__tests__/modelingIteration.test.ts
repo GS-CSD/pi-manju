@@ -1,4 +1,5 @@
-import {mkdtemp,rm} from 'node:fs/promises';
+import { removeTestDatabase } from "./removeTestDatabase";
+import {mkdtemp} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {expect,it} from 'vitest';
@@ -34,7 +35,7 @@ it('keeps V2 live while branching from V1 and restores V3 lineage after reopenin
     const versions=await db.listModelingVersions(scope);
     expect(versions.map(v=>[v.version,v.parentVersion])).toEqual([[3,1],[2,1],[1,undefined]]);
     expect(versions[0].request).toBe('改为紫色');expect((await db.getNodeHistoryDetail({projectId:project.id,sequence:v1.sequence}))?.snapshot).toMatchObject({node:{params:{modelingPlan:plan}}});
-  }finally{await db.close();await rm(dir,{recursive:true,force:true});}
+  }finally{await db.close();await removeTestDatabase(dir);}
 });
 it('rejects unrelated changes, empty or identical candidates, and stale plans',()=>{
   const {project,plan}=fixture(),base={projectId:project.id,nodeId:'scene',title:'场景',sequence:1,version:1,plan,contextKey:sceneReviewContextKey(project,'scene')};

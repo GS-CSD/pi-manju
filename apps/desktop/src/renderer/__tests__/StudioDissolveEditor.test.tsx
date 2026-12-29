@@ -1,3 +1,4 @@
+import {transitionLength} from '../videoStudio/editing/CutAdvice';
 import "@testing-library/jest-dom/vitest";
 import { useState } from "react";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -59,4 +60,21 @@ describe("dissolve editor", () => {
     fireEvent.change(screen.getByLabelText("镜头叠化时长"), { target: { value: "1" } }); fireEvent.click(screen.getByRole("button", { name: "单独应用叠化" }));
     fireEvent.click(screen.getByRole("button", { name: "b" })); expect(screen.getByText(/叠化来自/)).toBeInTheDocument(); expect(screen.queryByRole("button", { name: "单独应用叠化" })).not.toBeInTheDocument();
   });
+});
+it('keeps distant assets out of local analysis and honors input focus for edit shortcuts',()=>{
+  render(<Editor/>);
+  fireEvent.click(screen.getByRole('button',{name:'a'}));
+  expect(screen.queryByText('分析相邻镜头')).toBeNull();
+  const apply=screen.getByRole('button',{name:'单独应用叠化'});
+  fireEvent.click(apply);
+  const press=(target:HTMLElement,shift=false)=>fireEvent.keyDown(target,{key:'z',ctrlKey:true,shiftKey:shift});
+  press(screen.getByLabelText('镜头叠化时长'));expect(clips()[1].startSeconds).toBe(1.5);
+  press(screen.getByRole('button',{name:'撤销剪辑'}));expect(clips()[1].startSeconds).toBe(2);
+  press(screen.getByRole('button',{name:'重做剪辑'}),true);expect(clips()[1].startSeconds).toBe(1.5);
+});
+it('suggests whole frames only when both sources and the difference allow it',()=>{
+  expect(transitionLength(77,3,3,30)).toBe(.3);
+  expect(transitionLength(20,3,3,30)).toBe(0);
+  expect(transitionLength(77,.1,3,30)).toBe(0);
+  expect(transitionLength(44,1,1,24)).toBe(7/24);
 });

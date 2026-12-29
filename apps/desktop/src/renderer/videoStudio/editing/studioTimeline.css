@@ -115,3 +115,7 @@
 .studio-screening-controls input { flex: 1; min-width: 120px; accent-color: #a9d1c5; }
 .studio-screening-header button, .studio-screening-controls button { padding: 8px 16px; border: 1px solid #4b6659; border-radius: 8px; color: #edf6f1; background: #263b31; cursor: pointer; }
 .is-screening .studio-playback-notes > strong, .is-screening .studio-playback-notes > span:not([role]), .is-screening .studio-playback-notes > small { display: none; }
+.dialogue-tools {border-block:1px solid #ffffff24;margin:12px 0;padding:10px 0}
+.dialogue-tools summary {cursor:pointer;color:#ace7d8}
+.dialogue-tools textarea {resize:vertical;color:inherit;background:#121616;border:1px solid #566962;border-radius:6px;font:inherit;padding:8px}
+.dialogue-cues {padding-left:22px;max-height:140px;overflow:auto;overflow-wrap:anywhere;line-height:1.8;color:#b6ede2}

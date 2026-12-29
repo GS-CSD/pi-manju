@@ -1,5 +1,5 @@
 import path from "node:path";
-import { rm } from "node:fs/promises";
+import { copyFile, mkdir, rm } from "node:fs/promises";
 import { builtinModules } from "node:module";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
@@ -37,3 +37,7 @@ await build({
     }
   }
 });
+// Byte-pinned inventory adjacent to the bundled server module.
+await mkdir(path.join(desktopRoot, outDir, 'blender'), { recursive: true });
+await copyFile(path.resolve(desktopRoot, '../../tools/blender/official-inventory.json'),
+  path.join(desktopRoot, outDir, 'blender/official-inventory.json'));

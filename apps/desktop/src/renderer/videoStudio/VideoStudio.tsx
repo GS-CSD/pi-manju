@@ -1,11 +1,38 @@
+import type {WebModelingPlan} from '@jarvis/runtime/videoStudio/browser';
+import {CanvasHistory,assignGroup,variation,localVersions} from './canvas/canvasEdits';
+import {alignSelection,type Alignment} from './canvas/canvasViews';
+import {ViewBookmarks} from './canvas/ViewBookmarks';
+import {ModelAdviceDialog} from './canvas/ModelAdviceDialog';
+import {AssetShelf} from './canvas/AssetShelf';
+import {removeLocalRecord} from './canvas/assetShelfStore';
+import {BatchShots,linkedBoards} from './canvas/BatchShots';
+import {VisualLibrary} from './canvas/VisualLibrary';
+import {lockCard} from './canvas/visualLibraryData';
+import {MediaCheckDialog} from './canvas/MediaCheckDialog';
+import {bindShotVisual} from './canvas/ShotVisuals';
+import {DraftRecovery} from './projects/DraftRecovery';
+import {AgentMonitor} from './agents/AgentMonitor';
+import {FramePairDialog} from './canvas/FramePairDialog';
+import {RecipeDialog} from './canvas/RecipeDialog';
+import {AgentSelectionDialog} from './canvas/AgentSelectionDialog';
+import {FullPreview,MediaTools} from './canvas/MediaTools';
+import type {Settings as MediaSettings} from './canvas/mediaPresets';
+import {VersionCompare} from './canvas/VersionCompare';
+import './canvas/canvasEdits.css';
+import {Layers3} from 'lucide-react';
 import {ReferenceOrder} from './canvas/ReferenceOrder';
 import {shotBasis,castSystemPrompt,parseCastAnalysis,portraitDraft,portraitBatch,readyPortraits,storyboardSystemPrompt,type ProviderBinding} from '@jarvis/runtime/videoStudio/browser';
 import {pendingPortraitGroups,PortraitStage} from './canvas/PortraitStage';
 import {imageSheets} from './modeling/storyboardImages';
+import {AnchorImage,CanvasImageAnchors} from './canvas/CanvasImageAnchors';
 import {CanvasCastPreview} from './canvas/CanvasCastPreview';
 import {CastFaces,CastPanel,draftCast,portraitFor} from './canvas/ScriptCast';
 import {readCharacter,characterVisual} from '@jarvis/runtime/videoStudio/browser';
 import {previewImageUri} from './previewImageUri';
+import { FrameDraftDialog } from './canvas/FrameDraftDialog';
+import { buildFrameDrafts } from './canvas/frameDrafts';
+import { prepareTailDraft } from './canvas/tailDraft';
+import { VideoResultDialog, insertVideoCandidate, videoCandidates } from './editing/VideoResultDialog';
 import {VideoProgressScope} from './canvas/VideoGenerationProgress';
 import {VideoTailPanel,getVerifiedTail} from './canvas/VideoTailPanel';
 import {shotStart,previousSegmentVideo} from '@jarvis/runtime/videoStudio/browser';
@@ -71,6 +98,9 @@ import { readTimelineMediaDuration } from "./editing/timelineInsert";
 import { isCanvasDeleteKey } from "./canvas/canvasDeleteKey";
 import { VideoStylePanel } from "./VideoStylePanel";
 import { matchScenePalette, styleDirections, type StyleProfile } from "./styleProfile";
+import { blenderProductionProvenance } from './modeling/blenderProductionProvenance';
+import { blenderProductionArtifactUrl } from "./modeling/BlenderProductionPanel";
+import type { BlenderProductionTask } from "@jarvis/runtime/videoStudio/browser";
 import { ScenePlanEditor } from "./modeling/ScenePlanEditor";
 import { SceneReviewHistory } from './modeling/SceneReviewHistory';
 import { BlenderGatewayEvidencePanel } from './modeling/BlenderGatewayEvidencePanel';
@@ -138,7 +168,7 @@ import type { ProviderConnectionSummary } from "../../videoStudioService";
 import {
   Background,
   BackgroundVariant,
-  MiniMap,
+  MiniMap, type SelectionMode,
   type Edge,
   type ReactFlowInstance,
   type Connection,
@@ -167,10 +197,17 @@ import {
   Maximize2,
   MousePointer2,
   Music2,
+  Minus,
+  PanelRightClose,
+  PanelRightOpen,
   Plus,
   Play,
+  Type as TextIcon,
   Save,
-  Send,
+  ArrowUpRight,
+  CodeXml,
+  Paperclip,
+  ScanLine,
   Settings2,
   SquarePen,
   Server,
@@ -188,7 +225,7 @@ import { StudioAddMenu } from "./canvas/StudioAddMenu";
 import { StudioPanelResize } from "./StudioPanelResize";
 import { clampEditorSize, EDITOR_PANEL_LIMITS, readEditorLayout, saveEditorLayout, type EditorPanelSize } from "./editorLayout";
 import "./filmcraftWorkspace.css";
-import { loadLocalAssetFile, saveLocalAssetFiles } from "./localAssetStore";
+import { deleteLocalAssetFiles, loadLocalAssetFile, saveLocalAssetFiles } from "./localAssetStore";
 import { StudioDeliveryDialog } from "./StudioDeliveryDialog";
 import { NodeModelPicker } from "./providers/NodeModelPicker";
 import { readWritingTextFile } from "./canvas/NodeWritingEditor";
@@ -212,14 +249,18 @@ import './canvas/studioNodePorts.css';
 import './canvas/studioConnectionFeedback.css';
 import './canvas/studioCanvasLayout.css';
 import './studioSurface.css';
+import './canvas/cuttingRoom.css';
 import './canvas/canvasStudio.css';
 import './canvas/inspectorSurface.css';
+import './canvas/mediaFocus.css';
 
 type VideoStudioProps = {
   askAi(request: AskAiRequest): Promise<AskAiResponse>;
   initialConfig?: AskAiConfig;
   onExit?(): void;
   initialProjectCenter?: boolean;
+  initialCreationBrief?: string;
+  initialContinueId?: string;
   initialPrompt?: string;
   providerBridge?: VideoStudioBridge;
   discoverCatalog?:import('./providers/cindy/DiscoveryPreview').DiscoverCatalog;
@@ -392,8 +433,10 @@ function approveNodeForExecution(
   return parseVideoProject(next);
 }
 
-export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, providerBridge, initialProjectCenter = false, initialPrompt = "" }: VideoStudioProps): JSX.Element {
+export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, providerBridge, initialProjectCenter = false, initialPrompt = "", initialCreationBrief, initialContinueId }: VideoStudioProps): JSX.Element {
   const [projectCenterOpen, setProjectCenterOpen] = useState(initialProjectCenter);
+  // Consume launcher actions once. Returning to the library must not reopen the project.
+  const [entry, setEntry] = useState(() => ({ initialCreationBrief, initialContinueId }));
   const [projectDeletionNotice, setProjectDeletionNotice] = useState('');
   const [initialProject] = useState(createInitialProject);
   const [project, setProject] = useState<VideoProject>(initialProject.project);
@@ -659,11 +702,17 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
   const [addMenuOpen, setAddMenuOpen] = useState(false);
   const [menuAnchor, setMenuAnchor] = useState<{ left: number; bottom: number }>();
   const [assetPicker, setAssetPicker] = useState<"all" | "generated">();
+  const [videoResult, setVideoResult] = useState<{ nodeId: string; error?: string; busy?: string }>();
+  const resultAction = useRef<AbortController>();
+  const [frameDraft, setFrameDraft] = useState<{
+    projectId: string; revision: string; source?: { nodeId: string; assetId: string }; error?: string;
+  }>();
   const [insertionPoint, setInsertionPoint] = useState<{ x: number; y: number }>();
   const flowInstance = useRef<ReactFlowInstance<StudioFlowNode, Edge>>();
   const manualCanvasGesture = useRef(false);
   const uploadInput = useRef<HTMLInputElement>(null);
   const agentScriptInput = useRef<HTMLInputElement>(null);
+  const agentToggle = useRef<HTMLButtonElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const chatSettingsButton=useRef<HTMLButtonElement>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -694,6 +743,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
   useEffect(()=>setAgentNotice(""),[selectedNodeId]);
   const [executionBusyNodeId, setExecutionBusyNodeId] = useState("");
   const [fullSceneBusy, setFullSceneBusy] = useState(false);
+  const [sceneSaveReceipt,setSceneSaveReceipt]=useState<{projectId:string;nodeId:string;revision:string;planKey:string;requestId:string}>();
   const [preparingVideo,setPreparingVideo]=useState<{projectId:string;nodeId:string;start:string}>();
   const [activeNodeJob, setActiveNodeJob] = useState<ActiveNodeJob>();
   const [nodeAgentTraces, setNodeAgentTraces] = useState<Record<string, NonNullable<VideoStudioJob["agentRun"]>>>({});
@@ -702,7 +752,17 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
   const submittingWorkflow=useRef(false);
   const [workflowStarting, setWorkflowStarting] = useState(false);
   const [workflowRunId, setWorkflowRunId] = useState(() => { try { return localStorage.getItem("jarvis.videoStudio.workflowRunId") ?? ""; } catch { return ""; } });
-  const [workflowRun, setWorkflowRun] = useState<CanvasWorkflowRun>();
+  const [workflowRun, renderWorkflowRun] = useState<CanvasWorkflowRun>();
+  // Command receipts and watcher snapshots race, including within one React batch.
+  const currentWorkflow = useRef<CanvasWorkflowRun>();
+  function setWorkflowRun(next: CanvasWorkflowRun | undefined) {
+    const current = currentWorkflow.current;
+    if (next && current?.id === next.id && (current.projectId !== next.projectId || current.baseRevision !== next.baseRevision ||
+        (current.sequence ?? -1) > (next.sequence ?? -1))) return false;
+    currentWorkflow.current = next;
+    renderWorkflowRun(next);
+    return true;
+  }
   const [workflowConnection, setWorkflowConnection] = useState<CanvasWorkflowConnection>("polling");
   const workflowBusy = Boolean(workflowRunId) || workflowStarting;
   const layoutLocked = motionHostBusy || automation.busy || workflowBusy || Boolean(activeNodeJob) || Boolean(modelingReview?.active || modelingReview?.requestId) || planning || localAssetsBusy || databaseBlocked;
@@ -714,18 +774,58 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
   const canBrowseBackground = backgroundActive && !databaseBlocked && !planning && !localAssetsBusy && !workflowBusy &&
     !activeNodeJob && !fullSceneBusy && !historyLoading && !executionBusyNodeId;
   const deletionLocked = historySwitchLocked || project.graph.nodes.some(node=>node.status==="paused");
-  const [lastDeletion,setLastDeletion]=useState<{
-    projectId:string; afterRevision:string; before:VideoProject["graph"]; after:VideoProject["graph"];
-    title:string; edges:number;
-  }>();
-  const canUndoDelete = lastDeletion?.projectId===project.id && lastDeletion.afterRevision===project.headRevision;
-  useEffect(()=>{setLastDeletion(undefined);},[project.id]);
+  const [canvasUndo, setCanvasUndo] = useState<{
+    projectId: string; afterRevision: string; before: VideoProject['graph']; after: VideoProject['graph'];
+  } & ({ kind: 'delete'; title: string; edges: number }
+    | { kind: 'frames'; ids: string[]; origin?: string; addedFrame?: string }
+    | { kind: 'insert'; name: string; previous: VideoProject['timeline']; inserted: VideoProject['timeline'] })>();
+  const historyEdits=useRef(new CanvasHistory());
+  const [toolsOpen,setToolsOpen]=useState(false);
+  const [multi,setMulti]=useState(false);
+  const [partial,setPartial]=useState(true);
+  const [compare,setCompare]=useState(false);
+  const [adviceNode,setAdviceNode]=useState<StudioNode>();
+  const [assetShelf,setAssetShelf]=useState(false);
+  const [batchOpen,setBatchOpen]=useState(false);
+  const [visualLibrary,setVisualLibrary]=useState(false);
+  const [checkAssets,setCheckAssets]=useState<StudioAsset[]>();
+  const [monitorOpen,setMonitorOpen]=useState(false);
+  const [framePairId,setFramePairId]=useState('');
+  const [recipeOpen,setRecipeOpen]=useState(false);
+  const [selectionAssistant,setSelectionAssistant]=useState(false);
+  const [parameterCopy,setParameterCopy]=useState<MediaSettings>();
+  const [fullPreview,setFullPreview]=useState<StudioAsset>();
+  const [contextPoint,setContextPoint]=useState<{left:number;top:number}>();
+  const [collapsed,setCollapsed]=useState<string[]>([]);
+  const groups=useMemo(()=>{
+    const map=new Map<string,string[]>();
+    for(const n of project.graph.nodes)if(n.groupId){
+      if(!map.has(n.groupId))map.set(n.groupId,[]);
+      map.get(n.groupId)!.push(n.id);
+    }
+    return [...map];
+  },[project.graph.nodes]);
+  const hidden=useMemo(()=>new Set(groups.flatMap(([id,ids])=>collapsed.includes(id)?ids:[])),[groups,collapsed]);
+  const visibleIds=()=>project.graph.nodes.filter(n=>!hidden.has(n.id)).map(n=>n.id);
+  const versions=useMemo(()=>toolsOpen||compare?localVersions(project,selectedIds):[],[toolsOpen,compare,project,selectedNodeId,groupSelection]);
+  const canUndoCanvas = canvasUndo?.projectId === project.id && canvasUndo.afterRevision === project.headRevision;
+  const frameLocked = deletionLocked || Boolean(pendingPatch);
+  const resultLocked = useRef(frameLocked);
+  resultLocked.current = frameLocked;
+  useEffect(() => {
+    historyEdits.current.clear();setMonitorOpen(false);setFramePairId('');setRecipeOpen(false);setAdviceNode(undefined);setAssetShelf(false);setBatchOpen(false);setVisualLibrary(false);setCheckAssets(undefined);setSelectionAssistant(false);setFullPreview(undefined);setParameterCopy(undefined);setToolsOpen(false);setMulti(false);setCompare(false);setCollapsed([]);
+    setCanvasUndo(undefined); setFrameDraft(undefined); setVideoResult(undefined);
+    return () => { resultAction.current?.abort(); resultAction.current = undefined; };
+  }, [project.id]);
   const outputSignature = useMemo(() => editingOutputSignature(project), [project]);
   useEffect(()=>{
+    // Do not turn a just-recovered interruption into a new revision via automatic wiring.
+    if(automation.task?.status==='needs_attention'&&automation.task.currentRevision===project.headRevision)return;
     if(authorized||threeReady||projectCenterOpen||historySwitchLocked||project.graph.nodes.some(node=>node.status==='paused')||(!database.enabled&&!initialProject.writable))return;
     try{
       const operations=finalEditingOperations(project);if(!operations.length)return;
       const next=applyProjectPatch(project,{baseRevision:project.headRevision,summary:'产物汇入最终剪辑',operations},validationCapabilities,{revisionId:revisionId(),now:nowIso()}).project;
+      historyEdits.current.includeEditingHub(project,next);
       setProject(current=>current===project?next:current);
     }catch(error){setExecutionError(error instanceof Error?error.message:'无法汇入最终剪辑节点')}
   },[outputSignature,projectCenterOpen,historySwitchLocked]);
@@ -745,6 +845,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
       const target=event.target===window ? document.activeElement : event.target;
       if(event.defaultPrevented||event.isComposing)return;
       if(target instanceof Element && target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="dialog"]'))return;
+      if(document.querySelector('dialog[open]'))return;
       if(!event.ctrlKey&&!event.metaKey&&!event.altKey && ['v','h'].includes(event.key.toLowerCase())){
         setPanMode(event.key.toLowerCase()==='h');return;
       }
@@ -753,10 +854,16 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
       const focusedNode=target instanceof Element?target.closest<HTMLElement>(".react-flow__node")?.dataset.id:undefined;
       const ids=selectedIds.length?selectedIds:focusedNode?[focusedNode]:[];
       const key=event.key.toLowerCase();
+      if(!event.altKey&&!event.ctrlKey&&!event.metaKey){
+        if(event.key==='?'){event.preventDefault();setShortcutsOpen(true);return;}
+        if(event.shiftKey && (event.code==='Digit1'||event.code==='Digit2')){
+          event.preventDefault();focusSelection(event.code==='Digit2'?ids:[]);return;
+        }
+      }
       if((event.ctrlKey||event.metaKey)&&!event.altKey&&!event.shiftKey&&['a','c','v','d'].includes(key)){
         if(event.repeat)return;
         if(key==='a'){
-          event.preventDefault();setSelectedNodeId("");setGroupSelection(project.graph.nodes.map(n=>n.id));return;
+          event.preventDefault();setSelectedNodeId("");setGroupSelection(visibleIds());return;
         }
         if((key==='c'||key==='d')&&!ids.length)return;
         if(key==='c'){
@@ -770,21 +877,26 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
           const current=latestProject.current;
           const paste=pasteCanvasNodes(current,contents);
           const next=applyProjectPatch(current,{baseRevision:current.headRevision,operations:paste.operations},validationCapabilities,{revisionId:revisionId(),now:nowIso()}).project;
-          latestProject.current=next;setProject(next);setSelectedNodeId("");setGroupSelection(paste.ids);setLayoutNotice(`已创建 ${paste.ids.length} 个副本`);
+          commitEdit(current,next,"复制节点");setSelectedNodeId("");setGroupSelection(paste.ids);setLayoutNotice(`已创建 ${paste.ids.length} 个副本`);
         }catch(error){setLayoutNotice(error instanceof Error?error.message:'粘贴失败');}
         return;
       }
-      if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && !event.repeat && !event.isComposing && event.key.toLowerCase()==="z" && canUndoDelete && !deletionLocked
-        && (target===document.body || target instanceof Element && target.closest(".studio-canvas-shell"))) {
-        event.preventDefault();undoNodeDeletion();return;
+      if((event.ctrlKey||event.metaKey)&&!event.altKey&&!event.repeat){
+        if(key==='z'||key==='y'){
+          event.preventDefault();const redo=key==='y'||event.shiftKey;
+          if(!redo && canUndoCanvas)undoCanvasChange();else travelEdit(redo);
+          return;
+        }
+        if(key==='g'){event.preventDefault();groupNodes(event.shiftKey);return;}
       }
+      if(event.key==='Escape' && toolsOpen){setToolsOpen(false);return;}
       if (event.ctrlKey || event.metaKey || event.altKey) return;
       if (isCanvasDeleteKey(event) && ids.length) { event.preventDefault(); deleteCanvasNodes(ids); return; }
       if (event.key === "Escape") { setCastOpen(false);setShortcutsOpen(false); setSelectedNodeId("");setGroupSelection([]); }
     };
     window.addEventListener("keydown", handleKey);
     return () => window.removeEventListener("keydown", handleKey);
-  }, [projectCenterOpen, selectedNodeId, groupSelection, deletionLocked, canUndoDelete, project]);
+  }, [projectCenterOpen, selectedNodeId, groupSelection, deletionLocked, canUndoCanvas, canvasUndo, pendingPatch, project, hidden, toolsOpen]);
 
   const providerCatalogVersion = useRef(0);
   const refreshProviderCatalog = useCallback(async (): Promise<void> => {
@@ -890,7 +1002,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
     if(historySwitchLocked || workbenchExpanded || !source || !target || !sourceHandle || !targetHandle)return false;
     return checkConnection({id:'candidate_connection',sourceNodeId:source,sourcePortId:sourceHandle,targetNodeId:target,targetPortId:targetHandle});
   },[checkConnection,historySwitchLocked,workbenchExpanded]);
-  const nodes = useMemo(() => flowNodes(project, capabilityRegistry, {
+  const allNodes = useMemo(() => flowNodes(project, capabilityRegistry, {
     isConnectionAllowed:isValidCanvasConnection,
     selectedId: selectedNodeId, selectedIds:selectedNodeId?[]:groupSelection,
     deleteLocked:deletionLocked, onDelete:deleteCanvasNode,
@@ -909,11 +1021,14 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
       setCodeVideoEditorMode("inspector");
       setInspectorNavigation({ nodeId, tab: "connections" });
     },
+    onVideoResults: nodeId => setVideoResult({nodeId}),
+    onFrameDraft: frameLocked ? undefined : (nodeId, assetId) => openFrameDraft({nodeId, assetId}),
     onContinue:continueFromNode
-  }), [project, selectedNodeId, groupSelection, historySwitchLocked, deletionLocked,isValidCanvasConnection]);
+  }), [project, selectedNodeId, groupSelection, historySwitchLocked, deletionLocked, frameLocked, isValidCanvasConnection]);
+  const nodes=useMemo(()=>hidden.size?allNodes.map(n=>hidden.has(n.id)?{...n,hidden:true,selected:false}:n):allNodes,[allNodes,hidden]);
   const cycle = useMemo(()=>findCanvasCycle(project.graph),[project.graph.nodes,project.graph.edges]);
   const edges = useMemo(() => flowEdges(project, selectedNodeId ? [selectedNodeId] : groupSelection,
-    new Set(cycle?.edgeIds)), [project, selectedNodeId, groupSelection,cycle]);
+    new Set(cycle?.edgeIds)).filter(e=>!hidden.has(e.source)&&!hidden.has(e.target)), [project, selectedNodeId, groupSelection,cycle,hidden]);
   const assets = useMemo(() => Object.values(project.assetIndex).sort((left, right) =>
     right.createdAt.localeCompare(left.createdAt)
   ), [project.assetIndex]);
@@ -961,11 +1076,14 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
       const width = card?.offsetWidth || measured?.width || 360, height = card?.offsetHeight || measured?.height || 330;
       if (!canvas.width || !canvas.height) return;
       const media=['video.generate','image.generate','image.edit'].includes(current.capabilityId);
-      const zoom = Math.max(.15, Math.min(media?1.25:1, (canvas.height - 32) / height, (canvas.width - (media?124:60)) / width));
+      // Hover actions live outside the media frame so toggling them doesn't move the ports.
+      // Reserve their full height even when React Flow clips its viewport above the composer.
+      const actionsHeight = media ? card?.querySelector<HTMLElement>('.studio-node-actions')?.offsetHeight ?? 44 : 0;
+      const zoom = Math.max(.15, Math.min(media?1.25:1, (canvas.height - 32) / (height + actionsHeight), (canvas.width - (media?124:60)) / width));
       // React Flow's internal viewport size can lag the composer's layout by one resize event.
       const target = {
         x: canvas.width / 2 - (current.position.x + width / 2) * zoom,
-        y: media ? canvas.height - (current.position.y+height)*zoom - 5 : canvas.height / 2 - (current.position.y + height / 2) * zoom,
+        y: media ? canvas.height - (current.position.y + height + actionsHeight) * zoom - 10 : canvas.height / 2 - (current.position.y + height / 2) * zoom,
         zoom
       };
       if (lastTarget && Math.abs(lastTarget.x-target.x)<.5 && Math.abs(lastTarget.y-target.y)<.5 && Math.abs(lastTarget.zoom-target.zoom)<.002) return;
@@ -1151,7 +1269,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
               : await providerBridge.pollJob(activeNodeJob.job.id);
           if (disposed) return;
           if (!nextJob) throw new Error("未找到后台任务，请查看执行日志。");
-          if (nextJob.projectId !== project.id || nextJob.nodeId !== activeNodeJob.nodeId) throw new Error("任务结果与画布 Agent 不匹配。");
+          if (nextJob.id !== activeNodeJob.job.id || nextJob.projectId !== project.id || nextJob.nodeId !== activeNodeJob.nodeId) throw new Error("任务结果与画布 Agent 不匹配。");
           setProject(current => applyJobToProject(current, activeNodeJob.nodeId, nextJob));
           if (nextJob.agentRun) setNodeAgentTraces(current => ({ ...current, [activeNodeJob.nodeId]: nextJob.agentRun! }));
           setActiveNodeJob(["submitting", "queued", "running", "retrying"].includes(nextJob.status)
@@ -1177,17 +1295,22 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
       item.jobId && ["queued", "running", "retrying", "failed"].includes(item.status) && !recoveredJobIds.current.has(item.jobId)
     );
     if (!node?.jobId) return;
-    recoveredJobIds.current.add(node.jobId);
+    const originalId=node.jobId;
     let disposed = false;
     void providerBridge.getJob(node.jobId).then(job => {
-      if (disposed || !job) return;
-      if (job.projectId !== project.id || job.nodeId !== node.id) throw new Error("任务结果与画布 Agent 不匹配。");
-      setProject(current => applyJobToProject(current, node.id, job));
+      if (disposed) return;
+      recoveredJobIds.current.add(originalId);
+      if(!job)return;
+      if (job.id!==originalId || job.projectId !== project.id || job.nodeId !== node.id) throw new Error("任务结果与画布 Agent 不匹配。");
+      if(latestProject.current.id!==project.id||latestProject.current.graph.nodes.find(n=>n.id===node.id)?.jobId!==originalId)return;
+      setProject(current => current.id===project.id&&current.graph.nodes.find(n=>n.id===node.id)?.jobId===originalId
+        ? applyJobToProject(current, node.id, job):current);
       if (job.agentRun) setNodeAgentTraces(current => ({ ...current, [node.id]: job.agentRun! }));
       if (["submitting", "queued", "running", "retrying"].includes(job.status)) {
         setActiveNodeJob({ job, nodeId: node.id });
       }
     }).catch(error => {
+      if(!disposed)recoveredJobIds.current.add(originalId);
       if (!disposed) setExecutionError(error instanceof Error ? error.message : String(error));
     });
     return () => {
@@ -1214,7 +1337,8 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
       },
       onError() { setExecutionError("流程状态暂时不可用，正在重新查询；不会重复启动流程。"); },
       onSnapshot(run) {
-        if (latestProject.current.id !== run.projectId) return;
+        if (latestProject.current.id !== run.projectId || run.id !== workflowRunId ||
+            (currentWorkflow.current?.id === run.id && (currentWorkflow.current.sequence ?? -1) > (run.sequence ?? -1))) return;
         const portrait=portraitFollow.current;
         if(portrait && (portrait.id!==run.id || portrait.projectId!==run.projectId || portrait.revision!==run.baseRevision ||
           run.project.headRevision!==portrait.revision || latestProject.current.headRevision!==portrait.revision)){
@@ -1229,7 +1353,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
           setPlannerError('项目或首帧任务已变化，未覆盖画布或启动建模。请先查询原任务。');
           return;
         }
-        setWorkflowRun(run);
+        if (!setWorkflowRun(run)) return;
         setProject(run.project);
         setNodeAgentTraces(current => ({ ...current, ...Object.fromEntries(Object.values(run.jobs).filter(job => job.agentRun).map(job => [job.nodeId, job.agentRun!])) }));
         setExecutionError(run.error ?? "");
@@ -1336,8 +1460,33 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
     portraitFollow.current=undefined;
     frameRun.current=undefined;
     if (!providerBridge?.stopWorkflow || !workflowRunId) return;
-    try { setWorkflowRun(await providerBridge.stopWorkflow(workflowRunId)); }
+    try {
+      const stopped = await providerBridge.stopWorkflow(workflowRunId);
+      if (currentWorkflow.current?.id === workflowRunId && stopped.id === workflowRunId) setWorkflowRun(stopped);
+    }
     catch { setExecutionError("停止请求未确认，请继续查询状态；不要重复启动流程。"); }
+  }
+
+  async function publishBlenderProduction(task: BlenderProductionTask) {
+    const snapshot=latestProject.current,source=snapshot.graph.nodes.find(node=>node.id===task.nodeId);
+    if(!mounted.current||task.projectId!==snapshot.id||!source||task.status!=='succeeded'||task.action!=='render')throw Error('生产任务来源不匹配');
+    const plan=webModelingPlanSchema.parse(source.params.modelingPlan);
+    const existing=Object.values(snapshot.assetIndex).find(asset=>asset.provenance.params?.productionTaskId===task.id&&asset.provenance.params?.sourceSceneNodeId===source.id);
+    if(existing){const node=snapshot.graph.nodes.find(node=>node.outputAssetIds.includes(existing.id));if(node)setSelectedNodeId(node.id);return}
+    // Same normalized JSON hash as the host service's productionPlanKey.
+    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(plan)));
+    const key=Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+    const uri=blenderProductionArtifactUrl(task.artifacts?.video);
+    if(task.planKey!==key||!uri||new URL(uri).pathname!==`/api/jarvis/blender-production/${encodeURIComponent(snapshot.id)}/${encodeURIComponent(task.id)}/scene.mp4`)throw Error('生产计划或真实产物地址不匹配');
+    const durationSeconds=await readTimelineMediaDuration(uri,'video',new AbortController().signal);
+    if(!Number.isFinite(durationSeconds)||durationSeconds<=0||durationSeconds>10)throw Error('真实视频时长异常，旧成果未修改');
+    const current=latestProject.current;
+    if(!mounted.current||current.id!==snapshot.id||current.headRevision!==snapshot.headRevision||JSON.stringify(current.graph.nodes.find(node=>node.id===source.id)?.params.modelingPlan)!==JSON.stringify(source.params.modelingPlan))throw Error('项目已变化，未回填生产结果');
+    const assetId=createId('asset');
+    const asset:StudioAsset={id:assetId,name:`${source.title} · Blender MP4`,kind:'video',mimeType:'video/mp4',uri,durationSeconds,createdAt:nowIso(),provenance:{source:'generated',parentAssetIds:[],params:blenderProductionProvenance(task,snapshot.headRevision)}};
+    const videoNode:StudioNode={id:createId('node'),title:asset.name,capabilityId:'asset.import',capabilityVersion:'1',position:{x:source.position.x+430,y:source.position.y},inputs:{},params:{assetIds:[assetId]},status:'succeeded',approval:'approved',outputAssetIds:[assetId]};
+    const result=applyProjectPatch(current,{baseRevision:current.headRevision,summary:'Blender 真实生产视频回填（不重新渲染）',operations:[{type:'upsertAsset',asset},{type:'addNode',node:videoNode}],affectedNodeIds:[videoNode.id],missingInputs:[]},validationCapabilities,{revisionId:revisionId(),now:nowIso()});
+    setProject(result.project);setSelectedNodeId(videoNode.id);
   }
 
   async function saveThreeSceneVideo(blob:Blob, plan:ThreeScenePlan, signal:AbortSignal) {
@@ -1389,7 +1538,8 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
 
   function dismissProjectPanels(): void {
     closeProjectHistory(); setDeliveryOpen(false); setSettingsOpen(false);
-    setShortcutsOpen(false); setAddMenuOpen(false); setAssetPicker(undefined);
+    closeVideoResult();
+    setShortcutsOpen(false); setAddMenuOpen(false); setAssetPicker(undefined); setFrameDraft(undefined);
     setAutonomousNodeId("");
   }
 
@@ -1442,7 +1592,9 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
       // including any revisions received while the center was visible.
       setHistoryError("");
       setProjectCenterOpen(false);
-      setChatOpen(true);
+      // On small screens this is an overlay, not a sidebar. Keep the canvas
+      // reachable even when task discovery is still in progress on resume.
+      if (editorViewport.width > 720) setChatOpen(true);
       return;
     }
     if (historySwitchLocked) {
@@ -1497,7 +1649,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
         baseRevision: project.headRevision, summary: undo ? "撤销自动整理" : "自动整理节点",
         operations: after.map(item => ({ type: "moveNode" as const, nodeId: item.id, position: item.position }))
       }, validationCapabilities, { revisionId: revisionId(), now: nowIso() });
-      setProject(result.project);
+      commitEdit(project,result.project,undo?"恢复布局":"自动整理");
       setLayoutUndo(undo ? undefined : { projectId: project.id, before, after });
       setPendingPatch(undefined);
       setLayoutFocus(value => value + 1);
@@ -1530,6 +1682,20 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
     });
   }
 
+  async function persistScenePlan(nodeId:string,plan:WebModelingPlan,requestId:string) {
+    if(databaseBlocked||workflowBusy)throw Error('Scene workspace is locked');
+    const current=latestProject.current;
+    const node=current.graph.nodes.find(n=>n.id===nodeId&&n.capabilityId==='model.generate');
+    if(!node)throw Error('Scene owner changed');
+    const next=applyProjectPatch(current,{baseRevision:current.headRevision,summary:'保存网页导演场景（不生成）',operations:[
+      {type:'setNodeParams',nodeId,params:{...node.params,modelingPlan:JSON.parse(JSON.stringify(plan))}}
+    ]},validationCapabilities,{revisionId:revisionId(),now:nowIso()}).project;
+    await database.persist(next,false,{guard:()=>mounted.current&&latestProject.current===current,backup:true,commit:()=>{
+      setSceneSaveReceipt({projectId:current.id,nodeId,revision:next.headRevision,planKey:sceneReviewPlanKey(plan),requestId});
+      historyEdits.current.clear();latestProject.current=next;setProject(next);
+    }});
+  }
+
   function editCanvas(operations: ProjectPatchProposal["operations"], summary: string): boolean {
     if (databaseBlocked) { setExecutionError("项目数据库正在读取或切换，暂不修改画布。"); return false; }
     if (workflowBusy) { setExecutionError("流程执行中，画布已锁定；请先停止后续调度。"); return false; }
@@ -1540,8 +1706,8 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
       if(operations.some(op=>op.type==='setNodeParams' && op.params.modelingPlan &&
         project.graph.nodes.some(n=>n.id===op.nodeId && n.capabilityId==='model.generate' && JSON.stringify(n.params.modelingPlan)!==JSON.stringify(op.params.modelingPlan)))) {
         persistSceneChange(project,result.project);
-      }
-      setProject(result.project);
+        historyEdits.current.clear();setProject(result.project);
+      }else commitEdit(project,result.project,summary);
       setPlannerError("");
       setExecutionError("");
       return true;
@@ -1567,13 +1733,107 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
 
   function openAddMenu(point?: { x: number; y: number }): void {
     const rect = addButton.current?.getBoundingClientRect();
-    const x = point?.x ?? rect?.left ?? 22;
+    const x = point?.x ?? (rect ? rect.right + 12 : 22);
     const y = point?.y ?? rect?.top ?? window.innerHeight - 100;
     setMenuAnchor({
       left: Math.max(12, Math.min(x, window.innerWidth - 312)),
       bottom: Math.max(16, Math.min(window.innerHeight - y + 12, window.innerHeight - 320))
     });
     setAddMenuOpen(true);
+  }
+
+  function closeVideoResult() {
+    resultAction.current?.abort(); resultAction.current = undefined;
+    setVideoResult(undefined);
+  }
+
+  async function useVideoResult(action: 'tail' | 'insert', assetId: string) {
+    if (!videoResult || resultAction.current || frameLocked) return;
+    const snapshot = latestProject.current;
+    const { nodeId } = videoResult;
+    const request = new AbortController();
+    resultAction.current = request;
+    setVideoResult({ nodeId, busy: action === 'tail' ? '正在本机提取尾帧…' : '正在核对片段时长…' });
+    let stagedFile: string | undefined;
+    const guard = () => {
+      request.signal.throwIfAborted();
+      if (!mounted.current || resultLocked.current || latestProject.current !== snapshot) {
+        throw Error('项目或任务状态已变化，本次操作未应用。请核对版本后重试。');
+      }
+    };
+    try {
+      const asset = videoCandidates(snapshot, nodeId).find(item => item.id === assetId);
+      if (!asset) throw Error('所选视频不在当前节点中，请重新选择。');
+      let next: VideoProject;
+      if (action === 'tail') {
+        const tail = await prepareTailDraft(snapshot, nodeId, assetId, request.signal, providerBridge?.getVideoTail);
+        guard();
+        next = tail.project;
+        const frameId = tail.frame.id;
+        if (tail.file) {
+          if (snapshot.assetIndex[frameId]) throw Error('末帧素材编号已存在，未覆盖原文件。');
+          await saveLocalAssetFiles([{ projectId: snapshot.id, assetId: frameId, file: tail.file }]);
+          stagedFile = frameId;
+          guard();
+          const uri = URL.createObjectURL(tail.file);
+          next.assetIndex[frameId].uri = uri;
+          localAssetUrls.current.set(`${snapshot.id}:${frameId}`, uri); objectUrls.current.push(uri);
+        }
+        setCanvasUndo({ kind: 'frames', ids: [tail.nodeId], origin: nodeId,
+          addedFrame: snapshot.assetIndex[frameId] ? undefined : frameId,
+          projectId: snapshot.id, afterRevision: next.headRevision, before: snapshot.graph, after: next.graph });
+        setSelectedNodeId(tail.nodeId);
+      } else {
+        next = await insertVideoCandidate(snapshot, nodeId, assetId, request.signal);
+        guard();
+        setCanvasUndo({ kind: 'insert', name: asset.name, previous: snapshot.timeline, inserted: next.timeline,
+          projectId: snapshot.id, afterRevision: next.headRevision, before: snapshot.graph, after: next.graph });
+        setSelectedNodeId(nodeId);
+      }
+      commitEdit(snapshot,next,action==="tail"?"末帧续拍":"加入剪辑");
+      setVideoResult(undefined); setGroupSelection([]); setLayoutNotice(''); setExecutionError('');
+      if (editorViewport.width <= 720) setChatOpen(false);
+    } catch (error) {
+      if (stagedFile) await deleteLocalAssetFiles(snapshot.id, [stagedFile]).catch(() => {
+        if (mounted.current) setLocalAssetNotice('未应用草稿，本地临时末帧清理失败。');
+      });
+      if (mounted.current && !request.signal.aborted) {
+        const message = error instanceof Error ? error.message : '';
+        const reason = /Failed to fetch|NetworkError|timeout|timed out/i.test(message)
+          ? '未能连接本机媒体服务，请检查服务后重试。' : message;
+        setVideoResult({ nodeId, error: `${action === 'tail' ? '未能提取尾帧' : '未能加入剪辑'}，原项目未更改。${reason}` });
+      }
+    } finally {
+      if (resultAction.current === request) resultAction.current = undefined;
+    }
+  }
+
+  function openFrameDraft(source?: { nodeId: string; assetId: string }) {
+    if (frameLocked) return;
+    setFrameDraft({ projectId: project.id, revision: project.headRevision, source });
+  }
+
+  function createFrameDrafts(shots: { assetId: string; prompt: string }[]) {
+    if (!frameDraft || frameLocked) return;
+    const current = latestProject.current;
+    try {
+      if (current.id !== frameDraft.projectId || current.headRevision !== frameDraft.revision) {
+        throw Error('画布已变化，请重新打开并核对首帧。');
+      }
+      const { operations, ids } = buildFrameDrafts(current, shots, createId, frameDraft.source);
+      const next = applyProjectPatch(current, {
+        baseRevision: current.headRevision, summary: `从首帧创建 ${ids.length} 个视频草稿`, operations
+      }, validationCapabilities, { revisionId: revisionId(), now: nowIso() }).project;
+      setCanvasUndo({ kind: 'frames', projectId: current.id, afterRevision: next.headRevision,
+        before: current.graph, after: next.graph, ids, origin: frameDraft.source?.nodeId });
+      commitEdit(current,next,"视频建稿");
+      setFrameDraft(undefined); setAssetPicker(undefined); setInsertionPoint(undefined); setPendingAgentLink(undefined);
+      setGroupSelection([]); setLayoutNotice(''); setExecutionError('');
+      if (editorViewport.width <= 720) setChatOpen(false);
+      setSelectedNodeId(ids[0]);
+    } catch (error) {
+      setFrameDraft({ ...frameDraft, error: error instanceof Error ? error.message : '无法创建视频草稿，请核对首帧。' });
+    }
   }
 
   function openEditingNode(): void {
@@ -1665,8 +1925,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
       if(!window.confirm(['断开以下 '+cuts.length+' 条连线？',...wires,
           '保留所有节点和素材。'+stale+' 个结果会标记为过期，本次不执行生成。'].join('\n')))return;
       if(latestProject.current.headRevision!==project.headRevision || latestProject.current.id!==project.id)return;
-      latestProject.current=result.project;
-      setProject(result.project);
+      commitEdit(project,result.project,"修复循环依赖");
       setExecutionError('');setPlannerError('');
       setLayoutNotice('已解除循环依赖，断开 '+cuts.length+' 条连线。');
     }catch(error){setLayoutNotice(error instanceof Error?error.message:'无法安全修复，请核对节点输入。');}
@@ -2317,7 +2576,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
         affectedNodeIds: changed.map(item=>item.id),
         missingInputs: []
       }, validationCapabilities, { revisionId: revisionId(), now: nowIso() });
-      setProject(result.project);
+      commitEdit(current,result.project,"移动节点");
     } catch (error) {
       setPlannerError(error instanceof Error ? error.message : String(error));
     }
@@ -2336,24 +2595,98 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
       const operations=targets.flatMap(n=>canvasNodeDeleteOperations(current,n.id,deletionLocked));
       const next=applyProjectPatch(current,{baseRevision:current.headRevision,operations},validationCapabilities,{revisionId:revisionId(),now:nowIso()}).project;
       if(targets.some(n=>n.capabilityId==="timeline.compose") && !finalEditingNode(next))next.graph.autoEditingHubDismissed=true;
-      setLastDeletion({projectId:current.id,afterRevision:next.headRevision,before:current.graph,after:next.graph,
+      setCanvasUndo({kind:'delete',projectId:current.id,afterRevision:next.headRevision,before:current.graph,after:next.graph,
         title:targets.length===1?targets[0].title:`${targets.length} 个节点`,edges:current.graph.edges.length-next.graph.edges.length});
-      latestProject.current=next;setProject(next);
+      commitEdit(current,next,"删除节点");
       if(ids.includes(selectedNodeId))setSelectedNodeId("");
       setGroupSelection(previous=>previous.filter(id=>!ids.includes(id)));
       setLayoutNotice("");setExecutionError("");
     } catch(error){setLayoutNotice(error instanceof Error?error.message:"删除失败");}
   }
 
-  function undoNodeDeletion() {
+  function commitEdit(before:VideoProject,after:VideoProject,label:string){
+    historyEdits.current.record(before,after,label);
+    latestProject.current=after;
+    setProject(after);
+  }
+  const dialogHistory = {
+    undo:frameLocked?undefined:historyEdits.current.label(project),
+    redo:frameLocked?undefined:historyEdits.current.label(project,true),
+    travel:(redo:boolean)=>travelEdit(redo,true)
+  };
+  function travelEdit(redo:boolean,inDialog=false){
+    if(frameLocked||latestProject.current.id!==project.id||latestProject.current.headRevision!==project.headRevision)return;
     const current=latestProject.current;
-    if(deletionLocked || !lastDeletion || current.id!==lastDeletion.projectId || current.headRevision!==lastDeletion.afterRevision)return;
-    // Jobs can update a node without advancing the revision. Never restore over such changes.
-    if(JSON.stringify([current.graph.nodes,current.graph.edges])!==JSON.stringify([lastDeletion.after.nodes,lastDeletion.after.edges])){
-      setLastDeletion(undefined);setLayoutNotice("画布已更新，无法撤销上次删除。");return;
+    const label=historyEdits.current.label(current,redo);
+    if(!label)return;
+    const next=historyEdits.current.step(current,redo,revisionId(),nowIso());
+    if(!next){setLayoutNotice('项目已更新，编辑记录已清空。');return;}
+    latestProject.current=next;setProject(next);setCanvasUndo(undefined);
+    if(!inDialog){setSelectedNodeId('');setGroupSelection([]);setCollapsed([]);}
+    else{
+      const ids=new Set(next.graph.nodes.map(n=>n.id));
+      setGroupSelection(prev=>prev.filter(id=>ids.has(id)));
+      if(selectedNodeId&&!ids.has(selectedNodeId))setSelectedNodeId('');
+      if(adviceNode&&!ids.has(adviceNode.id))setAdviceNode(undefined);
     }
-    const next={...current,headRevision:revisionId(),updatedAt:nowIso(),graph:{...lastDeletion.before,viewport:current.graph.viewport}};
-    latestProject.current=next;setProject(next);setLastDeletion(undefined);setLayoutNotice(`已恢复「${lastDeletion.title}」`);
+    setLayoutNotice((redo?'已重做':'已撤销')+label);
+  }
+  function focusSelection(ids:string[]){
+    setToolsOpen(false);
+    void flowInstance.current?.fitView({nodes:ids.length?ids.map(id=>({id})):undefined,padding:.25,maxZoom:1,duration:studioMotionDuration()});
+  }
+  function alignNodes(axis:Alignment){
+    if(frameLocked||layoutLocked||fullSceneBusy)return;
+    const ids=new Set(selectedIds);
+    const moves=alignSelection((flowInstance.current?.getNodes()??[]).filter(n=>ids.has(n.id)&&!n.hidden),axis);
+    if(moves.length<2)return;
+    const label=axis==='row'?'横向对齐':'纵向对齐';
+    if(editCanvas(moves.map(m=>({type:'moveNode' as const,nodeId:m.id,position:m.position})),label)){
+      setLayoutNotice(label+' · '+moves.length+' 个节点');
+      focusSelection(selectedIds);
+    }
+  }
+  function groupNodes(remove:boolean){
+    if(frameLocked || selectedIds.length<(remove?1:2))return;
+    const next=assignGroup(project,selectedIds,remove?undefined:createId('group'));
+    commitEdit(project,{...next,updatedAt:nowIso(),headRevision:revisionId()},remove?'取消分组':'创建分组');
+    setToolsOpen(true);
+  }
+  function newVersion(node:StudioNode){
+    if(frameLocked)return;
+    try{
+      const {operations,id}=variation(project,node);
+      if(!editCanvas(operations,'新建局部版本'))return;
+      setToolsOpen(false);setMulti(false);setGroupSelection([]);setSelectedNodeId(id);
+      setLayoutNotice('已保留原结果。请核对新版本参数，再点击生成。');
+    }catch(error){setLayoutNotice((error as Error).message);}
+  }
+  function undoCanvasChange() {
+    const current = latestProject.current;
+    if (deletionLocked || !canvasUndo || current.id !== canvasUndo.projectId || current.headRevision !== canvasUndo.afterRevision) return;
+    if (canvasUndo.kind !== 'delete' && pendingPatch) return;
+    // A job can update nodes without a revision. Only viewport changes are safe to ignore.
+    const beforeUndo = { ...canvasUndo.after, viewport: current.graph.viewport };
+    if (JSON.stringify(current.graph) !== JSON.stringify(beforeUndo) ||
+        (canvasUndo.kind === 'insert' && JSON.stringify(current.timeline) !== JSON.stringify(canvasUndo.inserted))) {
+      setCanvasUndo(undefined); setLayoutNotice('画布已更新，无法撤销上次操作。'); return;
+    }
+    const next = { ...current, headRevision: revisionId(), updatedAt: nowIso(),
+      graph: { ...canvasUndo.before, viewport: current.graph.viewport } };
+    if (canvasUndo.kind === 'insert') next.timeline = canvasUndo.previous;
+    if (canvasUndo.kind === 'frames' && canvasUndo.addedFrame) {
+      // Drop only this reference. Local bytes can still belong to saved project history.
+      next.assetIndex = { ...current.assetIndex };
+      delete next.assetIndex[canvasUndo.addedFrame];
+    }
+    if(!historyEdits.current.step(current,false,next.headRevision,next.updatedAt)){setCanvasUndo(undefined);return;}
+    latestProject.current = next; setProject(next); setCanvasUndo(undefined);
+    if (canvasUndo.kind === 'insert') setLayoutNotice('已撤销加入剪辑');
+    else if (canvasUndo.kind === 'frames') {
+      setGroupSelection([]); setSelectedNodeId(canvasUndo.origin ?? '');
+      if (!canvasUndo.origin) setLayoutFocus(value => value + 1);
+      setLayoutNotice(`已撤销 ${canvasUndo.ids.length} 个视频草稿`);
+    } else setLayoutNotice(`已恢复「${canvasUndo.title}」`);
   }
   function syncCanvasSelection(ids:string[]):void {
     if(ids.length===canvasSelection.current.length && ids.every(id=>canvasSelection.current.includes(id)))return;
@@ -2361,18 +2694,19 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
     setSelectedNodeId('');setGroupSelection(ids);
   }
   const selectNode: NodeMouseHandler = (event, node) => {
-    if(event.shiftKey||event.metaKey||event.ctrlKey){
+    if(multi||event.shiftKey||event.metaKey||event.ctrlKey){
       const next=new Set(selectedIds);
       if(next.has(node.id))next.delete(node.id);else next.add(node.id);
       setSelectedNodeId("");setGroupSelection([...next]);return;
     }
     setGroupSelection([]);
+    if (editorViewport.width <= 720) setChatOpen(false);
     setSelectedNodeId(node.id);
     if (project.graph.nodes.find(item => item.id === node.id)?.capabilityId === "code.video") setCodeVideoEditorMode("dialog");
     setInspectorNavigation({ nodeId: node.id, tab: 'content' });
   };
 
-  async function importFiles(files: FileList | null): Promise<void> {
+  async function importFiles(files: FileList | File[] | null): Promise<void> {
     if (workflowBusy || localAssetsBusy || importingFiles.current) return;
     if (!files?.length) return;
     if (files.length === 1 && /\.(md|markdown)$/i.test(files[0].name)) {
@@ -2860,7 +3194,12 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
     }
   }
 
-  if (projectCenterOpen) return <ProjectCenter bridge={providerBridge} ready={database.enabled && database.status === "ready" && !databaseBusy} currentProjectId={hasMeaningfulProject(project) ? project.id : ""} error={historyError || database.error} notice={backgroundActive ? `「${project.title}」后台任务正在运行，可进入当前工作区查看进度。编辑和项目切换暂时停用。` : projectDeletionNotice} onDelete={providerBridge?.deleteStoredProject && providerBridge.finishStoredProjectDeletion ? async card => {
+  // A launcher shortcut can arrive before the active project's conversation
+  // has loaded. Do not consume it early: flush() must still guard real errors.
+  const waitingForConversation = hasMeaningfulProject(project) && chatHistory.enabled && !chatHistory.ready && !chatHistory.error;
+  const libraryReady = database.enabled && database.status === "ready" && !databaseBusy && !waitingForConversation;
+  const recovery=<DraftRecovery db={database} locked={historySwitchLocked||databaseBlocked||Boolean(pendingPatch)}/>;
+  if (projectCenterOpen) return <>{recovery}<ProjectCenter {...entry} initialContinueId={database.drafts.some(d=>d.project.id===entry.initialContinueId)?undefined:entry.initialContinueId} onEntryHandled={() => setEntry({ initialCreationBrief: undefined, initialContinueId: undefined })} bridge={providerBridge} ready={libraryReady} currentProjectId={hasMeaningfulProject(project) ? project.id : ""} error={historyError || database.error} notice={automation.lookupFailed?'Agent 状态暂不可用，可进入当前工作区，从画布编辑打开 Agent 任务核对。':backgroundActive ? `「${project.title}」后台任务正在运行，可进入当前工作区查看进度。编辑和项目切换暂时停用。` : projectDeletionNotice} onDelete={providerBridge?.deleteStoredProject && providerBridge.finishStoredProjectDeletion ? async card => {
     if (historySwitchLocked || databaseOperation.current) throw new Error('仍有操作进行中，请先结束后删除项目。');
     databaseOperation.current = true; setDatabaseBusy(true); setProjectDeletionNotice('');
     try {
@@ -2873,7 +3212,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
   } : undefined} onRetry={() => { setHistoryError(""); if (database.status === "error") database.retry(); }} onExit={onExit} onCreate={createManagedProject} onOpen={async record => { await switchHistoricalProject(record.project); }} onEdit={async (record, info) => {
     if(backgroundActive && record.project.id===project.id)throw Error('后台任务运行中，暂时无法修改当前项目信息。');
     await database.updateInfo(record, info);
-  }} onArchive={async card => { await database.archive(card); }} />;
+  }} onArchive={async card => { await database.archive(card); }} /></>;
 
   const currentToolActivity = piEnabled && providerBridge && piAuditRequest.projectId === project.id ? <PiExecutionPanel engine={piAuditRequest.engine ?? chatEngine} bridge={providerBridge} requestId={piAuditRequest.requestId} active={planning} onExecution={effect => {
             const current = latestProject.current;
@@ -2932,7 +3271,8 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
       </details> : undefined} />;
   }
   return (
-    <>
+    <CanvasImageAnchors project={project} frameDraft={frameLocked?undefined:openFrameDraft} verify={async ids=>{if(!providerBridge?.verifyProjectImages)throw Error('本机宿主不支持图片来源核对。');if(database.enabled&&!(await database.flush()))throw Error('请先保存项目，再核对图片。');return providerBridge.verifyProjectImages({projectId:project.id,assetIds:ids});}} locked={historySwitchLocked||databaseBlocked||Boolean(pendingPatch)||workflowBusy} manifest={node=>providers.find(p=>p.id===node.providerBinding?.connectionId)?.manifestId??''} apply={editCanvas}>
+    {recovery}
     {databaseBlocked && <div className="studio-database-loading" role={database.status === "error" ? "alert" : "status"}>
       <strong>{database.status === "error" ? "项目数据库无法读取，原数据未覆盖" : databaseBusy ? "正在保存并切换项目…" : "正在读取本机 SQLite 项目库…"}</strong>
       {database.status === "error" && <><p>请先保留当前项目备份，再重试数据库连接。</p><button type="button" onClick={database.retry}>重试数据库连接</button><button type="button" onClick={() => {
@@ -2960,10 +3300,11 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
         evidencePanel={<MediaEvidencePanel project={project} nodeId={selectedNode.id} bridge={providerBridge} models={listedModels} refresh={mediaEvidenceRefresh} disabled={layoutLocked}/>}
         onClose={() => { setExportRevision(undefined);setSelectedNodeId(""); setSourceAssetId(""); }}
         onConnect={operations => editCanvas(operations, "产物节点汇入剪辑")}
-        onEdit={(operations, baseRevision) => {
-          if (layoutLocked) throw Error("当前任务正在执行，暂时锁定剪辑。");
+        onEdit={(operations, baseRevision, direction) => {
+          if (frameLocked) throw Error("当前任务正在执行，暂时锁定剪辑。");
           const next = editTimelineNode(latestProject.current, selectedNode.id, operations, baseRevision, revisionId());
-          setProject(next); return next.headRevision;
+          historyEdits.current.timeline(latestProject.current,next,direction);
+          latestProject.current=next;setProject(next);return next.headRevision;
         }}
         onExport={async (blob, snapshot, signal) => {
           await saveEditingMovie(blob,snapshot,selectedNode.id,signal);
@@ -2997,7 +3338,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
       {shortcutsOpen ? <div className="studio-add-backdrop" onClick={() => setShortcutsOpen(false)}>
         <section className="studio-asset-picker" role="dialog" aria-modal="true" aria-label="画布快捷键" onClick={event => event.stopPropagation()} onKeyDown={event => { if (event.key === "Escape") setShortcutsOpen(false); }}>
           <header><strong>画布快捷键</strong><button autoFocus aria-label="关闭快捷键" onClick={() => setShortcutsOpen(false)} type="button"><X size={18} /></button></header>
-          <dl className="studio-shortcuts"><div><dt>选择 / 框选</dt><dd>V · Shift 点击可多选</dd></div><div><dt>全选节点</dt><dd>Ctrl / ⌘ + A</dd></div><div><dt>复制 / 粘贴节点</dt><dd>Ctrl / ⌘ + C / V</dd></div><div><dt>创建副本</dt><dd>Ctrl / ⌘ + D</dd></div><div><dt>移动画布</dt><dd>H</dd></div><div><dt>删除节点</dt><dd>卡片垃圾桶或 Delete / Backspace</dd></div><div><dt>撤销最近一次删除</dt><dd>Ctrl / ⌘ + Z</dd></div><div><dt>添加节点</dt><dd>双击空白处</dd></div><div><dt>缩放</dt><dd>Ctrl + 滚轮</dd></div><div><dt>关闭详情</dt><dd>Esc</dd></div></dl>
+          <dl className="studio-shortcuts"><div><dt>选择 / 框选</dt><dd>V · Shift 点击可多选</dd></div><div><dt>全选节点</dt><dd>Ctrl / ⌘ + A</dd></div><div><dt>复制 / 粘贴节点</dt><dd>Ctrl / ⌘ + C / V</dd></div><div><dt>创建副本</dt><dd>Ctrl / ⌘ + D</dd></div><div><dt>移动画布</dt><dd>H</dd></div><div><dt>删除节点</dt><dd>卡片垃圾桶或 Delete / Backspace</dd></div><div><dt>撤销 / 重做编辑</dt><dd>Ctrl / ⌘ + Z / Shift + Z</dd></div><div><dt>分组 / 取消分组</dt><dd>Ctrl / ⌘ + G / Shift + G</dd></div><div><dt>适应画布 / 定位选区</dt><dd>Shift + 1 / 2</dd></div><div><dt>画布编辑</dt><dd>右键节点或空白处</dd></div><div><dt>查看快捷键</dt><dd>?</dd></div><div><dt>添加节点</dt><dd>双击空白处</dd></div><div><dt>缩放</dt><dd>Ctrl + 滚轮</dd></div><div><dt>关闭详情</dt><dd>Esc</dd></div></dl>
         </section>
       </div> : null}
       {addMenuOpen ? <StudioAddMenu source={pendingAgentLink?{title:project.graph.nodes.find(node=>node.id===pendingAgentLink.nodeId)?.title??"当前节点",port:portLabel(pendingAgentLink.portId)}:undefined} anchor={menuAnchor} onAdd={addCanvasNode} onClose={closeAddMenu}
@@ -3005,9 +3346,20 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
         onUpload={() => { closeAddMenu(); uploadInput.current?.click(); }}
         onLibrary={() => { setAddMenuOpen(false); setAssetPicker("all"); }}
         onHistory={() => { setAddMenuOpen(false); setAssetPicker("generated"); }} /> : null}
+      {videoResult && <VideoResultDialog project={project} nodeId={videoResult.nodeId} busy={videoResult.busy}
+        locked={frameLocked || !!videoResult.busy} onClose={closeVideoResult}
+        error={frameLocked ? '请先结束当前任务或处理待审批方案。' : videoResult.error ?? ''}
+        onSelect={() => setVideoResult({ nodeId: videoResult.nodeId })}
+        onTail={id => void useVideoResult('tail', id)} onInsert={id => void useVideoResult('insert', id)}/>}
+      {frameDraft && <FrameDraftDialog images={assets} initialAssetId={frameDraft.source?.assetId}
+        locked={frameLocked} error={frameLocked ? '请先结束当前任务或处理待审批方案。' : frameDraft.error ?? ''}
+        onCancel={() => setFrameDraft(undefined)} onCreate={createFrameDrafts}/>}
       {assetPicker ? <div className="studio-add-backdrop" onClick={() => setAssetPicker(undefined)}>
         <section role="dialog" aria-modal="true" aria-label="选择项目素材" className="studio-asset-picker" onClick={event => event.stopPropagation()} onKeyDown={event => { if (event.key === "Escape") setAssetPicker(undefined); }}>
           <header><strong>{assetPicker === "generated" ? "本项目生成历史" : "项目素材库"}</strong><button autoFocus aria-label="关闭素材选择" onClick={() => setAssetPicker(undefined)} type="button"><X size={18} /></button></header>
+          <button type="button" className="studio-picker-frames" disabled={frameLocked} onClick={() => openFrameDraft()}>
+            <Film size={17} aria-hidden="true"/> 从项目图片创建视频草稿 <span>可多选</span>
+          </button>
           <p>选择已有素材，添加到画布中复用。</p>
           {assets.filter(asset => assetPicker === "all" || asset.provenance.source === "generated").map(asset => <button className="studio-picker-item" key={asset.id} onClick={() => addCanvasNode("asset.import", asset.name, asset)} type="button">{assetIcon(asset.kind)}<span>{asset.name}</span><Plus size={15} /></button>)}
           {!assets.some(asset => assetPicker === "all" || asset.provenance.source === "generated") ? <p>暂无可选素材。上传文件或生成素材后会显示在这里。</p> : null}
@@ -3100,6 +3452,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
           {localAssetNotice && <p role="status">{localAssetNotice}</p>}
           {visibleAssets.map(asset => (
             <article className={`studio-asset-row${sourceAssetId === asset.id ? " is-selected" : ""}`} data-asset-id={asset.id} key={asset.id}>
+              {asset.kind==='image'&&<AnchorImage compact asset={asset} characterId={characterCards.find(c=>c.referenceAssetIds?.includes(asset.id))?.id}/>}
               <button type="button" className="studio-asset-preview" aria-label={`预览素材：${asset.name}`} aria-pressed={sourceAssetId === asset.id} onClick={() => { setSourceAssetId(asset.id); openEditingNode(); }}>
               <span className={`studio-asset-icon kind-${asset.kind}`}>
                 {asset.kind === "image" ? <StudioAssetImage uri={asset.uri} /> : assetIcon(asset.kind)}
@@ -3136,6 +3489,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
                 <ArrowLeft size={18} />
               </button>
             ) : null}
+            <Clapperboard className="project-slate" size={20} aria-hidden />
             <div>
               <strong title={project.title}>{project.title}</strong>
               <span>{project.renderSettings.width} × {project.renderSettings.height} · {project.renderSettings.fps} FPS</span>
@@ -3145,9 +3499,18 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
           <span className="studio-autosave-status" role="status">{database.error || localPersistence.projectSaveError ? "保存异常" : database.status === "loading" ? "正在读取…" : "自动保存"}</span>
           <div className="studio-toolbar-actions">
             <button aria-label="打开素材库" className="studio-mobile-assets-toggle studio-icon-button" onClick={() => setMobileAssetsOpen(true)} title="打开素材库" type="button"><ImageIcon size={17} /></button>
-            <button aria-label={chatOpen ? "收起 Agent" : "打开 Agent"} title={chatOpen ? "收起 Agent" : "打开 Agent"} aria-expanded={chatOpen} className="studio-agent-toggle" onClick={() => setChatOpen(value => !value)} type="button"><Sparkles size={16} /><span>Agent</span></button>
+            <div role="group" aria-label="剪辑与预览" className="cut-tools">
+              <button type="button" aria-label="打开剪辑节点" title="打开剪辑节点" disabled={layoutLocked} onClick={() => openEditingNode()}><Film size={16} /><span>剪辑</span></button>
+              <button type="button" aria-label="预览成片" title={finalEditingNode(project) ? '在剪辑工作区预览成片' : '先添加剪辑节点'} disabled={layoutLocked || !finalEditingNode(project)} onClick={() => {
+                const target = finalEditingNode(project);
+                if (!target) return;
+                closeAddMenu();
+                setSourceAssetId('');
+                setSelectedNodeId(target.id);
+              }}><Play size={15} /><span>预览</span></button>
+            </div>
             <button aria-label="导出视频" title="导出视频" className="studio-history-button" type="button" disabled={historySwitchLocked || databaseBlocked} onClick={() => setDeliveryOpen(true)}><Download size={17} /><span>导出视频</span></button>
-            <button className="studio-agent-toggle" type="button" aria-label="打开剪辑节点" title="打开剪辑节点" disabled={layoutLocked} onClick={() => openEditingNode()}><Film size={15} /><span>剪辑</span></button>
+            <button ref={agentToggle} aria-label={chatOpen ? "收起 Agent" : "打开 Agent"} title={chatOpen ? "收起 Agent" : "打开 Agent"} aria-expanded={chatOpen} className="studio-agent-toggle" onClick={() => setChatOpen(value => !value)} type="button">{chatOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}<span>Agent</span></button>
             <details className="studio-toolbar-more" onKeyDown={event => { if (event.key === "Escape") { event.currentTarget.open = false; event.currentTarget.querySelector("summary")?.focus(); } }}>
               <summary aria-label="项目操作" title="项目操作"><MoreHorizontal size={18} /></summary>
               <div onClick={event => { if ((event.target as HTMLElement).closest("button")) event.currentTarget.parentElement?.removeAttribute("open"); }}>
@@ -3158,7 +3521,6 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
                   title={selectedNode?'只运行「'+selectedNode.title+'」及必要上游':'请先选中目标节点'}
                   disabled={!selectedNode || !!cycle || historySwitchLocked || !!pendingPatch || !providerBridge?.startWorkflow}
                   onClick={()=>selectedNode && startWorkflow({targetNodeId:selectedNode.id})}><Play size={15}/><span>运行到选中节点</span></button>
-                <button className="studio-agent-toggle" aria-label="运行流程" disabled={!!cycle || workflowBusy || localAssetsBusy || Boolean(activeNodeJob) || planning || !providerBridge?.startWorkflow} onClick={() => void startWorkflow()} type="button"><Play size={15} /><span>运行流程</span></button>
                 <button className="studio-agent-toggle" aria-label="让 Agent 检查当前画布" type="button" disabled={workflowBusy || planning || databaseBlocked} onClick={() => { setChatOpen(true); setPrompt("请先调用工具检查当前画布的节点、输入、模型适配和原任务状态，列出真实阻塞与建议。不要应用修改或执行生成；没有分析工具的能力请明确说明。"); }}><Sparkles size={15} /><span>Agent 检查画布</span></button>
                 <hr />
                 <button aria-label="模型与中转配置" className="studio-history-button" onClick={() => setSettingsOpen(true)} type="button"><Server size={17} /><span>模型与中转配置</span></button>
@@ -3167,6 +3529,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
           </div>
         </header>
         <div className="studio-toolbar-activity">
+          {automation.lookupFailed&&<button type="button" onClick={()=>setMonitorOpen(true)}>核对 Agent 状态</button>}
           {(automation.task || automation.busy || automation.error) && <span role="status">
             Agent：{automation.waitingForAgent ? "等待当前请求结束" : automation.task ? (automation.task.status !== 'running' && automation.task.settling ? '正在收尾已提交的操作' : (automation.task.kind === 'node' ? nodeTaskPhase[automation.task.phase] : automationPhase[automation.task.phase])) : '正在确认任务状态'}{automation.error && ` · ${nodeTaskError(automation.error)}`}
             {automation.task && project.graph.nodes.some(node=>node.id===automation.task?.nodeId) && <button type="button" aria-label="查看 Agent 执行进度" onClick={()=>openNodeTask(automation.task!.nodeId)}>进度与记录</button>}
@@ -3175,12 +3538,34 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
           {motionExport.task && <MotionRenderProgress task={motionExport.task} cancelling={motionExport.cancelling} onOpen={()=>setMotionProgressOpen(true)} onCancel={()=>void motionExport.cancel()}/>}
         </div></>, toolbarTarget)}
 
-        <section aria-label="Studio canvas workspace" className="studio-canvas-shell">
+        <section aria-label="Studio canvas workspace" className="studio-canvas-shell" data-selecting={multi} onContextMenu={event=>{
+          if(!(event.target instanceof Element)||event.target.closest('input,textarea,[contenteditable=true],select,video'))return;
+          const id=event.target.closest<HTMLElement>('.react-flow__node')?.dataset.id;
+          if(!id&&!event.target.matches('.react-flow__pane,.react-flow__nodesselection-rect'))return;
+          event.preventDefault();
+          if(id&&!selectedIds.includes(id)){setSelectedNodeId('');setGroupSelection([id]);}
+          if(!id&&event.target.matches('.react-flow__pane')){setSelectedNodeId('');setGroupSelection([]);}
+          const rect=event.currentTarget.getBoundingClientRect();
+          setContextPoint(rect.width<650?undefined:{
+            left:Math.max(12,Math.min(rect.width-322,event.clientX-rect.left)),
+            top:Math.max(58,Math.min(rect.height-590,event.clientY-rect.top))
+          });
+          setToolsOpen(true);
+        }} onClickCapture={event=>{
+          if(!multi || !(event.target instanceof Element))return;
+          const id=event.target.closest<HTMLElement>('.react-flow__node')?.dataset.id;
+          if(!id || event.target.closest('input,textarea,select,[contenteditable=true]'))return;
+          event.preventDefault();event.stopPropagation();
+          setSelectedNodeId('');
+          setGroupSelection(selectedIds.includes(id)?selectedIds.filter(x=>x!==id):[...selectedIds,id]);
+        }}>
           {cycle && <div className="studio-cycle-warning" role="alert">
             <span>{cycle.message}</span>
             <button type="button" disabled={deletionLocked || !!pendingPatch} onClick={repairCycles}>检查并修复环路</button>
           </div>}
           <div className="canvas-view-bar">
+          <div className="canvas-workflow-tools" role="group" aria-label="工作流操作">
+          <button className="canvas-run" aria-label="运行流程" title="运行流程" disabled={!!cycle || workflowBusy || localAssetsBusy || Boolean(activeNodeJob) || planning || !providerBridge?.startWorkflow} onClick={() => void startWorkflow()} type="button"><Play size={15} />运行流程</button>
           <details aria-label="Dynamic production flow" className="studio-production-flow">
             <summary><span className="studio-live-dot" />生产过程 <span>{nodes.length} 节点</span><span className="canvas-link-count">{project.graph.edges.length} 连线</span><ChevronDown size={12} /></summary>
             <div>
@@ -3194,24 +3579,131 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
             </div>
             <small>{cycle ? '请先处理循环依赖' : productionFlow.nodes.some(node => node.phase === "evaluation") ? "质检失败仅返工问题分支" : "方案需包含质检回路"}</small>
           </details>
+          </div>
             <div className="studio-canvas-statusbar" role="group" aria-label="画布视图">
               <button aria-label="资产管理" title="资产管理" aria-expanded={mobileAssetsOpen} onClick={() => setMobileAssetsOpen(value => !value)} type="button"><FolderOpen size={16} /><span>资产管理</span></button>
               <span className="studio-status-divider" />
               <button type="button" className="cast-toggle" aria-label="角色预览" title="角色预览" aria-expanded={castOpen} aria-controls={castOpen?'canvas-cast':undefined}
                 onClick={()=>setCastOpen(value=>!value)}><UsersRound size={16}/><span>角色预览</span></button>
+              <span className="view-rule" />
+              <button aria-label="画布编辑" title="画布编辑与分组" aria-expanded={toolsOpen} type="button" onClick={()=>{setContextPoint(undefined);setToolsOpen(!toolsOpen);}}><Layers3 size={16}/></button>
               <button aria-label="切换小地图" title="小地图" aria-pressed={minimapOpen} onClick={() => setMinimapOpen(value => !value)} type="button"><MapIcon size={16} /></button>
               <button aria-label="切换节点连线" title="节点连线" aria-pressed={edgesVisible} onClick={() => setEdgesVisible(value => !value)} type="button"><Link2 size={16} /></button>
               <button aria-label="网格吸附" title="网格吸附" aria-pressed={snapEnabled} onClick={() => setSnapEnabled(value => !value)} type="button"><Grid3X3 size={16} /></button>
-              <button aria-label="适应画布" title="适应画布" onClick={() => void flowInstance.current?.fitView({ padding: 0.25, maxZoom: 1, duration:studioMotionDuration() })} type="button"><Maximize2 size={16} /></button>
-              <select aria-label="画布缩放" value={String(Math.round(canvasZoom * 100))} onChange={event => void flowInstance.current?.zoomTo(Number(event.target.value) / 100,{duration:studioMotionDuration()})}>
-                {[...new Set([25, 50, 75, 100, 150, 200, Math.round(canvasZoom * 100)])].sort((a, b) => a - b).map(zoom => <option key={zoom} value={zoom}>{zoom}%</option>)}
-              </select>
             </div>
           </div>
-          {castOpen && <CanvasCastPreview key={project.id} project={project} getTail={providerBridge?.getVideoTail} close={()=>setCastOpen(false)} locate={id=>{
+          {castOpen && <CanvasCastPreview key={'cast-'+project.id} project={project} getTail={providerBridge?.getVideoTail} close={()=>setCastOpen(false)} locate={id=>{
             setCastOpen(false);setGroupSelection([]);setSelectedNodeId(id);setInspectorNavigation({nodeId:id,tab:'content'});
             requestAnimationFrame(()=>{void flowInstance.current?.fitView({nodes:[{id}],padding:0.25,maxZoom:1,duration:studioMotionDuration()});});
           }}/>}
+          {multi&&!toolsOpen&&<button type="button" className="canvas-multi-exit" onClick={()=>setMulti(false)}>结束多选 · {selectedIds.length}</button>}
+          {toolsOpen && <section className="canvas-edits" aria-label="编辑选区" style={contextPoint&&{...contextPoint,right:'auto',maxHeight:'calc(100% - '+(contextPoint.top+64)+'px)'}}>
+            <header><strong>画布编辑 · 已选 {selectedIds.length}</strong><button type="button" onClick={()=>setToolsOpen(false)}>收起</button></header>
+            <div>
+              <button type="button" aria-pressed={multi} onClick={()=>{setMulti(!multi);setPanMode(false);setToolsOpen(false);}}>连续多选</button>
+              <button type="button" aria-pressed={partial} onClick={()=>setPartial(!partial)}>{partial?'相交框选':'完整框选'}</button>
+              <button type="button" onClick={()=>{setSelectedNodeId('');setGroupSelection(visibleIds().filter(id=>!selectedIds.includes(id)));}}>反选</button>
+              <button type="button" onClick={()=>{setSelectedNodeId('');setGroupSelection(visibleIds());}}>全选可见</button>
+              <button type="button" disabled={frameLocked||selectedIds.length<2} onClick={()=>groupNodes(false)}>创建分组</button>
+              <button type="button" disabled={frameLocked||!project.graph.nodes.some(n=>n.groupId&&selectedIds.includes(n.id))} onClick={()=>groupNodes(true)}>取消分组</button>
+            </div>
+            <div>
+              <button type="button" disabled={frameLocked||layoutLocked||selectedIds.length<2} onClick={()=>alignNodes('row')}>横向对齐</button>
+              <button type="button" disabled={frameLocked||layoutLocked||selectedIds.length<2} onClick={()=>alignNodes('column')}>纵向对齐</button>
+              <button type="button" disabled={!selectedIds.length} onClick={()=>focusSelection(selectedIds)}>定位选区</button>
+            </div>
+            {groups.map(([id,ids],i)=><div key={id}>
+              <button type="button" onClick={()=>{setCollapsed(prev=>prev.filter(x=>x!==id));setSelectedNodeId('');setGroupSelection(ids);}}>选择组 {i+1} · {ids.length} 个</button>
+              <button type="button" onClick={()=>{
+                setCollapsed(prev=>prev.includes(id)?prev.filter(x=>x!==id):[...prev,id]);
+                setSelectedNodeId('');setGroupSelection([]);
+              }}>{collapsed.includes(id)?'展开':'折叠'}组 {i+1}</button>
+            </div>)}
+            <div>
+              <button type="button" disabled={frameLocked||!historyEdits.current.label(project)} onClick={()=>travelEdit(false)}>撤销编辑</button>
+              <button type="button" disabled={frameLocked||!historyEdits.current.label(project,true)} onClick={()=>travelEdit(true)}>重做编辑</button>
+              <small>Ctrl+Z 撤销 · Ctrl+Shift+Z 重做 · Ctrl+G 分组。折叠只影响显示。</small>
+            </div>
+            <div>
+              {versions.length>0&&<button type="button" onClick={()=>setCheckAssets(versions)}>画面质检</button>}
+              {versions.length>0&&<button type="button" onClick={()=>setFullPreview(versions[0])}>全屏预览</button>}
+              <button type="button" disabled={versions.length<2} onClick={()=>setCompare(true)}>版本对比 · {versions.length}</button>
+              <button type="button" disabled={frameLocked||selectedIds.length!==1} onClick={()=>{
+                const source=project.graph.nodes.find(n=>n.id===selectedIds[0]);if(source)newVersion(source);
+              }}>局部重生成</button>
+              <small>对比所选节点的本地图片或视频。重生成先创建待审批副本，保留旧版及下游连线。</small>
+            </div>
+            <div><button type="button" onClick={()=>setMonitorOpen(true)}>Agent 任务</button>
+              <button type="button" onClick={()=>setRecipeOpen(true)}>节点注册</button>
+              {selectedIds.length===1&&project.graph.nodes.some(n=>n.id===selectedIds[0]&&n.capabilityId==='video.generate')&&
+                <button type="button" onClick={()=>setFramePairId(selectedIds[0])}>首尾帧配对</button>}
+              <button type="button" onClick={()=>setAssetShelf(true)}>素材管理</button>
+              {selectedIds.length===1&&<button type="button" onClick={()=>setAdviceNode(project.graph.nodes.find(n=>n.id===selectedIds[0]))}>模型助手</button>}{linkedBoards(project).length>0&&<button type="button" onClick={()=>setBatchOpen(true)}>分镜批改</button>}<button type="button" onClick={()=>setVisualLibrary(true)}>视觉库</button><button type="button" onClick={()=>setSelectionAssistant(true)}>选区助手</button><small>项目约定 · 角色审阅 · 批量改稿</small></div>
+            <MediaTools key={JSON.stringify([project.id,...selectedIds])} project={project} locked={frameLocked}
+              node={selectedIds.length===1?project.graph.nodes.find(n=>n.id===selectedIds[0]):undefined}
+              clipboard={parameterCopy} copy={setParameterCopy} patch={editCanvas}
+              save={(graph,label)=>{if(!frameLocked)commitEdit(project,{...project,graph,headRevision:revisionId(),updatedAt:nowIso()},label);}}
+              position={()=>flowInstance.current?.screenToFlowPosition({x:window.innerWidth/2-150,y:window.innerHeight/2-100})??{x:60,y:60}}
+              select={id=>{setToolsOpen(false);setGroupSelection([]);setMulti(false);setSelectedNodeId(id);}}/>
+            <ViewBookmarks key={project.id} projectId={project.id} current={()=>flowInstance.current?.getViewport()}
+              go={view=>{manualCanvasGesture.current=true;setToolsOpen(false);void flowInstance.current?.setViewport(view,{duration:studioMotionDuration()});}}/>
+          </section>}
+          {adviceNode&&project.graph.nodes.some(n=>n.id===adviceNode.id)&&<ModelAdviceDialog history={dialogHistory} key={'advice-'+project.id} project={project}
+            node={project.graph.nodes.find(n=>n.id===adviceNode.id)!} providers={savedProviders} models={listedModels}
+            locked={frameLocked||providerBusy} apply={editCanvas} close={()=>setAdviceNode(undefined)}
+            probe={providerBridge?.probeProvider ? id => providerBridge.probeProvider!(id) : undefined}
+            discover={providerBridge?.discoverModels?async id=>{const result=await providerBridge.discoverModels(id);await refreshProviderCatalog();return result.length;}:undefined}/>}
+          {assetShelf&&<AssetShelf key={'shelf-'+project.id} project={project} locked={frameLocked||localAssetsBusy}
+            notice={localAssetNotice} close={()=>setAssetShelf(false)} importMedia={files=>void importFiles(files)}
+            remove={id=>{if(!frameLocked)commitEdit(project,{...removeLocalRecord(project,id),headRevision:revisionId(),updatedAt:nowIso()},'移除素材记录');}}/>}
+          {batchOpen&&<BatchShots bind={change=>{
+            if(frameLocked||latestProject.current!==project)throw Error('项目已变化，请重新核对。');
+            const next=bindShotVisual(project,change,validationCapabilities,{revisionId:revisionId(),now:nowIso()});
+            commitEdit(project,next,change.remove?'解锁分镜设定':'锁定分镜设定');
+          }} history={dialogHistory} key={'batch-'+project.id} project={project} locked={frameLocked}
+            initial={linkedBoards(project).find(n=>selectedIds.includes(n.id))?.id}
+            apply={editCanvas} close={()=>setBatchOpen(false)}/>}
+          {visualLibrary&&<VisualLibrary history={dialogHistory} key={'library-'+project.id} project={project} ids={selectedIds} images={versions.filter(a=>a.kind==='image')} locked={frameLocked}
+            save={(next,label)=>commitEdit(project,{...next,headRevision:revisionId(),updatedAt:nowIso()},label)}
+            bind={(shelf,card,videoRef)=>commitEdit(project,lockCard(project,shelf,card,selectedIds,validationCapabilities,{revisionId:revisionId(),now:nowIso()},videoRef),'锁定视觉设定')}
+            close={()=>setVisualLibrary(false)}/>}
+          {checkAssets&&<MediaCheckDialog assets={checkAssets} close={()=>setCheckAssets(undefined)}/>}
+          {framePairId&&project.graph.nodes.filter(n=>n.id===framePairId).map(node=><FramePairDialog
+            key={'pair-'+node.id+'-'+project.headRevision} project={project} node={node} locked={frameLocked}
+            manifest={providers.find(p=>p.id===node.providerBinding?.connectionId)?.manifestId??''}
+            close={()=>setFramePairId('')} apply={editCanvas}/>)}
+          {monitorOpen&&<AgentMonitor key={'monitor-'+project.id} project={project} controller={automation} bridge={providerBridge}
+            sources={{motion:motionExport.task,run:workflowRun,job:activeNodeJob?.job}}
+            chat={{projectId:project.id,conversationId,messages,unavailable:!chatHistory.ready||Boolean(chatHistory.error),
+              activeRequest:planning&&piAuditRequest.projectId===project.id&&piRequest.current===piAuditRequest.requestId?piAuditRequest.requestId:undefined}}
+            connected={database.enabled&&Boolean(providerBridge?.getNodeAgentTask||providerBridge?.getFullSceneAutomation)}
+            focus={id=>{setMonitorOpen(false);setToolsOpen(false);focusSelection([id]);}}
+            close={()=>setMonitorOpen(false)}/>}
+          {recipeOpen&&<RecipeDialog key={'recipe-'+project.id} project={project} locked={frameLocked||planning||Boolean(iterationBase)}
+            close={()=>setRecipeOpen(false)}
+            save={recipes=>{
+              if(latestProject.current!==project)throw Error('项目已变化，请重新核对。');
+              historyEdits.current.clear();
+              const next={...project,graph:{...project.graph,recipes},headRevision:revisionId(),updatedAt:nowIso()};
+              latestProject.current=next;setProject(next);
+            }}
+            insert={ops=>{
+              if(latestProject.current!==project||!editCanvas(ops,'插入自定义节点'))return false;
+              setRecipeOpen(false);setToolsOpen(false);setMulti(false);setSelectedNodeId('');
+              setGroupSelection(ops.flatMap(op=>op.type==='addNode'?[op.node.id]:[]));return true;
+            }}
+            position={()=>flowInstance.current?.screenToFlowPosition({x:window.innerWidth/2-150,y:window.innerHeight/2-100})??{x:60,y:60}}/>}
+          {selectionAssistant&&<AgentSelectionDialog project={project} ids={selectedIds} locked={frameLocked||planning||Boolean(iterationBase)}
+            save={constraints=>commitEdit(project,{...project,brief:{...project.brief,constraints},headRevision:revisionId(),updatedAt:nowIso()},'更新项目约定')}
+            apply={operations=>editCanvas(operations,'批量追加描述')}
+            compose={text=>{
+              const draft=[prompt.trimEnd(),text].filter(Boolean).join('\n\n');
+              if(draft.length>20000||prompt.trimStart().startsWith('/'))return false;
+              setSelectionAssistant(false);setToolsOpen(false);setMulti(false);setSelectedNodeId('');setGroupSelection(selectedIds);
+              setChatHistoryOpen(false);startCanvasBrief(draft);return true;
+            }} close={()=>setSelectionAssistant(false)}/>}
+          {fullPreview&&<FullPreview asset={fullPreview} close={()=>setFullPreview(undefined)}/>}
+          {compare&&<VersionCompare assets={versions} close={()=>setCompare(false)}/>}
           <VideoProgressScope projectId={project.id} preparing={preparingVideo} single={activeNodeJob?.job}
             run={workflowRun?.id===workflowRunId?workflowRun:undefined}>
           <StudioFlowCanvas
@@ -3228,7 +3720,19 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
             nodeTypes={nodeTypes}
             nodes={nodes}
             onNodeClick={selectNode}
-            onInit={instance => { flowInstance.current = instance; }}
+            onInit={instance => {
+              flowInstance.current = instance;
+              // A desktop viewport restored in a sidebar can put every node outside the frame.
+              const canvas = document.querySelector('.studio-canvas-shell > .react-flow');
+              if (!canvas || !nodes.length || canvas.clientWidth > 600 || !canvas.clientWidth) return;
+              const { x, y, zoom } = instance.getViewport();
+              const visible = nodes.some(node => {
+                const left = x + node.position.x * zoom;
+                const top = y + node.position.y * zoom;
+                return left >= 0 && left + 260 * zoom <= canvas.clientWidth && top >= 0 && top + 150 * zoom <= canvas.clientHeight;
+              });
+              if (!visible) void instance.fitView({ padding: 0.12, maxZoom: 1, duration: 0 });
+            }}
             onConnect={connectNodes}
             onConnectEnd={(event, state) => {
               if (!historySwitchLocked && !workbenchExpanded && !state.isValid && state.fromNode && state.toNode && state.toHandle) {
@@ -3255,7 +3759,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
               setSelectedNodeId("");setGroupSelection(ids);
             }}
             onPaneClick={event => {
-              setGroupSelection([]);setSelectedNodeId("");
+              setToolsOpen(false);setGroupSelection([]);setSelectedNodeId("");
               if (event.detail === 2) {
                 setInsertionPoint(flowInstance.current?.screenToFlowPosition({ x: event.clientX, y: event.clientY }));
                 openAddMenu({ x: event.clientX, y: event.clientY });
@@ -3265,7 +3769,8 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
             onNodeDragStart={() => { manualCanvasGesture.current=true; }}
             onNodeDragStop={moveNode}
             onPositionsCommit={commitNodePositions}
-            onSelectionIdsChange={syncCanvasSelection}
+            onSelectionIdsChange={multi ? undefined : syncCanvasSelection}
+            selectNodesOnDrag={!multi}
             panOnScroll
             panOnDrag={panMode || backgroundActive ? true : [1, 2]}
             nodesDraggable={!panMode && !layoutLocked && !fullSceneBusy && !workbenchExpanded}
@@ -3273,6 +3778,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
             snapToGrid={snapEnabled}
             snapGrid={[24, 24]}
             proOptions={{ hideAttribution: true }}
+            selectionMode={(partial?'partial':'full') as SelectionMode}
             selectionOnDrag={!panMode && !backgroundActive}
             multiSelectionKeyCode={['Shift','Meta','Control']}
           >
@@ -3280,15 +3786,15 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
             {minimapOpen ? <MiniMap ariaLabel="画布小地图" maskColor="rgba(9, 10, 12, 0.72)" pannable zoomable /> : null}
           {!nodes.length ? (
             <div className="studio-canvas-empty nowheel nopan">
-              <svg className="studio-frame-emblem" viewBox="0 0 112 64" width="112" height="64" fill="none" aria-hidden="true">
-                <path d="M18 5H5v12M94 5h13v12M5 47v12h13m76 0h13V47" stroke="currentColor" strokeWidth="1.5"/>
-                <circle cx="64" cy="26" r="14" fill="#ffc09e"/>
-                <path d="M12 48 39 23l21 18 21-13 19 20Z" fill="#5e8f89"/>
-                <path d="M12 50 39 37l14 9 23-12 24 16Z" fill="#b8ebda"/>
-              </svg>
-              <strong>你的下一部作品，从这里开始</strong>
-              <p>双击画布或点下方「+」添加节点，也可以让 Agent 帮你策划</p>
-              <div className="studio-starter-actions" role="group" aria-label="创作起点">
+              <strong>添加第一个节点</strong>
+              <div className="first-node" role="group" aria-label="快速添加节点">
+                <button type="button" disabled={layoutLocked} onClick={() => addCanvasNode('brief.input', '文本')}><TextIcon size={19}/>添加文本</button>
+                <button type="button" disabled={layoutLocked} onClick={() => addCanvasNode('image.generate', '图片')}><ImageIcon size={19}/>添加图片</button>
+                <button type="button" disabled={layoutLocked} onClick={() => addCanvasNode('video.generate', '视频')}><Film size={19}/>添加视频</button>
+                <button type="button" disabled={layoutLocked} onClick={() => addCanvasNode('storyboard.plan', '分镜表')}><Clapperboard size={19}/>添加分镜</button>
+              </div>
+              <p>或让 Agent 从模板开始策划</p>
+              <div className="brief-templates" role="group" aria-label="创作起点">
                 <button aria-label="产品广告" onClick={() => startCanvasBrief("帮我策划一支 15 秒产品广告，先梳理角色、场景和分镜方案。")} type="button"><Clapperboard size={22} /><span>产品广告<small>从创意到镜头策划</small></span></button>
                 <button aria-label="故事短片" onClick={() => startCanvasBrief("帮我策划一段故事短片，先设计角色卡、背景卡和镜头。")} type="button"><Film size={22} /><span>故事短片<small>构建叙事与分镜</small></span></button>
                 <button aria-label="角色与世界" onClick={() => startCanvasBrief("先帮我建立主角的角色卡和场景背景卡，保持后续镜头的视觉一致性。")} type="button"><ImageIcon size={22} /><span>角色与世界<small>保持人物与场景一致</small></span></button>
@@ -3297,21 +3803,66 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
           ) : null}
           </StudioFlowCanvas>
           </VideoProgressScope>
-          {workflowRun || workflowBusy ? <StudioWorkflowStatus run={workflowRun} busy={workflowBusy} connection={workflowConnection}
-            canStop={Boolean(workflowRunId)} onStop={() => void stopWorkflow()} onClose={() => setWorkflowRun(undefined)} /> : null}
+          <StudioWorkflowStatus key={'workflow-'+project.id} performance={{ projectId: project.id, bridge: providerBridge,
+            projects: database.records.map(({project: item}) => ({id: item.id, title: item.title, nodes: item.graph.nodes})),
+            nodes: project.graph.nodes, locate: id => {
+            setSelectedNodeId(id);
+            requestAnimationFrame(() => { void flowInstance.current?.fitView({ nodes: [{ id }], padding: 0.25, maxZoom: 1, duration: studioMotionDuration() }); });
+          } }} run={workflowRun?.projectId === project.id && (!workflowBusy || workflowRun.id === workflowRunId) ? workflowRun : undefined}
+            busy={workflowBusy} connection={workflowConnection}
+            onControl={providerBridge?.controlWorkflow && workflowRun?.baseRevision === project.headRevision &&
+              (workflowRunId === workflowRun?.id || (!workflowBusy && workflowRun && !isCanvasWorkflowActive(workflowRun))) ? async command => {
+                const { runId, projectId, baseRevision, sequence } = command;
+                const matches = (run?: CanvasWorkflowRun) => run?.id === runId && run.projectId === projectId &&
+                  run.baseRevision === baseRevision && run.project.id === projectId && latestProject.current.id === projectId &&
+                  latestProject.current.headRevision === baseRevision;
+                if (!matches(currentWorkflow.current) || currentWorkflow.current?.sequence !== sequence) throw Error('队列已更新');
+                const receipt = await providerBridge.controlWorkflow!(command);
+                if (!mounted.current || !matches(currentWorkflow.current)) return;
+                if (!matches(receipt) || receipt.sequence == null || receipt.sequence < sequence) throw Error('队列回执不匹配');
+                // Only the watcher may replace the canvas or advance automatic follow-up steps.
+                setWorkflowRun(receipt);
+              } : undefined}
+            canStop={Boolean(workflowRunId)} onStop={() => void stopWorkflow()} onClose={() => setWorkflowRun(undefined)} />
 
           <div className="studio-canvas-bottom">
-            {!selectedNodeId && groupSelection.length>0 && <p className="studio-layout-notice" role="status">已选 {groupSelection.length} 个节点</p>}
-            {canUndoDelete && lastDeletion && <div className="studio-layout-notice studio-delete-notice" role="status">
-              <span>已删除「{lastDeletion.title}」{lastDeletion.edges>0?`及 ${lastDeletion.edges} 条连线`:""}</span>
-              <button type="button" disabled={deletionLocked} onClick={undoNodeDeletion} title="撤销最近一次删除（Ctrl / ⌘ + Z）">撤销删除</button>
+            <div className="studio-canvas-statusbar canvas-zoom" role="group" aria-label="缩放工具">
+              <button aria-label="缩小画布" title="缩小画布" onClick={() => void flowInstance.current?.zoomOut({duration:studioMotionDuration()})} type="button"><Minus size={16} /></button>
+              <select aria-label="画布缩放" value={String(Math.round(canvasZoom * 100))} onChange={event => void flowInstance.current?.zoomTo(Number(event.target.value) / 100,{duration:studioMotionDuration()})}>
+                {[...new Set([25, 50, 75, 100, 150, 200, Math.round(canvasZoom * 100)])].sort((a, b) => a - b).map(zoom => <option key={zoom} value={zoom}>{zoom}%</option>)}
+              </select>
+              <button aria-label="放大画布" title="放大画布" onClick={() => void flowInstance.current?.zoomIn({duration:studioMotionDuration()})} type="button"><Plus size={16} /></button>
+              <span className="view-rule" />
+              <button aria-label="适应画布" title="适应画布" onClick={() => void flowInstance.current?.fitView({ padding: 0.25, maxZoom: 1, duration:studioMotionDuration() })} type="button"><Maximize2 size={16} /></button>
+            </div>
+
+            {!multi && !selectedNodeId && !canUndoCanvas && groupSelection.length>0 && <p className="studio-layout-notice" role="status">已选 {groupSelection.length} 个节点</p>}
+            {canUndoCanvas && canvasUndo?.kind === 'delete' && <div className="studio-layout-notice studio-delete-notice" role="status">
+              <span>已删除「{canvasUndo.title}」{canvasUndo.edges>0?`及 ${canvasUndo.edges} 条连线`:""}</span>
+              <button type="button" disabled={deletionLocked} onClick={undoCanvasChange} title="撤销最近一次删除（Ctrl / ⌘ + Z）">撤销删除</button>
+            </div>}
+            {canUndoCanvas && canvasUndo?.kind === 'insert' && <div className="studio-frame-notice" role="status">
+              <span title={canvasUndo.name}>已加入剪辑 · {canvasUndo.name}</span>
+              <button type="button" onClick={openEditingNode} disabled={frameLocked}>查看剪辑</button>
+              <button type="button" onClick={undoCanvasChange} disabled={frameLocked}>撤销加入</button>
+            </div>}
+            {canUndoCanvas && canvasUndo?.kind === 'frames' && <div className="studio-frame-notice" role="status">
+              <span>已建 {canvasUndo.ids.length} 个视频草稿</span>
+              {canvasUndo.ids.length > 1 && <button type="button" onClick={() => {
+                const index = (canvasUndo.ids.indexOf(selectedNodeId) + 1) % canvasUndo.ids.length;
+                setGroupSelection([]); setSelectedNodeId(canvasUndo.ids[index]);
+              }}>切换镜头</button>}
+              <button type="button" disabled={frameLocked} onClick={undoCanvasChange} title="撤销本批草稿（Ctrl / ⌘ + Z）">撤销建稿</button>
             </div>}
             {layoutNotice ? <p className="studio-layout-notice" role="status">{layoutNotice}</p> : null}
+            <div className="canvas-tool-rail">
             <nav aria-label="画布工具栏" className="studio-floating-dock">
               <button ref={addButton} aria-label="添加节点" title="添加节点" aria-expanded={addMenuOpen} className="studio-dock-add" onClick={() => { setInsertionPoint(undefined); if (addMenuOpen) closeAddMenu(); else openAddMenu(); }} type="button"><Plus size={22} /></button>
               <CanvasDeletePicker key={project.id} nodes={project.graph.nodes} disabled={deletionLocked} onDelete={deleteCanvasNode}/>
+              <i aria-hidden />
               <button aria-label="选择工具" title="选择工具 (V)" aria-pressed={!panMode} onClick={() => setPanMode(false)} type="button"><MousePointer2 size={20} /></button>
               <button aria-label="移动画布" title="移动画布 (H)" aria-pressed={panMode} onClick={() => setPanMode(true)} type="button"><Hand size={20} /></button>
+              <i aria-hidden />
               <button aria-label="自动整理节点" title="自动整理节点：按连线从左到右排列" disabled={layoutLocked || !nodes.length} onClick={() => arrangeNodes()} type="button"><Network size={20} /></button>
               <button aria-label="撤销自动整理" title="撤销上次整理；后续移动或增删节点后不可用" disabled={layoutLocked || !canUndoLayout} onClick={() => arrangeNodes(true)} type="button"><Undo2 size={20} /></button>
               <i />
@@ -3319,7 +3870,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
               <button aria-label="生成历史" title="本项目生成历史" onClick={() => setAssetPicker("generated")} type="button"><History size={20} /></button>
               <button aria-label="画布快捷键" title="画布快捷键" onClick={() => setShortcutsOpen(true)} type="button"><Keyboard size={20} /></button>
             </nav>
-
+            </div>
           </div>
 
           {codeVideoReady && !codeVideoEditing && selectedNode?.capabilityId === "code.video" && <CodeVideoDialog onBatch={selectedNode.params.motionSequence ? () => { setMotionProgressOpen(true); void motionExport.start(selectedNode.id); setSelectedNodeId(''); } : undefined} agentAction={selectedNode.params.motionProgram ? {label:'让 Agent 修改代码',description:'读取本节点源码，按新需求原位修订',disabled:layoutLocked,onClick:()=>{setPrompt(`请读取代码视频节点「${selectedNode.title}」（nodeId=${selectedNode.id}）的现有源码，根据我的优化需求修改，再用 studio_code_motion_draft 的 nodeId 参数原位提交；保留其他节点与连线。优化需求：`);setSelectedNodeId('');setChatOpen(true);}} : nodeExecutionAction(selectedNode)} evidencePanel={<MediaEvidencePanel project={project} nodeId={selectedNode.id} bridge={providerBridge} models={listedModels} refresh={mediaEvidenceRefresh} disabled={layoutLocked}/>} node={selectedNode} onSaveCode={(html, durationSeconds) => editCanvas([{type:'setNodeParams',nodeId:selectedNode.id,params:{...selectedNode.params,durationSeconds,motionProgram:motionProgramSchema.parse({version:1,kind:'canvas-motion',title:selectedNode.title.slice(0,100),html,durationSeconds})}}], '保存代码动画源码')} code={codeVideoSource(selectedNode, project.assetIndex)} onClose={() => { setSelectedNodeId(""); setCodeVideoEditorMode("dialog"); }} onEdit={() => setCodeVideoEditorMode("inspector")} onVideo={async (blob, durationSeconds, signal) => { const snapshot = project; if (mediaReviewContextKey(latestProject.current, selectedNode.id) !== mediaReviewContextKey(snapshot, selectedNode.id)) throw Error('代码视频源已变化，请重新录制'); const evidence = await persistRenderedMedia(blob, snapshot, selectedNode.id, signal, 'code_video'); const assetId = createId("asset"), durationUri = URL.createObjectURL(blob); let actualDuration = durationSeconds; try { actualDuration = await readTimelineMediaDuration(durationUri, "video", new AbortController().signal); } finally { URL.revokeObjectURL(durationUri); } if (!Number.isFinite(actualDuration) || actualDuration <= 0 || actualDuration > 10) throw Error("代码视频时长异常，未应用"); const uri = URL.createObjectURL(blob); await saveLocalAssetFiles([{ projectId: snapshot.id, assetId, file: blob }]); signal.throwIfAborted(); if (!mounted.current || latestProject.current.id !== snapshot.id || latestProject.current.headRevision !== snapshot.headRevision) throw Error("项目已变化，未应用代码视频"); const asset: StudioAsset = { id: assetId, name: `${selectedNode.title} · MP4`, kind: "video", mimeType: "video/mp4", uri, durationSeconds: actualDuration, createdAt: nowIso(), provenance: { source: "generated", nodeId: selectedNode.id, parentAssetIds: selectedNode.outputAssetIds, params: { renderEngine: "code-video-sandbox", ...(evidence ? { evidenceId: evidence.evidenceId, outputSha256: evidence.sha256 } : {}) } } }; const videoNode: StudioNode = { id: createId("node"), title: asset.name, capabilityId: "asset.import", capabilityVersion: "1", position: { x: selectedNode.position.x + 430, y: selectedNode.position.y }, inputs: {}, params: { assetIds: [asset.id] }, status: "succeeded", approval: "approved", outputAssetIds: [asset.id] }; const candidate = cloneVideoProject(snapshot); candidate.graph.nodes.push(videoNode); const operations: ProjectPatchProposal["operations"] = [{ type: "upsertAsset", asset }, { type: "addNode", node: videoNode }]; const editing = finalEditingNode(snapshot); if (editing) { const edge = { id: createId("edge"), sourceNodeId: videoNode.id, sourcePortId: "asset", targetNodeId: editing.id, targetPortId: "media" }; if (canConnectCanvasAgents(candidate, edge)) operations.push({ type: "connectPorts", edge }); } const result = applyProjectPatch(snapshot, { baseRevision: snapshot.headRevision, summary: "代码视频沙箱渲染回填画布", operations, affectedNodeIds: [videoNode.id], missingInputs: [] }, validationCapabilities, { revisionId: revisionId(), now: nowIso() }); objectUrls.current.push(uri); localAssetUrls.current.set(`${snapshot.id}:${assetId}`, uri); setProject(result.project); setSelectedNodeId(videoNode.id); }} />}
@@ -3358,7 +3909,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
                   engineSelection.choose('three');setSelectedNodeId('');setChatOpen(true);
                 }catch(e){setExecutionError((e as Error).message);}
               }}
-            /></> : fullBlenderSceneSchema.safeParse(selectedNode.params.modelingPlan).success ? <><FullScenePanel key={`${project.id}:${selectedNode.id}`} project={project} node={selectedNode} bridge={providerBridge} flush={()=>database.flush(false)} disabled={layoutLocked||automation.busy||Boolean(pendingPatch)} onBusyChange={setFullSceneBusy} onReviewResult={receiveFullSceneReview} reviewModel={chosenPiModel?{engine:chatEngine,provider:chosenPiModel.provider,id:chosenPiModel.id,name:`${agentName} · ${chosenPiModel.name}`,thinkingLevel:effectiveThinkingLevel}:undefined}/></> : <ScenePlanEditor versionPanel={providerBridge?.listModelingVersions && providerBridge.getNodeHistoryDetail ? (blocked,active)=>
+            /></> : fullBlenderSceneSchema.safeParse(selectedNode.params.modelingPlan).success ? <><FullScenePanel key={`${project.id}:${selectedNode.id}`} project={project} node={selectedNode} bridge={providerBridge} flush={()=>database.flush(false)} disabled={layoutLocked||automation.busy||Boolean(pendingPatch)} onBusyChange={setFullSceneBusy} onReviewResult={receiveFullSceneReview} reviewModel={chosenPiModel?{engine:chatEngine,provider:chosenPiModel.provider,id:chosenPiModel.id,name:`${agentName} · ${chosenPiModel.name}`,thinkingLevel:effectiveThinkingLevel}:undefined}/></> : <ScenePlanEditor savedSceneRequestId={sceneSaveReceipt?.projectId===project.id&&sceneSaveReceipt.nodeId===selectedNode.id?sceneSaveReceipt.requestId:undefined} savedScenePlanKey={sceneSaveReceipt?.projectId===project.id&&sceneSaveReceipt.nodeId===selectedNode.id?sceneSaveReceipt.planKey:undefined} persistScene={database.enabled?(plan,requestId)=>persistScenePlan(selectedNode.id,plan,requestId):undefined} savedSceneRevision={sceneSaveReceipt?.projectId===project.id&&sceneSaveReceipt.nodeId===selectedNode.id?sceneSaveReceipt.revision:undefined} creativeAdopt={database.adoptHostRevision} creativeOnBusy={setFullSceneBusy} creativeFlush={()=>database.flush(false)} creativeRoute={chosenPiModel?{engine:chatEngine,model:{provider:chosenPiModel.provider,id:chosenPiModel.id},thinkingLevel:effectiveThinkingLevel}:undefined} bridge={providerBridge} onProductionVideo={publishBlenderProduction} revision={project.headRevision} versionPanel={providerBridge?.listModelingVersions && providerBridge.getNodeHistoryDetail ? (blocked,active)=>
             <ModelingVersions key={project.id+selectedNode.id+project.headRevision} bridge={providerBridge} projectId={project.id} node={selectedNode} flush={database.flush}
               active={active} blocked={blocked||Boolean(pendingPatch)||!piEnabled||databaseBlocked} onChoose={(version,plan)=>{
                 setIterationBase({projectId:project.id,nodeId:selectedNode.id,title:selectedNode.title,sequence:version.sequence,version:version.version,plan,contextKey:sceneReviewContextKey(project,selectedNode.id)});
@@ -3547,7 +4098,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
             <span><Sparkles size={17} /></span>
             <div>
               <strong>{piEnabled ? agentName : "Pi Agent"}</strong>
-              <small><i style={piEnabled && !chosenPiModel ? { background: "#8490a0" } : undefined} /> {piEnabled ? chosenPiModel ? `${chatEngine === "codex" ? "Codex" : chatEngine === "dsh" ? "DeepSeek Harness" : "Pi SDK"} · ${effectiveThinkingLevel}` : piStatus ? "请选择兼容模型" : "正在检查 Agent 配置" : "你的创作搭档"}</small>
+              {piEnabled && !piStatus && <small>正在检查 Agent 配置</small>}
             </div>
           </div>
           <button type="button" aria-label="新对话" title={pendingPatch?"请先应用或拒绝待审阅方案":"新对话 · 保留画布和素材"}
@@ -3566,12 +4117,12 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
           >
             <Settings2 size={17} />
           </button>
-          <button aria-label="关闭聊天面板" className="studio-icon-button" onClick={() => setChatOpen(false)} type="button"><X size={17} /></button>
+          <button aria-label="关闭聊天面板" title="收起 Agent" className="studio-icon-button" onClick={() => { setChatOpen(false); agentToggle.current?.focus(); }} type="button"><PanelRightClose size={17} /></button>
         </header>
 
         <div ref={setChatPane} aria-label="Studio messages" className="studio-chat-messages">
           {chatHistory.enabled && <section aria-label="数据库聊天历史" className="studio-chat-history-status">
-            <span role="status">{conversationId && !chatHistory.error && chatHistory.ready && messages.length===1 && messages[0].id==="studio_welcome" ? "新对话 · 共用当前画布和素材" : chatHistory.error ? "聊天记录保存或读取异常" : !chatHistory.ready ? "正在读取聊天记录…" : chatHistory.saving ? "正在保存聊天记录…" : "聊天记录已保存"}</span>
+            <span role="status" className={chatHistory.ready && !chatHistory.error && !chatHistory.saving ? "chat-saved" : undefined}>{conversationId && !chatHistory.error && chatHistory.ready && messages.length===1 && messages[0].id==="studio_welcome" ? "新对话 · 共用当前画布和素材" : chatHistory.error ? "聊天记录保存或读取异常" : !chatHistory.ready ? "正在读取聊天记录…" : chatHistory.saving ? "正在保存聊天记录…" : "聊天记录已保存"}</span>
             {chatHistory.error && <div role="alert"><p>{chatHistory.error}</p><button type="button" onClick={chatHistory.retry}>重试聊天记录</button><button type="button" onClick={chatHistory.downloadBackup}>下载聊天备份</button></div>}
             {chatHistory.hasMore && chatHistory.ready && <button type="button" disabled={chatHistory.loadingOlder} onClick={() => void chatHistory.loadOlder()}>{chatHistory.loadingOlder ? "正在读取…" : "加载更早的聊天记录"}</button>}
           </section>}
@@ -3579,16 +4130,16 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
             <Fragment key={message.id}><article className={`studio-chat-message ${message.role}${message.id === "studio_welcome" ? " is-welcome" : ""}`} key={message.id}>
               <span>{message.role === "user" ? "你" : message.role === "assistant" ? "AI" : <Check size={13} />}</span>
               {message.id === "studio_welcome" && piEnabled && messages.length === 1 ? <div className="studio-welcome-copy">
-                <strong>从画布开始</strong>
-                <p>{message.text}</p>
+                <strong>想从哪里开始？</strong>
+                <p>描述你的想法，或选一条建议再补充细节。修改画布前会先请你确认。</p>
                 <div className="studio-welcome-actions">{[
-                  ["检查画布", "查看节点，检查缺失的输入和未完成任务。"],
-                  ["代码动画", "用代码制作一段动画，按镜头生成可预览的 Canvas 源码。画面要求是"],
-                  ["设计运镜", "按当前建模引擎设计一段连续运镜。主体、场景和镜头要求是"]
-                ].map(([label,text]) => <button type="button" key={label} disabled={planning || Boolean(prompt.trim())} onClick={() => {
+                  {icon: ScanLine, label: "检查画布", text: "查看节点，检查缺失的输入和未完成任务。"},
+                  {icon: CodeXml, label: "代码动画", text: "用代码制作一段动画，按镜头生成可预览的 Canvas 源码。画面要求是"},
+                  {icon: Clapperboard, label: "设计运镜", text: "按当前建模引擎设计一段连续运镜。主体、场景和镜头要求是"}
+                ].map(({icon: Icon, label, text}) => <button type="button" key={label} disabled={planning || Boolean(prompt.trim())} onClick={() => {
                   setPrompt(text);
                   chatPane?.closest("aside")?.querySelector<HTMLTextAreaElement>('textarea[aria-label="Studio prompt"]')?.focus();
-                }}>{label}</button>)}</div>
+                }}><Icon size={16} aria-hidden="true" />{label}<ArrowUpRight size={14} aria-hidden="true" /></button>)}</div>
               </div> : <p>{message.text}</p>}
             </article>
             {message.role==="user" && message.id===piAuditRequest.requestId && currentToolActivity}
@@ -3727,14 +4278,23 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
         </div>
 
         {projectPi?.projectId === project.id && <p className="studio-project-instance" title={projectPi.instanceId} data-pi-instance-id={projectPi.instanceId}>项目独立会话</p>}
+        {piEnabled && piStatus && !piModels.length && <div className="chat-model-setup">
+          <details>
+            <summary><ChevronDown size={14} aria-hidden="true" />{piStatus.available ? "暂无可用模型" : "模型目录暂时不可用"}</summary>
+            <div>
+              <p>请配置模型供应商，或切换到已有模型的引擎。配置后可继续编辑当前草稿。</p>
+              {piStatus.message && <p>{piStatus.message}</p>}
+              <button type="button" onClick={()=>{catalogFailures.current=0;openCatalog();}}>重试读取目录</button>
+            </div>
+          </details>
+          <button type="button" aria-haspopup="dialog" title="管理模型供应商" onClick={()=>{setProviderTemplateId(undefined);setSettingsOpen(true);}}>配置模型<ArrowUpRight size={14} aria-hidden="true" /></button>
+        </div>}
         <ChatCommandMenu prompt={prompt} historyOpen={chatHistoryOpen} conversations={chatChoices}
           active={conversationId} disabled={conversationLocked} close={()=>setChatHistoryOpen(false)}
           run={command=>{if(command==="/switch"){setPrompt("/switch ");setChatHistoryOpen(true);}else void runChatCommand(command);}}/>
         <form aria-label="Studio planner composer" className="studio-chat-composer" onSubmit={submitPlannerRequest}>
           {piEnabled && providerBridge ? <PiApprovalsPanel project={project} bridge={providerBridge} projectId={project.id} revision={project.headRevision} active={planning} requestId={piAuditRequest.projectId === project.id ? piAuditRequest.requestId : ""} /> : null}
-          <div className="studio-composer-tools">
-            <ModelingEnginePicker compact state={engineSelection} disabled={planning || workflowBusy}/>
-            <input
+          <input
               ref={agentScriptInput}
               type="file"
               accept=".txt,.md,.markdown,text/plain,text/markdown"
@@ -3742,19 +4302,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
               hidden
               disabled={historySwitchLocked || !!pendingPatch || !chatHistory.ready}
               onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; void importAgentScript(file); }}
-            />
-            <button
-              type="button"
-              className="studio-agent-script-upload"
-              disabled={historySwitchLocked || !!pendingPatch || !chatHistory.ready}
-              onClick={() => agentScriptInput.current?.click()}
-              aria-label="上传剧本文档" title="点击上传，或将 Markdown、TXT 文件拖到对话框任意位置"
-            >
-              <Upload size={14} />
-              上传剧本 · MD
-            </button>
-            {piEnabled && <small className="studio-cost-note" title="文本对话可能计费，不会自动生成素材">对话可能计费</small>}
-          </div>
+          />
           {agentScriptUpload && <div className="studio-agent-script-file">
             <span className="studio-agent-script-status" role="status" title={agentScriptUpload.name}>
               {staleFile ? "剧本已删除" : "已载入"} {agentScriptUpload.name} · {agentScriptUpload.characters.toLocaleString()+" 字"}
@@ -3781,12 +4329,25 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
             rows={1}
             value={prompt}
           />
+          <div className="studio-composer-tools">
+            <button
+              type="button"
+              className="studio-agent-script-upload"
+              disabled={historySwitchLocked || !!pendingPatch || !chatHistory.ready}
+              onClick={() => agentScriptInput.current?.click()}
+              aria-label="上传剧本文档" title="点击上传，或将 Markdown、TXT 文件拖到对话框任意位置"
+            >
+              <Paperclip size={15} aria-hidden="true" />附加剧本
+            </button>
+            <ModelingEnginePicker compact state={engineSelection} disabled={planning || workflowBusy}/>
+            {piEnabled && <small className="studio-cost-note" title="文本对话可能计费，不会自动生成素材">对话可能计费</small>}
+          </div>
           <footer>
             {piEnabled ? <div className="studio-pi-controls"><label className="studio-pi-thinking-control"><span>引擎</span><select aria-label="Agent 引擎" value={chatEngine} disabled={automation.busy || planning || Boolean(modelingReview?.active || modelingReview?.requestId)} onChange={event => {
               changeAgentEngine(event.target.value);
             }}><option value="pi">Pi</option><option value="codex">Codex</option><option value="dsh">DSH</option></select></label><PiModelPicker deepSeekConnection={deepSeekConnection} engine={chatEngine} onOpen={openCatalog} onManage={()=>setSettingsOpen(true)} models={pickerModels} value={piChoice} onChange={setPiChoice} disabled={automation.busy || planning || Boolean(modelingReview?.active || modelingReview?.requestId)} /><label className="studio-pi-thinking-control" title="仅影响后续 Agent 对话，不改变素材模型参数"><span>思考</span><select aria-label="思考级别" value={effectiveThinkingLevel} disabled={automation.busy || planning} onChange={event => changeThinkingLevel(event.target.value as PiThinkingLevel)}><option value="off">关闭</option>{chatEngine !== "dsh" && <option value="minimal">极简</option>}<option value="low">低</option>{chatEngine !== "dsh" && <option value="medium">中</option>}<option value="high">高</option>{chatEngine !== "dsh" && <option value="xhigh">很高</option>}<option value="max">最大</option><option value="auto">自动</option></select></label></div> : <span>{models.length ? `${models.length} 个模型可用` : "等待配置模型"}</span>}
             <button aria-label={piEnabled ? `发送给 ${agentName}` : "生成画布方案"} disabled={automation.busy || planning || workflowBusy || localAssetsBusy || !chatHistory.ready || Boolean(chatHistory.error) || !prompt.trim()} title={piEnabled ? `发送给 ${agentName}` : "生成画布方案"} type="submit">
-              <Send size={17} />
+              <ArrowUp size={18} />
             </button>
           </footer>
           {piEnabled && piStatus?.partialCatalog && piModels.length>0 && chatEngine!=="dsh" &&
@@ -3794,9 +4355,6 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
             <small className="studio-pi-hint" role="status">{piStatus.partialCatalog.state==="loading"?"正在后台刷新 GPT 目录。":"GPT 远端目录暂不可用，已保留本机配置。"}
               <button type="button" onClick={()=>{catalogFailures.current=0;openCatalog();}}>重试读取目录</button>
             </small>}
-          {piEnabled && piStatus && !piModels.length && <small className="studio-pi-hint" role="status">{piStatus.available ? "当前引擎暂无可用模型。" : "模型目录暂时不可用。"+piStatus.message}
-            <button type="button" onClick={()=>{catalogFailures.current=0;openCatalog();}}>重试读取目录</button>
-            <button type="button" onClick={()=>setSettingsOpen(true)}>管理模型供应商</button></small>}
         </form>
       </ChatScriptDropZone>
 
@@ -3862,6 +4420,6 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
         providers={savedProviders}
       />
     </main>
-    </>
+    </CanvasImageAnchors>
   );
 }

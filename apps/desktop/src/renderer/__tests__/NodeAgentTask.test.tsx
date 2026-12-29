@@ -144,3 +144,25 @@ it.each(['scope','model'] as const)('single-click authorization is revoked when 
   await act(async()=>{finish(true);});
   expect(api.start).not.toHaveBeenCalled();
 });
+
+it('rechecks lost status without overlapping reads, starting work, or accepting another task',async()=>{
+  const api=setup();
+  api.get.mockRejectedValueOnce(Error('unavailable'));
+  const hook=renderHook(()=>useFullSceneAutomation({...api,ready:true}));
+  await waitFor(()=>expect(hook.result.current.lookupFailed).toBe(true));
+  expect(hook.result.current.busy).toBe(true);
+  api.get.mockResolvedValue(api.task);
+  await act(async()=>{hook.result.current.recheck();hook.result.current.recheck();});
+  expect(api.get).toHaveBeenCalledTimes(2);
+  expect(hook.result.current.lookupFailed).toBe(false);
+  api.get.mockResolvedValue({...api.task,id:'foreign',status:'completed'});
+  await act(async()=>hook.result.current.recheck());
+  expect(hook.result.current.lookupFailed).toBe(true);
+  expect(hook.result.current.task?.id).toBe('task');
+  expect(hook.result.current.busy).toBe(true);
+  api.get.mockResolvedValue({...api.task,status:'needs_attention',phase:'finished'});
+  await act(async()=>hook.result.current.recheck());
+  expect(hook.result.current.busy).toBe(false);
+  expect(api.get).toHaveBeenLastCalledWith({projectId:'p',nodeId:'n',taskId:'task'});
+  expect(api.start).not.toHaveBeenCalled();expect(api.cancel).not.toHaveBeenCalled();
+});

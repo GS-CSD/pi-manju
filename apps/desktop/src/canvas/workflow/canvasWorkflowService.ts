@@ -1,19 +1,24 @@
-import {continuationPlan,previousSegmentVideo,type StudioAsset} from '@jarvis/runtime/videoStudio/browser';
+import {continuationPlan,previousSegmentVideo,isUnsettledJob,needsRemoteCheck as recoverable,type StudioAsset} from '@jarvis/runtime/videoStudio/browser';
 import {ShotTailError} from '../../media/shotTail';
 import { randomUUID } from "node:crypto";
-import { workflowWaits, workflowCapacity, applyCanvasJobResult, canvasWorkflowActiveNodeIds, DEFAULT_CANVAS_WORKFLOW_SCHEDULING, isCanvasWorkflowActive, parseVideoProject, planCanvasWorkflow, resolveCanvasAgentInputs,
+import { WorkflowScheduler } from './workflowScheduler';
+import { isDeepStrictEqual } from 'node:util';
+import { isWorkflowQueueCommand, workflowPerformanceInput } from '../../videoStudioBridge';
+import { type WorkflowPerformance, type WorkflowPerformanceInput, type WorkflowQueueCommand, applyCanvasJobResult, canvasWorkflowActiveNodeIds, DEFAULT_CANVAS_WORKFLOW_SCHEDULING, isCanvasWorkflowActive, parseVideoProject, planCanvasWorkflow, resolveCanvasAgentInputs,
   type CanvasWorkflowEvent, type CanvasWorkflowRun, type CanvasWorkflowScheduling, type StartCanvasWorkflowInput, type VideoProject } from "@jarvis/runtime/videoStudio/browser";
 import type { VideoStudioJob } from "@jarvis/runtime/videoStudio/jobs";
 import type { CanvasWorkflowStore } from "./canvasWorkflowStore";
 
 type Execution = {
-  submitNode(project: VideoProject, nodeId: string): Promise<VideoStudioJob>;
-  pollJob(id: string): Promise<VideoStudioJob>;
-  resumeNode(id: string, project: VideoProject, nodeId: string): Promise<VideoStudioJob>;
+  submitNode(project: VideoProject, nodeId: string, signal?:AbortSignal): Promise<VideoStudioJob>;
+  pollJob(id: string, signal?:AbortSignal): Promise<VideoStudioJob>;
+  resumeNode(id: string, project: VideoProject, nodeId: string,signal?:AbortSignal): Promise<VideoStudioJob>;
 };
 export type CanvasWorkflowService = {
   startWorkflow(input: StartCanvasWorkflowInput): Promise<CanvasWorkflowRun>;
   getWorkflow(id: string): Promise<CanvasWorkflowRun | undefined>;
+  controlWorkflow(input: WorkflowQueueCommand): Promise<CanvasWorkflowRun>;
+  getWorkflowPerformance(input: WorkflowPerformanceInput): Promise<WorkflowPerformance>;
   stopWorkflow(id: string): Promise<CanvasWorkflowRun>;
   isProjectActive(projectId: string): boolean;
   hasUnresolvedProject(projectId: string): boolean;
@@ -26,11 +31,14 @@ export type CanvasWorkflowService = {
 
 export function createCanvasWorkflowService(dependencies: {
   execution: Execution;
+  onScheduler?(scheduler:WorkflowScheduler):void;
   extractTail?(projectId:string,source:StudioAsset,signal:AbortSignal):Promise<StudioAsset>;
   validateNode(project: VideoProject, nodeId: string): Promise<void>;
   nowMs?: () => number;
   wait?: (ms: number, signal: AbortSignal) => Promise<void>;
   maxDurationMs?: number;
+  maxSubmitting?: number;
+  maxPolling?: number;
   store?: CanvasWorkflowStore;
   loadJob?: (id: string) => Promise<VideoStudioJob | undefined>;
   scheduling?: Partial<CanvasWorkflowScheduling>;
@@ -46,7 +54,7 @@ export function createCanvasWorkflowService(dependencies: {
   let writes = Promise.resolve();
   let storageFailed = false;
   const taskFor = (run: CanvasWorkflowRun, nodeId: string) => Object.hasOwn(run.jobs, nodeId) ? run.jobs[nodeId] : undefined;
-  const terminalJob = (job: VideoStudioJob) => ["succeeded", "failed", "cancelled"].includes(job.status);
+  const terminalJob = (job: VideoStudioJob) => !isUnsettledJob(job);
   const unresolved = (run: CanvasWorkflowRun) => Object.values(run.jobs).some(job => !terminalJob(job))
     || canvasWorkflowActiveNodeIds(run).some(id => !run.completedNodeIds.includes(id) && !taskFor(run, id));
   function setActive(run: CanvasWorkflowRun, ids: string[]) {
@@ -54,46 +62,29 @@ export function createCanvasWorkflowService(dependencies: {
     if (ids.length) run.activeNodeId = ids[0]; else delete run.activeNodeId;
   }
   const pollWaiters = new Map<string, AbortController>();
-  const queues = new Map<string, (slots: ReturnType<typeof workflowCapacity>) => boolean>();
-  let lastGranted: string | undefined;
-  let scheduled = false;
-  let releaseTimer: ReturnType<typeof setTimeout> | undefined;
-  function withdraw(id: string) {
-    if (lastGranted === id) {
-      const ids = [...queues.keys()];
-      lastGranted = ids[ids.indexOf(id) - 1];
-    }
-    queues.delete(id);
-    if (!queues.size) clearTimeout(releaseTimer);
+  const now = dependencies.nowMs ?? Date.now;
+  for (const limit of [dependencies.maxSubmitting,dependencies.maxPolling]) {
+    if (limit !== undefined && (!Number.isInteger(limit) || limit < 1 || limit > 4)) throw Error('无效的请求并发上限。');
   }
-  // One turn per project per round. Reserve synchronously before any disk or
-  // provider await. A blocked connection never holds up an unrelated branch.
-  function wake() {
-    if (scheduled || !queues.size) return;
-    scheduled = true;
-    queueMicrotask(() => {
-      scheduled = false;
-      if (!queues.size) return;
-      clearTimeout(releaseTimer);
-      const slots = workflowCapacity(runs.values(), scheduling, now());
-      if (Number.isFinite(slots.nextRelease)) {
-        releaseTimer = setTimeout(wake, Math.min(2_147_483_647, Math.max(1, slots.nextRelease - now())));
-      }
-      const ids = [...queues.keys()];
-      const offset = ids.indexOf(lastGranted ?? "") + 1;
-      const order = [...ids.slice(offset), ...ids.slice(0, offset)];
-      let progressed: boolean;
-      do {
-        progressed = false;
-        // Even when full, process stop, failure and completion notifications.
-        for (const id of order) {
-          if (queues.get(id)?.(slots)) {
-            lastGranted = id;
-            progressed = true;
-          }
-        }
-      } while (progressed && !slots.full());
-    });
+  const scheduler = new WorkflowScheduler(runs,scheduling,now,dependencies.maxSubmitting,dependencies.maxPolling);
+  dependencies.onScheduler?.(scheduler);
+  const { metrics, feedback, delays } = scheduler;
+  const wait = dependencies.wait ?? delays.wait.bind(delays);
+  const wake = () => scheduler.wake();
+  const receiving = new Map<string,Set<string>>();
+  const view = (run:CanvasWorkflowRun):CanvasWorkflowRun => ({...structuredClone(run),queue:scheduler.snapshot(run)});
+  function stale(previous:VideoStudioJob, next:VideoStudioJob) {
+    if (terminalJob(previous) || previous.revisionId !== next.revisionId || previous.id !== next.id) return true;
+    if (next.attempts < previous.attempts || Date.parse(next.updatedAt) < Date.parse(previous.updatedAt)) return true;
+    if (previous.remoteTaskId && next.remoteTaskId && previous.remoteTaskId !== next.remoteTaskId) return true;
+    if (recoverable(previous) && (next.remoteTaskId !== previous.remoteTaskId || next.attempts <= previous.attempts)) return true;
+    if (!terminalJob(next) && previous.remoteTaskId && previous.remoteTaskId !== next.remoteTaskId) return true;
+    if (!terminalJob(next) && next.attempts === previous.attempts) {
+      if (previous.status === 'paused' && next.status !== 'paused') return true;
+      if (next.status === 'submitting' && previous.status !== 'submitting') return true;
+      if (next.status === 'queued' && previous.status === 'running') return true;
+    }
+    return isDeepStrictEqual(previous,next);
   }
   // Publishers waiting for the same not-yet-captured snapshot share its
   // durability barrier. A change during I/O always schedules a fresh write.
@@ -128,11 +119,12 @@ export function createCanvasWorkflowService(dependencies: {
     run.sequence = (run.sequence ?? 0) + 1;
     const event: CanvasWorkflowEvent = { type: "studio.workflow.changed", runId: run.id, projectId: run.projectId, sequence: run.sequence };
     await persist();
-    if (["succeeded", "failed", "paused", "stopped"].includes(run.status)) await dependencies.onSettled?.(structuredClone(run));
+    if (run.sequence === event.sequence && !isCanvasWorkflowActive(run)) await dependencies.onSettled?.(structuredClone(run));
+    if (run.sequence !== event.sequence) return;
     // Observers cannot block execution or receive provider credentials / request bodies.
     for (const listener of listeners) { try { listener({ ...event }); } catch { /* isolated observer */ } }
   }
-  async function reconcile(run: CanvasWorkflowRun, restoring = false) {
+  async function reconcile(run: CanvasWorkflowRun, restoring = false, finished?: string[]) {
     let changed = false;
     const committed = new Set(run.completedNodeIds);
     for (const [nodeId, previous] of Object.entries(run.jobs)) {
@@ -143,8 +135,12 @@ export function createCanvasWorkflowService(dependencies: {
       if (!latest) continue; // Missing task records are not evidence that the provider never received it.
       if (run.jobs[nodeId] !== previous) continue; // An observer delivered a newer result while disk lookup was pending.
       if (latest.id !== previous.id || latest.nodeId !== nodeId || latest.projectId !== run.projectId) throw new Error("恢复任务归属校验失败，禁止重新提交。");
-      if (terminalJob(previous) && !terminalJob(latest)) continue;
-      if (JSON.stringify(previous) !== JSON.stringify(latest)) { run.jobs[nodeId] = structuredClone(latest); changed = true; }
+      if (latest.revisionId !== previous.revisionId || (stale(previous,latest) && !isDeepStrictEqual(previous,latest))) continue;
+      if (!isDeepStrictEqual(previous, latest)) {
+        if (!terminalJob(previous) && terminalJob(latest)) finished?.push(nodeId);
+        run.jobs[nodeId] = structuredClone(latest);
+        changed = true;
+      }
       const before = JSON.stringify(run.project);
       run.project = applyCanvasJobResult(run.project, nodeId, latest);
       if (!terminalJob(latest) && !latest.remoteTaskId) run.project.graph.nodes.find(node => node.id === nodeId)!.status = "paused";
@@ -174,6 +170,16 @@ export function createCanvasWorkflowService(dependencies: {
     }
     return changed;
   }
+  // Count only transitions confirmed during this process. Reopening a saved
+  // run must not turn historical successes into fresh throughput.
+  async function refreshSettled(run: CanvasWorkflowRun, received?: string) {
+    const finished = received ? [received] : [];
+    if (await reconcile(run, false, finished) || received) {
+      await publish(run);
+      for (const id of finished) metrics.finish(run, id, now());
+      wake();
+    }
+  }
   const ready = () => initialization ??= (async () => {
     const stored = await dependencies.store?.load() ?? [];
     for (const run of stored) {
@@ -185,14 +191,34 @@ export function createCanvasWorkflowService(dependencies: {
       run.sequence = (run.sequence ?? 0) + 1;
     }
     for (const run of stored) runs.set(run.id, run);
-    if (stored.length) await persist();
+    if (dependencies.store?.recovered) dependencies.store.recovered(stored);
+    else if (stored.length) await persist();
   })();
-  const now = dependencies.nowMs ?? Date.now;
-  const wait = dependencies.wait ?? ((ms, signal) => new Promise<void>(resolve => {
-    const finish = () => { clearTimeout(timer); signal.removeEventListener("abort", finish); resolve(); };
-    const timer = setTimeout(finish, ms);
-    if (signal.aborted) finish(); else signal.addEventListener("abort", finish, { once: true });
-  }));
+  async function observeJob(job:VideoStudioJob) {
+    // A receipt belongs to its existing owner, not the next run of the same node.
+    const matches = [...runs.values()].filter(run => run.projectId === job.projectId);
+    const owner = matches.find(run => taskFor(run,job.nodeId)?.id === job.id);
+    const run = owner ?? (job.status === 'submitting' && matches.find(item =>
+      receiving.get(item.id)?.has(job.nodeId) && !taskFor(item,job.nodeId) && item.baseRevision === job.revisionId));
+    if (!run) return;
+    const previous = taskFor(run,job.nodeId);
+    if (previous && stale(previous,job)) return;
+    const waiter = pollWaiters.get(job.id);
+    const updated = applyCanvasJobResult(run.project,job.nodeId,job);
+    run.jobs = { ...run.jobs, [job.nodeId]: structuredClone(job) };
+    run.project = updated;
+    metrics.observe(run,job,now());
+    if (job.status==='retrying' && job.diagnostics?.httpStatus===429 && previous?.retryCount!==job.retryCount)
+      feedback.limited(job.connectionId,now());
+    const settled = !isCanvasWorkflowActive(run) && terminalJob(job);
+    if (settled) {
+      if (job.status === 'succeeded' && !run.completedNodeIds.includes(job.nodeId)) run.completedNodeIds.push(job.nodeId);
+      setActive(run,canvasWorkflowActiveNodeIds(run).filter(id=>id!==job.nodeId));
+      await refreshSettled(run, job.nodeId);
+    } else await publish(run);
+    waiter?.abort();
+    wake();
+  }
 
   async function execute(run: CanvasWorkflowRun, stop: AbortController, links:ReturnType<typeof continuationPlan>) {
     const duration = dependencies.maxDurationMs ?? 30 * 60_000;
@@ -208,7 +234,8 @@ export function createCanvasWorkflowService(dependencies: {
     stop.signal.addEventListener("abort", onStop, { once: true });
     if (stop.signal.aborted) onStop();
     const expire = () => haltWith("paused", "流程等待超时；已有远程任务不会自动取消或重新提交。");
-    const timeout = setTimeout(expire, duration);
+    const timer = new AbortController();
+    void delays.wait(duration,timer.signal).then(() => { if (!timer.signal.aborted) expire(); });
     const interrupted = () => {
       if (now() >= deadline) expire();
       return halt.signal.aborted;
@@ -218,25 +245,19 @@ export function createCanvasWorkflowService(dependencies: {
         const message=job.manifestId==="studio-libtv-cli" && job.pauseReason==="submission_outcome_unknown"
           ? "LibTV 回执不完整，请核对原任务。后续节点已停止，未自动重试。"
           : "Agent 未成功，已停止新任务派发。并行任务请查看各节点的原任务记录。";
-        haltWith(job.status === "failed" || job.status === "cancelled" ? "failed" : "paused", message);
+        if (recoverable(job)) haltWith("paused", "远端状态未确认，已停止派发。请核对原任务，勿重新提交。");
+        else haltWith(job.status === "failed" || job.status === "cancelled" ? "failed" : "paused", message);
       }
     };
     const workers = new Map<string, Promise<void>>();
     const {starts}=links;
-    const connections=new Map(run.project.graph.nodes.map(n=>[n.id,n.providerBinding?.connectionId]));
-    // Reserve each node once. Release only its dependants after the result has
-    // reached the journal, without rescanning the whole canvas on every wake.
-    const readyNodes=new Set<string>();
-    const waits=workflowWaits(run.project,run.plan.executeNodeIds);
-    const downstream=new Map<string,Set<string>>();
-    for(const [id,parents] of waits){
-      if(!parents.size)readyNodes.add(id);
-      for(const parent of parents){
-        const targets=downstream.get(parent)??new Set<string>();
-        targets.add(id);downstream.set(parent,targets);
-      }
-    }
+    const state = scheduler.states.get(run.id)!;
+    const accepting = new Set<string>();
+    receiving.set(run.id,accepting);
     async function executeNode(nodeId: string) {
+      const connection = state.connections.get(nodeId) ?? '';
+      const owner = JSON.stringify([run.id,nodeId]);
+      let startedAt = now();
       let entered = false;
       let succeeded = false;
       try {
@@ -265,8 +286,8 @@ export function createCanvasWorkflowService(dependencies: {
           if(interrupted())return;
         }
         resolveCanvasAgentInputs(run.project, nodeId);
-        entered = true;
         const update = async (incoming: VideoStudioJob) => {
+          if (incoming.projectId !== run.projectId || incoming.nodeId !== nodeId) throw Error('任务归属已变化。');
           const known = taskFor(run, nodeId);
           if (known && known.id !== incoming.id) throw new Error("任务关联已变化，禁止覆盖原任务。");
           if (known && terminalJob(known)) {
@@ -279,20 +300,34 @@ export function createCanvasWorkflowService(dependencies: {
             rejectOutcome(known);
             return known;
           }
-          if (known && JSON.stringify(known) === JSON.stringify(incoming)) {
+          if (known && stale(known,incoming)) {
             rejectOutcome(known);
             return known;
           }
           const job = incoming;
           run.project = applyCanvasJobResult(run.project, nodeId, job);
           run.jobs = { ...run.jobs, [nodeId]: structuredClone(job) };
+          metrics.observe(run,job,now());
+          if(job.status==='retrying' && job.diagnostics?.httpStatus===429 && known?.retryCount!==job.retryCount)
+            feedback.limited(connection,now());
           rejectOutcome(job);
           if (terminalJob(job)) return job; // Committed together with slot release below.
           await publish(run);
           wake();
           return job;
         };
-        let job = await update(await dependencies.execution.submitNode(structuredClone(run.project), nodeId));
+        let job:VideoStudioJob;
+        try {
+          const receipt = await scheduler.submit(run,nodeId,halt.signal,()=>{
+            if (interrupted()) throw Error('派发已停止');
+            entered = true; accepting.add(nodeId); startedAt = now();
+            metrics.dispatch(run,nodeId,startedAt);
+            return dependencies.execution.submitNode(structuredClone(run.project),nodeId,halt.signal);
+          });
+          job = await update(receipt);
+        } finally {
+          accepting.delete(nodeId); scheduler.releaseSubmit(run,nodeId);
+        }
         while (["submitting", "queued", "running", "retrying"].includes(job.status)) {
           if (interrupted()) return;
           const current = taskFor(run, nodeId)!;
@@ -318,15 +353,50 @@ export function createCanvasWorkflowService(dependencies: {
           job = taskFor(run, nodeId)!;
           if (terminalJob(job)) break;
           if (job !== current) continue; // A newer notification superseded the old poll.
-          job = await update(job.status === "retrying"
-            ? await dependencies.execution.resumeNode(job.id, structuredClone(run.project), nodeId)
-            : await dependencies.execution.pollJob(job.id));
+          const beforeRequest = job;
+          const retry = job.status === 'retrying' && !job.remoteTaskId;
+          if (Number.isFinite(due) && now() < due) continue;
+          if (retry) {
+            // A re-submit is not a query. Honour the existing reservation, but
+            // charge new rate credit and wait for explicit resumption if paused.
+            const hold = new AbortController();
+            pollWaiters.set(job.id,hold);
+            const signal = AbortSignal.any([halt.signal,hold.signal]);
+            try {
+              await scheduler.waitToRetry(run,connection,signal);
+            } finally { pollWaiters.delete(job.id); }
+            if (interrupted()) return;
+            if (hold.signal.aborted || taskFor(run,nodeId)!==job) continue;
+          }
+          const request = () => {
+            const latest = taskFor(run,nodeId)!;
+            if (latest !== beforeRequest || interrupted()) return Promise.resolve(latest);
+            if (retry) {
+              if (state.paused || !feedback.takeRetry(connection,now(),owner)) return Promise.resolve(latest);
+              metrics.retry(run,nodeId,now());
+              return dependencies.execution.resumeNode(latest.id,structuredClone(run.project),nodeId,halt.signal);
+            }
+            return dependencies.execution.pollJob(latest.id,halt.signal);
+          };
+          const receipt = retry ? await scheduler.submit(run,nodeId,halt.signal,request)
+            : await scheduler.poll(run,nodeId,halt.signal,request);
+          const latest = taskFor(run,nodeId)!;
+          job = latest !== beforeRequest && !terminalJob(receipt) ? latest : await update(receipt);
         }
         if (job.status === "succeeded") {
           if (!run.completedNodeIds.includes(nodeId)) run.completedNodeIds.push(nodeId);
           succeeded = true;
         } else rejectOutcome(job);
       } catch (error) {
+        // An observer can complete the original task while submit/poll unwinds.
+        const delivered = taskFor(run,nodeId);
+        if (delivered && terminalJob(delivered) && !storageFailed) {
+          if (delivered.status === 'succeeded') {
+            if (!run.completedNodeIds.includes(nodeId)) run.completedNodeIds.push(nodeId);
+            succeeded = true;
+          } else rejectOutcome(delivered);
+          return;
+        }
         const node = run.project.graph.nodes.find(item => item.id === nodeId)!;
         if(!entered && starts.has(nodeId)){
           if(interrupted())return;
@@ -342,15 +412,14 @@ export function createCanvasWorkflowService(dependencies: {
         }
         // Persist output, completion and release in one atomic snapshot.
         // No downstream edge is unlocked if this write fails.
+        scheduler.releaseSubmit(run,nodeId);
+        const receipt = taskFor(run,nodeId);
         try {
           await publish(run);
-          if (succeeded && !interrupted()) {
-            for (const target of downstream.get(nodeId) ?? []) {
-              const pending = waits.get(target)!;
-              if (pending.delete(nodeId) && !pending.size) readyNodes.add(target);
-            }
-          }
-        } catch { haltWith("paused"); }
+          if (receipt && terminalJob(receipt)) metrics.finish(run,nodeId,now());
+          if (succeeded && !interrupted()) state.ready.complete(nodeId,now());
+        } catch { haltWith('paused'); }
+        finally { feedback.finish(connection,now(),storageFailed ? undefined : receipt,now()-startedAt,owner); }
       }
     }
     try {
@@ -358,46 +427,34 @@ export function createCanvasWorkflowService(dependencies: {
       run.status = "running";
       await publish(run);
       await new Promise<void>((finish, reject) => {
-        function done() {
-          withdraw(run.id);
-          finish();
-          return false;
-        }
-        queues.set(run.id, slots => {
-          try {
-            for (const id of workers.keys()) {
-              const job = taskFor(run, id);
-              if (job) rejectOutcome(job);
-            }
-            if (interrupted()) return done();
-            if (!workers.size && !readyNodes.size) {
-              if (run.completedNodeIds.length !== run.plan.executeNodeIds.length)
-                haltWith("paused", "没有可执行的就绪节点，请检查上游输出和依赖。");
-              return done();
-            }
-            if (slots.full() || workers.size >= scheduling.maxPerWorkflow) return false;
-            for (const nodeId of readyNodes) {
-              if (!slots.reserve(run.projectId, connections.get(nodeId))) continue;
-              readyNodes.delete(nodeId);
-              setActive(run, [...canvasWorkflowActiveNodeIds(run), nodeId]);
-              const work = executeNode(nodeId).finally(() => { workers.delete(nodeId); wake(); });
-              workers.set(nodeId, work);
-              return true;
-            }
-            return false;
-          } catch (error) {
-            withdraw(run.id);
-            reject(error);
-            return false;
+        scheduler.register({run,
+          candidates() {
+            try {
+              for (const id of workers.keys()) {
+                const job = taskFor(run,id); if(job)rejectOutcome(job);
+              }
+              if (!workers.size && !state.ready.size && run.completedNodeIds.length !== run.plan.executeNodeIds.length)
+                haltWith('paused','没有可执行的就绪节点，请检查上游输出和依赖。');
+              if (interrupted() || (!workers.size && !state.ready.size)) {
+                scheduler.withdraw(run.id);finish();return [];
+              }
+              return state.paused || workers.size >= scheduling.maxPerWorkflow ? [] : state.ready.heads(now());
+            } catch(error) {scheduler.withdraw(run.id);reject(error);return [];}
+          },
+          grant({nodeId}) {
+            state.ready.take(nodeId);
+            setActive(run,[...canvasWorkflowActiveNodeIds(run),nodeId]);
+            const work=executeNode(nodeId).finally(()=>{workers.delete(nodeId);wake();});
+            workers.set(nodeId,work);
           }
         });
-        wake();
       });
     } catch {
       haltWith("paused", "流程执行中断，已停止新任务派发，请先检查原任务。");
     } finally {
-      clearTimeout(timeout);
+      timer.abort();
       await Promise.all(workers.values());
+      receiving.delete(run.id);scheduler.release(run.id);
       run.status = outcome ?? "succeeded";
       stop.signal.removeEventListener("abort", onStop);
       projects.delete(run.projectId); stops.delete(run.id);
@@ -422,6 +479,7 @@ export function createCanvasWorkflowService(dependencies: {
         if (storageFailed || projects.has(projectId) || [...runs.values()].some(run => run.projectId === projectId && unresolved(run))) throw new Error("项目仍有未结束或结果未知的流程。");
         const remaining = [...runs.values()].filter(run => run.projectId !== projectId);
         await dependencies.store?.save(structuredClone(remaining));
+        metrics.removeProject(projectId);
         for (const [id, run] of runs) if (run.projectId === projectId) { runs.delete(id); stops.delete(id); }
       });
       writes = pending.catch(() => {});
@@ -429,20 +487,57 @@ export function createCanvasWorkflowService(dependencies: {
     },
     isProjectActive: id => projects.has(id),
     hasUnresolvedProject: id => storageFailed || [...runs.values()].some(run => run.projectId === id && unresolved(run)),
-    async observeJob(job) {
-      for (const run of runs.values()) {
-        if (run.projectId === job.projectId && ((projects.has(run.projectId) && canvasWorkflowActiveNodeIds(run).includes(job.nodeId) && !taskFor(run, job.nodeId) && job.status === "submitting")
-          || taskFor(run, job.nodeId)?.id === job.id)) {
-          if (taskFor(run, job.nodeId) && terminalJob(taskFor(run, job.nodeId)!)) continue;
-          run.jobs = { ...run.jobs, [job.nodeId]: structuredClone(job) };
-          run.project = applyCanvasJobResult(run.project, job.nodeId, job);
-          if(!isCanvasWorkflowActive(run) && terminalJob(job) && job.manifestId==="studio-libtv-cli")
-            await reconcile(run);
-          await publish(run);
-          pollWaiters.get(job.id)?.abort();
-          wake();
+    observeJob,
+    async getWorkflowPerformance(input) {
+      await ready();
+      const {projectId,connectionId,minutes}=workflowPerformanceInput(input);
+      const time=now();
+      const run=[...runs.values()].reverse().find(row=>row.projectId===projectId && (isCanvasWorkflowActive(row)||unresolved(row)));
+      const report=metrics.report(projectId,minutes,connectionId,time);
+      const live=scheduler.snapshot(run,connectionId);
+      const connections=new Set(report.connections);
+      if (run) for (const id of scheduler.states.get(run.id)?.connections.values() ?? []) if(id) connections.add(id);
+      return {...report,projectId,now:time,live,connections:[...connections].sort()};
+    },
+    async controlWorkflow(input) {
+      await ready();
+      if (!isWorkflowQueueCommand(input) || storageFailed) throw Error('队列控制不可用。');
+      const run=runs.get(input.runId);
+      if (!run || run.projectId!==input.projectId || run.baseRevision!==input.baseRevision || run.sequence!==input.sequence)
+        throw Error('队列版本已变化，请刷新。');
+      const state=scheduler.states.get(run.id);
+      if(input.type==='reconcile') {
+        if(isCanvasWorkflowActive(run))throw Error('活动流程正在核对任务。');
+        await refreshSettled(run);
+        for(const job of Object.values(run.jobs)) {
+          if(terminalJob(job)) continue;
+          if(!job.remoteTaskId || Date.parse(job.nextPollAt??'')>now())continue;
+          const receipt=await scheduler.poll(run,job.nodeId,new AbortController().signal,()=>{
+            const current = taskFor(run,job.nodeId)!;
+            return current === job ? dependencies.execution.pollJob(job.id) : Promise.resolve(current);
+          });
+          if(receipt.id!==job.id || receipt.projectId!==run.projectId || receipt.nodeId!==job.nodeId)throw Error('原任务不匹配');
+          await observeJob(receipt);
         }
+      } else {
+        if(!state || !['running','queued'].includes(run.status)) throw Error('流程已停止，继续执行需要重新审批。');
+        if(input.type==='priority') {
+          if(!state.connections.has(input.nodeId)||taskFor(run,input.nodeId)||canvasWorkflowActiveNodeIds(run).includes(input.nodeId))throw Error('节点已派发或不在审批范围。');
+          state.ready.setPriority(input.nodeId,input.priority);
+        } else if(input.type==='policy') {
+          if(![...state.connections.values()].includes(input.connectionId))throw Error('该连接不属于当前流程。');
+          feedback.configure(input.connectionId,input.perMinute,input.adaptive,now());
+          // A connection policy is shared. Invalidate every affected editor's
+          // optimistic version synchronously, then share one persistence barrier.
+          const affected=[...runs.values()].filter(item=>item===run ||
+            [...scheduler.states.get(item.id)?.connections.values()??[]].includes(input.connectionId));
+          await Promise.all(affected.map(publish));
+          scheduler.signalPolicy(); wake(); return view(run);
+        } else state.paused=input.type==='pause';
+        await publish(run);
+        scheduler.signalPolicy();
       }
+      wake();return view(run);
     },
     async startWorkflow(input) {
       await ready();
@@ -482,15 +577,16 @@ export function createCanvasWorkflowService(dependencies: {
         try { await publish(run); }
         catch (error) { run.status = "paused"; run.error = "流程存档写入失败，未启动调度。"; stops.delete(run.id); throw error; }
         // Return immediately; status retrieval never creates another execution.
+        scheduler.prepare(run);
         void Promise.resolve().then(() => execute(run, stop, links));
-        return structuredClone(run);
+        return view(run);
       } catch (error) { projects.delete(project.id); throw error; }
     },
     async getWorkflow(id) {
       await ready(); const run = runs.get(id);
-      if (run && run.status !== "succeeded" && !isCanvasWorkflowActive(run) && await reconcile(run)) { await publish(run); wake(); }
+      if (run && !storageFailed && run.status !== "succeeded" && !isCanvasWorkflowActive(run)) await refreshSettled(run);
       await writes;
-      return run ? structuredClone(run) : undefined;
+      return run ? view(run) : undefined;
     },
     async stopWorkflow(id) {
       await ready();
@@ -498,7 +594,7 @@ export function createCanvasWorkflowService(dependencies: {
       if (!run) throw new Error("流程不存在或服务已重启；请检查原节点任务。");
       if (isCanvasWorkflowActive(run)) { run.status = "stopping"; stops.get(id)?.abort(); await publish(run); }
       // Do not claim to cancel a paid remote task that the provider may still be running.
-      return structuredClone(run);
+      return view(run);
     }
   };
 }

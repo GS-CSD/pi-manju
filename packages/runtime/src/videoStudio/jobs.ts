@@ -1,4 +1,5 @@
 import {portraitPrompt} from './scriptCast';
+import { needsRemoteCheck } from './remoteJob';
 import {LIBTV_CLI,libtvConnection,LibTVError} from './libtvCli';
 import {LIBLIB_BASE,buildLiblibRequest,liblibPathAllowed,liblibPoll,normalizeLiblib,LiblibInputError} from './liblib';
 import {shotStart,resolvedShotStart} from './shotContinuationFrame';
@@ -97,7 +98,7 @@ export type VideoStudioJob = {
   error?: VideoStudioJobError;
   diagnostics?: { httpStatus?: number; elapsedMs?: number; finishReason?: string; totalTokens?: number; failureKind?: string };
   textCheckpoint?: { rounds: number; text: string; complete: boolean };
-  pauseReason?: "submission_outcome_unknown" | "cancellation_outcome_unknown" | "cancel_unsupported";
+  pauseReason?: "submission_outcome_unknown" | "cancellation_outcome_unknown" | "cancel_unsupported" | "poll_unconfirmed";
   createdAt: string;
   updatedAt: string;
   agentRun?: { runId: string; agentId: string; events: Array<{
@@ -133,6 +134,7 @@ export type VideoStudioJobRunnerDependencies = {
   libtv?(job:VideoStudioJob,variables:JsonObject):Promise<{output:VideoStudioJobOutput;remoteTaskId:string}>;
   codexImage?(input:CodexImageRequest):Promise<{base64:string;mimeType:string}>;
   fetchImpl: typeof fetch;
+  onRateLimit?(connectionId:string,delayMs:number):void;
   saveJob(job: VideoStudioJob): Promise<void>;
   resolveSecret(secretRef: string): Promise<string | undefined>;
   prepareInputVariables?(variables: JsonObject, operation: ProviderOperation): Promise<JsonObject>;
@@ -142,6 +144,7 @@ export type VideoStudioJobRunnerDependencies = {
   timeoutMs?: number;
   maxResponseBytes?: number;
   maxRetryAttempts?: number;
+  random?: () => number;
   pollIntervalMs?: number;
   cacheVideo?(projectId:string,uri:string):Promise<string>;
   persistBinaryOutput?(input: PersistBinaryOutputInput): Promise<VideoStudioJobOutput[]>;
@@ -250,7 +253,7 @@ const jobSchema: z.ZodType<VideoStudioJob> = z.object({
   error: z.object({ code: z.string(), message: z.string(), retryable: z.boolean() }).strict().optional(),
   diagnostics: z.object({ httpStatus: z.number().optional(), elapsedMs: z.number().optional(), finishReason: z.string().optional(), totalTokens: z.number().optional(), failureKind: z.string().optional() }).strict().optional(),
   textCheckpoint: z.object({ rounds: z.number().int().min(1).max(4), text: z.string().max(200_000), complete: z.boolean() }).strict().optional(),
-  pauseReason: z.enum(["submission_outcome_unknown", "cancellation_outcome_unknown", "cancel_unsupported"]).optional(),
+  pauseReason: z.enum(["submission_outcome_unknown", "cancellation_outcome_unknown", "cancel_unsupported", "poll_unconfirmed"]).optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
   agentRun: z.object({ runId: jobIdSchema, agentId: jobIdSchema, events: z.array(z.object({
@@ -272,6 +275,9 @@ const jobSchema: z.ZodType<VideoStudioJob> = z.object({
   }
   if (job.status === "paused" && (!job.error || !job.pauseReason)) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: "Paused jobs require an error and pause reason." });
+  }
+  if (job.pauseReason === "poll_unconfirmed" && !job.remoteTaskId) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "An unresolved poll requires its original remote ID." });
   }
   if (TERMINAL_STATUSES.has(job.status) && job.nextPollAt) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: "Terminal jobs cannot retain a next poll time." });
@@ -391,6 +397,13 @@ function buildInputVariables(project: VideoProject, node: StudioNode, operation:
   const resolved = resolveCanvasAgentInputs({ ...project, graph: { ...project.graph,
     nodes: [...project.graph.nodes.filter(item => item.id !== node.id), node] } }, node.id);
   const inputs: JsonObject = { ...resolved };
+  // Preserve the host-confirmed original-byte fingerprint until local media preparation.
+  const pins=Array.isArray(node.params.imageAnchors)?node.params.imageAnchors:[];
+  for(const values of Object.values(inputs))for(const value of Array.isArray(values)?values:[values]){
+    if(!value||typeof value!=='object'||Array.isArray(value)||value.kind!=='image')continue;
+    const pin=pins.find(p=>p&&typeof p==='object'&&!Array.isArray(p)&&p.assetId===value.id);
+    if(pin&&typeof pin==='object'&&!Array.isArray(pin)&&typeof pin.verifiedChecksum==='string')value.verifiedSourceChecksum=pin.verifiedChecksum;
+  }
   const timed = readTimedShot(node);
   const followFrame=timed?.role==='image' && timed.sequence>1;
   if (node.providerBinding?.connectionId.startsWith(codexImagePrefix) && !followFrame &&
@@ -939,6 +952,8 @@ export function createVideoStudioJobRunner(
         redirect: "error"
       }), timeout.signal);
       job.diagnostics.httpStatus = response.status;
+      if(response.status===429)dependencies.onRateLimit?.(job.connectionId,
+        retryAfterMs(response.headers.get('retry-after'),now())??Math.max(pollInterval,1000));
       if (!response.ok) {
         let detail = "";
         try {
@@ -962,7 +977,7 @@ export function createVideoStudioJobRunner(
               .replace(/[\r\n\t]/g, " ").slice(0, 400);
           }
         } catch { /* Keep the HTTP failure even for HTML or oversized error bodies. */ }
-        if ((operation.requestAdapter || operation.capability === "chat.completions") && (response.status === 408 || response.status >= 500)) {
+        if (!job.remoteTaskId && (response.status === 408 || response.status >= 500)) {
           // A gateway failure does not prove that a billable task was not created.
           throw new Error("Media submission outcome is unknown; inspect the provider console before resubmitting.");
         }
@@ -971,7 +986,7 @@ export function createVideoStudioJobRunner(
           retryable ? "provider_unavailable" : "provider_rejected",
           `Provider job request failed with HTTP ${response.status}.${detail ? ` ${detail}` : ""}`,
           retryable && !job.textCheckpoint,
-          response.status === 429 ? retryAfterMs(response.headers.get("retry-after"), now()) : undefined
+          retryable ? retryAfterMs(response.headers.get("retry-after"), now()) : undefined
         );
       }
       if (operation.responseKind === "binary") {
@@ -1130,15 +1145,20 @@ export function createVideoStudioJobRunner(
     updated.updatedAt = now();
     updated.retryCount += 1;
     if (updated.retryCount > maxRetries) {
-      updated.status = "failed";
+      updated.status = updated.remoteTaskId ? "paused" : "failed";
+      if (updated.remoteTaskId) updated.pauseReason = "poll_unconfirmed";
       updated.error = { code: "retry_exhausted", message: "Provider retry limit was reached.", retryable: false };
-      delete updated.nextPollAt;
+      if (updated.remoteTaskId && retryAfter > 0) updated.nextPollAt = scheduleAfter(updated.updatedAt, retryAfter);
+      else delete updated.nextPollAt;
     } else {
       updated.status = "retrying";
       updated.error = { code, message, retryable: true };
-      const backoff = updated.diagnostics?.httpStatus === 429
-        ? Math.min(60_000, pollInterval * 2 ** Math.min(6, updated.retryCount - 1)) : 0;
-      updated.nextPollAt = scheduleAfter(updated.updatedAt, Math.max(pollInterval, backoff, retryAfter));
+      const windowMs = Math.min(60_000, pollInterval * 2 ** Math.min(30, updated.retryCount - 1));
+      // Draw Full Jitter above the required minimum, within the local 60s cap.
+      const minimum = updated.diagnostics?.httpStatus === 429 ? Math.max(pollInterval, windowMs) : pollInterval;
+      const spread = Math.max(0, Math.min(windowMs, 60_000 - minimum));
+      const delay = minimum + Math.floor((dependencies.random ?? Math.random)() * spread);
+      updated.nextPollAt = scheduleAfter(updated.updatedAt, Math.max(delay, retryAfter));
     }
     return persist(updated);
   };
@@ -1281,6 +1301,9 @@ export function createVideoStudioJobRunner(
     }
   };
 
+  const retryPending = (job: VideoStudioJob) => job.status === "retrying" &&
+    !!job.nextPollAt && Date.parse(job.nextPollAt) > Date.parse(now());
+
   const runner: VideoStudioJobRunner = {
     async submit(project, node, provider, options = {}) {
       const validated = validateVideoStudioNodeProvider(node, provider);
@@ -1339,12 +1362,13 @@ export function createVideoStudioJobRunner(
 
     async poll(jobInput, provider, options = {}) {
       const job = parseVideoStudioJob(jobInput);
-      if (TERMINAL_STATUSES.has(job.status) && !(job.status === "failed" && job.error?.code === "unmapped_status" && job.remoteTaskId)) return cloneJob(job);
+      if (TERMINAL_STATUSES.has(job.status) && !needsRemoteCheck(job)) return cloneJob(job);
       if (!job.remoteTaskId) throw new Error(`Job ${job.id} does not have a remote task ID.`);
       const submit = operationById(job, provider, job.operationId);
       const pollId = submit.operation.jobMapping?.pollOperationId;
       if (!pollId) throw new Error(`Provider operation ${job.operationId} does not support polling.`);
       const { connection, operation } = operationById(job, provider, pollId);
+      if (retryPending(job) || (needsRemoteCheck(job) && Date.parse(job.nextPollAt ?? "") > Date.parse(now()))) return cloneJob(job);
       const polling = cloneJob(job);
       polling.attempts += 1;
       polling.updatedAt = now();
@@ -1352,7 +1376,11 @@ export function createVideoStudioJobRunner(
         return await applyResult(polling, await execute(polling, connection, operation, {}, options));
       } catch (error) {
         if (error instanceof KnownJobExecutionError && !error.retryable) {
-          return failJob(polling, error.code, error.message);
+          polling.status = "paused";
+          polling.pauseReason = "poll_unconfirmed";
+          polling.error = { code: error.code, message: error.message, retryable: false };
+          delete polling.nextPollAt;
+          return persist(polling);
         }
         return retryJob(polling, "poll_failed", "Provider job polling failed temporarily.",
           error instanceof KnownJobExecutionError ? error.retryAfterMs : undefined);
@@ -1441,8 +1469,15 @@ export function createVideoStudioJobRunner(
       }
       if (TERMINAL_STATUSES.has(job.status) || job.status === "paused") return cloneJob(job);
       if (job.remoteTaskId) return runner.poll(job, provider, options);
-      if (job.status === "submitting") {
+      // Older runners also persisted ambiguous gateway errors as retryable.
+      const status = job.diagnostics?.httpStatus;
+      const safeRetry = job.error?.retryable && !job.textCheckpoint && (
+        (job.error.code === "request_timeout" && status === undefined) ||
+        (job.error.code === "provider_unavailable" && (status === 425 || status === 429))
+      );
+      if (job.status === "submitting" || (job.status === "retrying" && !safeRetry)) {
         const paused = cloneJob(job);
+        delete paused.nextPollAt;
         paused.status = "paused";
         paused.pauseReason = "submission_outcome_unknown";
         paused.error = {
@@ -1465,6 +1500,7 @@ export function createVideoStudioJobRunner(
         if (currentInputHash !== job.inputHash) {
           throw new Error("Video Studio job inputs changed after submission; create a new job instead of resuming.");
         }
+        if (retryPending(job)) return cloneJob(job);
         return submitExisting(job, project, node, provider, options);
       }
       return cloneJob(job);

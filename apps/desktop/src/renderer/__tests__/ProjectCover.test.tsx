@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ProjectCover } from "../videoStudio/projects/ProjectCover";
 import { loadLocalAssetFile } from "../videoStudio/localAssetStore";
@@ -15,6 +15,21 @@ describe("project-scoped cover previews", () => {
     vi.mocked(loadLocalAssetFile).mockResolvedValue(new Blob(["png"], { type: "image/png" }));
     const view = render(<ProjectCover projectId="a" assetId="cover" title="A" />);
     expect(await screen.findByRole("img")).toHaveAttribute("src", "blob:local-cover"); expect(loadLocalAssetFile).toHaveBeenCalledWith("a", "cover"); view.unmount(); expect(revokeObjectURL).toHaveBeenCalledWith("blob:local-cover");
+  });
+  it("never embeds a remote cover", () => {
+    render(<ProjectCover projectId="a" uri="https://example.org/image.png" title="A" />);
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(screen.getByText("暂无封面")).toBeVisible();
+  });
+  it("falls back from a broken proxy to a project import and then a blank frame", async () => {
+    vi.stubGlobal("URL", { createObjectURL: () => "blob:cover", revokeObjectURL: vi.fn() });
+    vi.mocked(loadLocalAssetFile).mockResolvedValue(new Blob(["png"], { type: "image/png" }));
+    render(<ProjectCover projectId="a" assetId="cover" uri="file:///root/.jarvis-video-studio-preview/outputs/a/j/c.png" title="A" />);
+    fireEvent.error(screen.getByRole("img"));
+    expect(await screen.findByRole("img")).toHaveAttribute("src", "blob:cover");
+    fireEvent.error(screen.getByRole("img"));
+    expect(screen.getByText("暂无封面")).toBeVisible();
+    expect(loadLocalAssetFile).toHaveBeenCalledOnce();
   });
   it("drops late import results from another project", async () => {
     let finish!: (blob: Blob) => void; const createObjectURL = vi.fn(); vi.stubGlobal("URL", { createObjectURL, revokeObjectURL: vi.fn() });

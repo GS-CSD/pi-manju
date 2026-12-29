@@ -21,7 +21,7 @@ const resources: Array<() => Promise<unknown> | void> = [];
 afterEach(async () => { for (const close of resources.splice(0).reverse()) await close(); });
 async function fixture(mode: 'native' | 'host-only' = 'native') {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'native-scoped-scene-'));
-  resources.push(() => rm(directory, { recursive: true, force: true }));
+  resources.push(() => rm(directory, { recursive: true, force: true, maxRetries: 5 }));
   const workerPath = path.join(directory, 'worker.mjs');
   await writeFile(workerPath, `import {appendFile} from 'node:fs/promises'; await appendFile(${JSON.stringify(path.join(directory, 'spawns'))}, 'spawn\\n'); await import(${JSON.stringify(pathToFileURL(path.resolve('apps/desktop/scripts/agent/pi/worker.mjs')).href)});`);
   // The IPC fixtures supply their own worker or reject the request before spawning.

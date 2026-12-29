@@ -1,4 +1,4 @@
-import type { VideoStudioBridge } from "../../videoStudioBridge";
+import { workflowPerformanceInput, type VideoStudioBridge } from "../../videoStudioBridge";
 import { subscribeStudioWorkflowEvents } from "./workflowEvents";
 
 // Only locally authored diagnostics may cross the project UI's error boundary.
@@ -60,9 +60,16 @@ export function createStudioPreviewBridge(): VideoStudioBridge | undefined {
     return data.result as T;
   }
   return {
+    startBlenderProduction: input => call('startBlenderProduction', input),
+    getBlenderProduction: input => call('getBlenderProduction', input),
+    cancelBlenderProduction: input => call('cancelBlenderProduction', input),
     startCodeMotionRender: input => call('startCodeMotionRender',input),
     getCodeMotionRender: input => call('getCodeMotionRender',input),
     cancelCodeMotionRender: input => call('cancelCodeMotionRender',input),
+    reviewCreativeTask: input=>call('reviewCreativeTask',input),
+    startCreativeTask: input=>call('startCreativeTask',input),
+    getCreativeTask: input=>call('getCreativeTask',input),
+    cancelCreativeTask: input=>call('cancelCreativeTask',input),
     startNodeAgentTask: input => call('startNodeAgentTask', input),
     getNodeAgentTask: input => call('getNodeAgentTask', input),
     cancelNodeAgentTask: input => call('cancelNodeAgentTask', input),
@@ -84,6 +91,10 @@ export function createStudioPreviewBridge(): VideoStudioBridge | undefined {
     reviewMediaEvidence: input => call('reviewMediaEvidence', input),
     listSceneReviewEvidence: input => call('listSceneReviewEvidence', input),
     getSceneReviewEvidence: input => call('getSceneReviewEvidence', input),
+    searchFreeAssets:input=>call('searchFreeAssets',input),
+    downloadFreeAsset:input=>call('downloadFreeAsset',input),
+    getFreeAsset:input=>call('getFreeAsset',input),
+    cancelFreeAsset:input=>call('cancelFreeAsset',input),
     getModelingEngineCapabilities: input => call('getModelingEngineCapabilities',input),
     renderModelingScene: input => call('renderModelingScene', input),
     getScriptPlanningProgress: input=>call('getScriptPlanningProgress',input),
@@ -128,16 +139,21 @@ export function createStudioPreviewBridge(): VideoStudioBridge | undefined {
     startAutonomousNode: input => call("startAutonomousNode", input), getAutonomousNode: id => call("getAutonomousNode", id),
     listAutonomousNodes: id => call("listAutonomousNodes", id), stopAutonomousNode: id => call("stopAutonomousNode", id),
     onWorkflowChanged: subscribeStudioWorkflowEvents,
+    getWorkflowPerformance: async input => call("getWorkflowPerformance", workflowPerformanceInput(input)),
+    controlWorkflow: input => call("controlWorkflow", input),
     startWorkflow: input => call("startWorkflow", input), getWorkflow: id => call("getWorkflow", id), stopWorkflow: id => call("stopWorkflow", id),
     getProviderLayout:()=>call('getProviderLayout'),
     updateProviderLayout:input=>call('updateProviderLayout',input),
     getModelVisibility:()=>call('getModelVisibility'),
     updateModelVisibility:input=>call('updateModelVisibility',input),
     listProviders: () => call("listProviders"), saveProvider: input => call("saveProvider", input),
+    probeProvider: id => call("probeProvider", id),
     deleteProvider: id => call("deleteProvider", id), discoverModels: id => call("discoverModels", id), listModels: id => call("listModels", id),
     addProviderCredential: input => call("addProviderCredential", input), setProviderCredentialEnabled: input => call("setProviderCredentialEnabled", input),
     deleteProviderCredential: input => call("deleteProviderCredential", input), setModelCapabilityStatus: input => call("setModelCapabilityStatus", input),
+    checkOriginalVideo: input => call('checkOriginalVideo', input),
     submitNode: input => call("submitNode", input), resumeNode: input => call("resumeNode", input), pollJob: id => call("pollJob", id),
+    verifyProjectImages:input=>call('verifyProjectImages',input),
     getVideoTail: input=>call("getVideoTail",input),
     inspectLibTVJob: input=>call("inspectLibTVJob",input),
     recoverLibTVJob: input=>call("recoverLibTVJob",input),

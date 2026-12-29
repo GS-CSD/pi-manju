@@ -261,7 +261,9 @@ export async function discoverProviderModels(
     let firstPage: { url: URL; payload: unknown } | undefined;
     for (const path of discovery.pathCandidates) {
       const url = withFixedQuery(new URL(buildProviderUrl(connection.baseUrl, path)), connection);
-      const result = await fetchPage(url, connection, discovery, dependencies, headers, timeout.signal, maxBytes);
+      const result = await awaitWithSignal(
+        fetchPage(url, connection, discovery, dependencies, headers, timeout.signal, maxBytes), timeout.signal
+      );
       if (result.response.ok) {
         firstPage = { url, payload: result.payload };
         break;
@@ -294,7 +296,9 @@ export async function discoverProviderModels(
       }
       if (pageNumber === maxPages) throw new Error(`Provider discovery exceeded ${maxPages} pages.`);
       const safeNext = withFixedQuery(nextUrl, connection);
-      const result = await fetchPage(safeNext, connection, discovery, dependencies, headers, timeout.signal, maxBytes);
+      const result = await awaitWithSignal(
+        fetchPage(safeNext, connection, discovery, dependencies, headers, timeout.signal, maxBytes), timeout.signal
+      );
       if (!result.response.ok) throw new ProviderHttpError(result.response.status);
       page = { url: safeNext, payload: result.payload };
     }

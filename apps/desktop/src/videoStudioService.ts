@@ -1,3 +1,4 @@
+import {probeError, validProbeId, type ProviderProbe} from './providerProbe';
 import {createLiblibManifest,LIBLIB_BASE,LIBLIB_MODELS,LiblibInputError} from '@jarvis/runtime/videoStudio/providerHub';
 import {serializeLiblibCredentials} from './liblibSigning';
 import cindyModelRoutes from './agent/pi/cindyModelRoutes.json';
@@ -131,6 +132,7 @@ export type VideoStudioService = {
   getGptAgentConnections(selectedProvider?: string): Promise<StudioGptConnection[]>;
   getDeepSeekApiKey(): Promise<string | undefined>;
   deleteProviderConnection(connectionId: string): Promise<void>;
+  probeProvider(connectionId: string): Promise<ProviderProbe>;
   discoverModels(connectionId: string): Promise<DiscoveredModel[]>;
   listModels(connectionId: string): Promise<DiscoveredModel[]>;
 };
@@ -377,7 +379,52 @@ export function createVideoStudioService(
 ): VideoStudioService {
   const now = dependencies.now ?? (() => new Date().toISOString());
   const enqueue = serialQueue();
+  function readModels(profile: ProviderConnectionProfile, connection: ProviderConnection, manifest: ProviderManifest, timeoutMs?: number) {
+    return discoverProviderModels(connection, manifest, {
+      fetchImpl: profile.agentProtocol === 'anthropic-messages' ? (url, init) => {
+        const headers = new Headers(init?.headers);
+        const bearer = headers.get('Authorization');
+        headers.delete('Authorization');
+        if (bearer) headers.set('x-api-key',bearer.replace(/^Bearer /,''));
+        headers.set('anthropic-version','2023-06-01');
+        return dependencies.fetchImpl(url,{...init,headers});
+      } : dependencies.fetchImpl,
+      timeoutMs,
+      resolveSecret: reference => dependencies.secrets.get(reference),
+      now
+    },{cindyCatalog:profile.templateId?.startsWith('cindy-') || ['openai-gpt','openai-text'].includes(profile.templateId ?? '')});
+  }
+
+  // Never queue diagnostics behind catalog writes or let two probes use the same credential concurrently.
+  const probes = new Map<string, Promise<ProviderProbe>>();
+  async function probe(id: string): Promise<ProviderProbe> {
+    const started = performance.now();
+    const receipt = (state: ProviderProbe['state'], count?: number): ProviderProbe =>
+      ({state, elapsedMs: Math.round(performance.now() - started), ...(count ? {count} : {})});
+    try {
+      const catalog = await dependencies.providerStore.load();
+      const profile = requireProvider(catalog, id);
+      const manifest = catalog.manifests.find(item => item.id === profile.manifestId);
+      if (profile.discoveryMode !== 'remote' || manifest?.status !== 'approved' ||
+          !manifest.modelDiscovery || profile.manifestId === 'liblibai') return receipt('unsupported');
+      const connection = providerConnectionForExecution(profile);
+      if (profile.credentials.length && !connection.secretRef) return receipt('credentials');
+      const models = await readModels(profile, connection, manifest, 8000);
+      return receipt(models.length ? 'ok' : 'empty', models.length);
+    } catch (error) {
+      return receipt(probeError(error));
+    }
+  }
+
   return {
+    async probeProvider(id) {
+      if (!validProbeId(id)) throw Error('无效的连接标识。');
+      const active = probes.get(id);
+      if (active) return active;
+      const pending = probe(id).finally(() => probes.delete(id));
+      probes.set(id, pending);
+      return pending;
+    },
     async listProviderConnections() {
       const catalog = await dependencies.providerStore.load();
       const summaries = await Promise.all(catalog.connections.map(async profile => {
@@ -766,18 +813,7 @@ export function createVideoStudioService(
         const manifest = catalog.manifests.find(item => item.id === profile.manifestId);
         if (!manifest) throw new Error(`Video Studio provider manifest ${profile.manifestId} was not found.`);
         if(profile.manifestId==='liblibai')return structuredClone(catalog.models.filter(m=>m.connectionId===profile.id));
-        const models = await discoverProviderModels(connection, manifest, {
-          fetchImpl: profile.agentProtocol === 'anthropic-messages' ? (url, init) => {
-            const headers = new Headers(init?.headers);
-            const bearer = headers.get('Authorization');
-            headers.delete('Authorization');
-            if (bearer) headers.set('x-api-key',bearer.replace(/^Bearer /,''));
-            headers.set('anthropic-version','2023-06-01');
-            return dependencies.fetchImpl(url,{...init,headers});
-          } : dependencies.fetchImpl,
-          resolveSecret: reference => dependencies.secrets.get(reference),
-          now
-        },{cindyCatalog:profile.templateId?.startsWith('cindy-') || ['openai-gpt','openai-text'].includes(profile.templateId ?? '')});
+        const models = await readModels(profile, connection, manifest);
         if (!models.length) throw Error('平台未返回模型，已保留原目录。请检查账号权限后重新读取。');
         const previous = new Map(catalog.models.filter(m => m.connectionId === connectionId).map(m => [m.remoteId, m]));
         for (const model of models) {

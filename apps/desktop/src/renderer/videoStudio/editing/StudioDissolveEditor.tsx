@@ -1,3 +1,4 @@
+import {CutAdvice} from './CutAdvice';
 import { useState } from "react";
 import { linkedDissolveTail, timelineClipEnd, type ProjectOperation, type TimelineClip, type VideoProject } from "@jarvis/runtime/videoStudio/browser";
 
@@ -26,6 +27,7 @@ export function StudioDissolveEditor({ project, clip, disabled, commit }: {
     {incoming && <small>叠化来自「{project.assetIndex[incoming.assetId]?.name ?? incoming.id}」，请选中前一片段调整或移除入场叠化。当前片段也可继续设置出场叠化。</small>}
     {(!incoming || next) && <>
       <small>{next ? `下一片段：${project.assetIndex[next.assetId]?.name ?? next.id}` : "需要同轨道的下一个片段。"}</small>
+      {usable&&next&&!clip.dissolveTo&&<CutAdvice project={project} clip={clip} next={next} disabled={disabled} choose={setDuration}/>}
       <label>叠化（秒）<input aria-label="镜头叠化时长" type="number" min="0" step="any" value={duration} onChange={event => setDuration(event.target.value)} /></label>
       <small>下一片段移到 {(timelineClipEnd(clip) - (Number(duration) || 0)).toFixed(2)} 秒开始，素材范围和未连接片段不变。视频自带声音线性交叉混合。前后转场之间至少保留一帧独立画面。</small>
       {tailCount > 1 && <label className="studio-dissolve-consent"><input type="checkbox" checked={moveLinkedTail} onChange={event => setMoveLinkedTail(event.target.checked)} />移动后续关联片段（含下一片段共 {tailCount} 个）</label>}

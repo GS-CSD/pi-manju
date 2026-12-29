@@ -1,6 +1,7 @@
 // @vitest-environment node
+import { removeTestDatabase } from "./removeTestDatabase";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtemp, mkdir, writeFile, symlink, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, symlink } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import os from "node:os";
@@ -9,7 +10,7 @@ import { createProjectDatabase } from "../projectDatabase";
 import { createStudioChatReader, readLegacyPiChat } from "../agent/pi/chatHistoryImport";
 let root: string;
 beforeEach(async () => { root = await mkdtemp(path.join(os.tmpdir(), "jarvis-pi-chat-import-")); });
-afterEach(async () => rm(root, { recursive: true, force: true }));
+afterEach(async () => removeTestDatabase(root));
 function folder(id = "p") { return path.join(root, "sessions", createHash("sha256").update(id).digest("hex")); }
 const user = (id: string, projectId = "p") => ({ id, type: "message", message: { role: "user", content: [{ type: "text", text: `Contract\nUNTRUSTED PLANNING DATA:\n${JSON.stringify({ projectId, request: "查看节点", credentials: "never-copy-prompt" })}\nEND UNTRUSTED PLANNING DATA\nmore` }] } });
 const assistant = (id: string) => ({ id, type: "message", message: { role: "assistant", stopReason: "stop", content: [{ type: "thinking", thinking: "private-thinking" }, { type: "text", text: '{"kind":"clarification","message":"有 78 个节点"}' }] } });

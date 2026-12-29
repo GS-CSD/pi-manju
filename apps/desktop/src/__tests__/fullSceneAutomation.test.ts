@@ -1,6 +1,7 @@
+import {removeTestDatabase} from "./removeTestDatabase";
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, realpath, rm, symlink, mkdir, writeFile, rename } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, symlink, unlink, mkdir, writeFile, rename } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createEmptyVideoProject, sceneReviewContextKey, sceneReviewPlanKey } from '@jarvis/runtime/videoStudio/browser';
@@ -16,7 +17,7 @@ const sha=(s:string)=>createHash('sha256').update(s).digest('hex');
 const reply = { text:'done',configured:true as const,model:'model',provider:'provider',engine:'pi' as const,toolCalls:0 };
 const signal = () => new AbortController().signal;
 async function fixture(driver:(execution:FullSceneScopedExecution)=>Promise<void> = async()=>{}) {
-  const directory=await realpath(await mkdtemp(join(tmpdir(),'scene-automation-'))); cleanup.push(()=>rm(directory,{recursive:true,force:true}));
+  const directory=await realpath(await mkdtemp(join(tmpdir(),'scene-automation-'))); cleanup.push(()=>removeTestDatabase(directory));
   const db=createProjectDatabase(join(directory,'projects.sqlite')); cleanup.push(()=>db.close());
   const project=createEmptyVideoProject({id:'p',title:'scene',prompt:'original brief',createdAt:'2026-01-01T00:00:00Z',initialRevisionId:'r'});
   const plan={version:2,kind:'blender-program',title:'scene',script:'import bpy\nBROKEN',durationSeconds:1,fps:24,output:{aspectRatio:'16:9',resolution:'720p'}};
@@ -317,9 +318,23 @@ describe('full scene single-session automation (real SQLite, fake Blender/Agent 
     const t=await f.service.start(f.input),done=await settled(f,t.id);expect(done.status).toBe('cancelled');expect(done.modelCalls).toBe(2);expect(permits).toBe(1);
   });
   it('does not release an outbound model request when its journal reservation cannot be persisted',async()=>{
-    let permits=1,blocked=false,restored!:()=>void;const restoration=new Promise<void>(r=>restored=r);const f=await fixture(async e=>{
-      const folder=join(f.directory,'outputs','p','.automation'),backup=folder+'-backup';await rename(folder,backup);await symlink(f.directory,folder);
-      try{await e.beforeModelRequest(2,signal());permits++;}catch{blocked=true;}finally{for(let i=0;i<400&&f.service.isBusy();i++)await new Promise(r=>setTimeout(r,5));await rm(folder,{force:true});await rename(backup,folder);restored();}
+    let permits=1,blocked=false,restored!:()=>void,failed!:(error:unknown)=>void;
+    const restoration=new Promise<void>((resolve,reject)=>{restored=resolve;failed=reject;});
+    const f=await fixture(async e=>{
+      try {
+        const folder=join(f.directory,'outputs','p','.automation'),backup=folder+'-backup';
+        await rename(folder,backup);
+        await symlink(f.directory,folder,process.platform==='win32'?'junction':'dir');
+        try { await e.beforeModelRequest(2,signal());permits++; }
+        catch { blocked=true; }
+        finally {
+          // The runtime waits for this driver to return before it can finish.
+          // Restore after the reservation settles, then check settlement outside the driver.
+          await unlink(folder);
+          await rename(backup,folder);
+          restored();
+        }
+      } catch(error){failed(error);throw error;}
     });const t=await f.service.start(f.input);await restoration;await settled(f,t.id);expect(blocked).toBe(true);expect(permits).toBe(1);expect(f.options.cancelAsk).toHaveBeenCalledWith(t.id);
   });
   it('requires bounded explicit render authorization on every new start',async()=>{

@@ -422,7 +422,74 @@ describe("video studio jobs", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  it.each([408, 500, 502, 503, 504])("never replays uncertain generic HTTP %i submissions, including legacy retries", async status => {
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => json({ error: "busy", task: { id: "maybe" } }, status));
+    const runner = createVideoStudioJobRunner({ fetchImpl, saveJob: vi.fn(), resolveSecret: async () => "test", now: () => NOW });
+    const args = [fixtureProject(), fixtureNode(), fixtureProvider()] as const;
+    const job = await runner.submit(...args);
+    expect(job).toMatchObject({ status: "paused", pauseReason: "submission_outcome_unknown", error: { retryable: false } });
+    expect(await runner.resume(job, ...args)).toEqual(job);
+    const legacy: VideoStudioJob = { ...job, status: "retrying", retryCount: 1, nextPollAt: NOW,
+      error: { code: "provider_unavailable", message: "temporary", retryable: true } };
+    delete legacy.pauseReason;
+    expect(await runner.resume(legacy, ...args)).toMatchObject({ status: "paused", pauseReason: "submission_outcome_unknown" });
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it.each([425, 429])("adds exponential jitter above the HTTP %i retry minimum", async status => {
+    let clock = NOW;
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => json({}, status));
+    const runner = createVideoStudioJobRunner({ fetchImpl, saveJob: vi.fn(), resolveSecret: async () => "test",
+      now: () => clock, random: () => 0.5, pollIntervalMs: 2000 });
+    const args = [fixtureProject(), fixtureNode(), fixtureProvider()] as const;
+    const first = await runner.submit(...args);
+    expect(Date.parse(first.nextPollAt!) - Date.parse(clock)).toBe(3000);
+    clock = first.nextPollAt!;
+    const second = await runner.resume(first, ...args);
+    expect(Date.parse(second.nextPollAt!) - Date.parse(clock)).toBe(status === 429 ? 6000 : 4000);
+  });
+
+  it("allows explicit remote checks but defers both retry paths until Retry-After", async () => {
+    let clock = NOW;
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(json({ task: { id: "original" } }))
+      .mockResolvedValueOnce(new Response(null, { status: 503, headers: { "Retry-After": "75" } }))
+      .mockResolvedValueOnce(json({ task: { status: "running" } }));
+    const runner = createVideoStudioJobRunner({ fetchImpl, saveJob: vi.fn(), resolveSecret: async () => "test", now: () => clock });
+    const args = [fixtureProject(), fixtureNode(), fixtureProvider()] as const;
+    const submitted = await runner.submit(...args);
+    const retry = await runner.poll(submitted, args[2]);
+    expect(Date.parse(retry.nextPollAt!) - Date.parse(clock)).toBe(75000);
+    expect(await runner.poll(retry, args[2])).toEqual(retry);
+    expect(await runner.resume(retry, ...args)).toEqual(retry);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    clock = retry.nextPollAt!;
+    expect(await runner.resume(retry, ...args)).toMatchObject({ status: "running", remoteTaskId: "original" });
+    expect(fetchImpl.mock.calls.map(call => call[1]?.method)).toEqual(["POST", "GET", "GET"]);
+  });
+
+  it.each([403, 503])("keeps the original task after HTTP %i query failure and never resubmits", async status => {
+    let clock = NOW;
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(json({ task: { id: "original" } }))
+      .mockResolvedValueOnce(new Response(null, { status, headers: { "Retry-After": "75" } }))
+      .mockResolvedValueOnce(json({ task: { status: "running" } }));
+    const runner = createVideoStudioJobRunner({ fetchImpl, saveJob: vi.fn(), resolveSecret: async () => "test",
+      now: () => clock, maxRetryAttempts: 0 });
+    const args = [fixtureProject(), fixtureNode(), fixtureProvider()] as const;
+    const submitted = await runner.submit(...args);
+    const paused = await runner.poll(submitted, args[2]);
+    expect(paused).toMatchObject({ status: "paused", pauseReason: "poll_unconfirmed", remoteTaskId: "original" });
+    expect(await runner.resume(paused, ...args)).toEqual(paused);
+    if (status === 503) {
+      expect(await runner.poll(paused, args[2])).toEqual(paused);
+      expect(Date.parse(paused.nextPollAt!) - Date.parse(clock)).toBe(75000);
+      clock = paused.nextPollAt!;
+    }
+    expect(await runner.poll(paused, args[2])).toMatchObject({ status: "running", remoteTaskId: "original" });
+    expect(fetchImpl.mock.calls.map(call => call[1]?.method)).toEqual(["POST", "GET", "GET"]);
+  });
+
   it("retries explicit transient rejections with one stable idempotency key", async () => {
+    let clock = NOW;
     const manifest = structuredClone(fixtureManifest());
     manifest.operations["image.submit"].jobMapping = { outputPaths: ["data.*.url"] };
     const fetchImpl = vi.fn<typeof fetch>()
@@ -433,13 +500,14 @@ describe("video studio jobs", () => {
       fetchImpl,
       saveJob: async () => undefined,
       resolveSecret: async () => "provider-key",
-      now: () => NOW,
+      now: () => clock,
       createJobId: () => "job_retry"
     });
 
     const retrying = await runner.submit(fixtureProject(), fixtureNode(), provider);
     expect(retrying).toMatchObject({ status: "retrying", retryCount: 1, attempts: 1 });
 
+    clock = retrying.nextPollAt!;
     const finished = await runner.resume(retrying, fixtureProject(), fixtureNode(), provider);
     expect(finished).toMatchObject({ status: "succeeded", retryCount: 0, attempts: 2 });
     const firstKey = new Headers(fetchImpl.mock.calls[0]?.[1]?.headers).get("Idempotency-Key");
@@ -454,14 +522,19 @@ describe("video studio jobs", () => {
       response.headers.set('Retry-After',header);
       return response;
     });
+    let clock = NOW;
     const runner=createVideoStudioJobRunner({fetchImpl,saveJob:async()=>{},resolveSecret:async()=>'provider-key',
-      now:()=>NOW,pollIntervalMs:2000,createJobId:()=>'job_backoff'});
+      now:()=>clock,random:()=>0,pollIntervalMs:2000,createJobId:()=>'job_backoff'});
     const provider=fixtureProvider();
     const first=await runner.submit(fixtureProject(),fixtureNode(),provider);
     expect(first).toMatchObject({status:'retrying',diagnostics:{httpStatus:429},
       nextPollAt:new Date(Date.parse(NOW)+(header==='invalid'?2000:75000)).toISOString()});
+    expect(await runner.resume(first,fixtureProject(),fixtureNode(),provider)).toEqual(first);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    clock=first.nextPollAt!;
     const second=await runner.resume(first,fixtureProject(),fixtureNode(),provider);
-    expect(second.nextPollAt).toBe(new Date(Date.parse(NOW)+(header==='invalid'?4000:75000)).toISOString());
+    const delay=header==='invalid'?4000:header==='75'?75000:4000;
+    expect(second.nextPollAt).toBe(new Date(Date.parse(clock)+delay).toISOString());
   });
 
   it("refuses to resume a retry when project inputs changed", async () => {
@@ -486,21 +559,35 @@ describe("video studio jobs", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it("stops retrying after the configured limit", async () => {
+  it("does not trust a generic busy body as proof that a 503 was never accepted", async () => {
     const manifest = structuredClone(fixtureManifest());
     manifest.operations["image.submit"].jobMapping = { outputPaths: ["data.*.url"] };
     const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(json({ error: "busy" }, 503));
+    const runner = createVideoStudioJobRunner({ fetchImpl, saveJob: vi.fn(), resolveSecret: async () => "test" });
+    const args = [fixtureProject(), fixtureNode(), { ...fixtureProvider(), manifest }] as const;
+    const paused = await runner.submit(...args);
+    expect(paused).toMatchObject({ status: "paused", pauseReason: "submission_outcome_unknown" });
+    expect(await runner.resume(paused, ...args)).toEqual(paused);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it("stops retrying after the configured limit", async () => {
+    const manifest = structuredClone(fixtureManifest());
+    manifest.operations["image.submit"].jobMapping = { outputPaths: ["data.*.url"] };
+    let clock = NOW;
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => json({ error: "busy" }, 429));
     const provider = { ...fixtureProvider(), manifest };
     const runner = createVideoStudioJobRunner({
       fetchImpl,
       saveJob: async () => undefined,
       resolveSecret: async () => "provider-key",
-      now: () => NOW,
+      now: () => clock,
       createJobId: () => "job_exhausted",
       maxRetryAttempts: 1
     });
 
     const retrying = await runner.submit(fixtureProject(), fixtureNode(), provider);
+    clock = retrying.nextPollAt!;
     const failed = await runner.resume(retrying, fixtureProject(), fixtureNode(), provider);
 
     expect(failed).toMatchObject({

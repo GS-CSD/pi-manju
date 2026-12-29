@@ -45,18 +45,22 @@ describe('object management in the scene editor', () => {
     expect(screen.getByText('全部对象已隐藏')).toBeTruthy();
     expect(save).toHaveBeenCalledOnce();
   });
-  it('persists copied compound actions and retains only the new group events after deleting the originals', () => {
+  it('persists copied compound actions and refuses partial deletion of an action group', () => {
     const save = vi.fn(), grouped = { ...node, params: { modelingPlan: { version: 1, objects: [{ name: '苹果', shape: 'apple', bodyGroup: 'fruit' }, { name: '果梗', shape: 'cylinder', bodyGroup: 'fruit' }], events: [{ time: 1, type: 'impulse', objectGroup: 'fruit', vector: [1, 0, 0] }] } } };
     render(<ScenePlanEditor node={grouped} disabled={false} onSave={save} />);
     fireEvent.click(screen.getByRole('button', { name: '复制整个组合' }));
     fireEvent.change(screen.getByLabelText('选中场景物体'), { target: { value: '0' } });
     fireEvent.click(screen.getByRole('button', { name: '删除选中物体' }));
     fireEvent.click(screen.getByRole('button', { name: '删除选中物体' }));
+    expect(screen.getByRole('alert').textContent).toContain('不能删除部件');
     fireEvent.click(screen.getByRole('button', { name: '保存场景计划（不执行）' }));
     const saved: WebModelingPlan = save.mock.calls[0][0];
-    expect(saved.objects).toHaveLength(2);
-    expect(saved.events).toHaveLength(1);
-    expect(saved.events?.[0].objectGroup).toBe(saved.objects[0].bodyGroup);
-    expect(saved.events?.[0].objectGroup).not.toBe('fruit');
+    expect(saved.objects).toHaveLength(4);
+    expect(saved.events).toHaveLength(2);
+    expect(saved.objects.slice(0,2).every(o=>o.bodyGroup==='fruit')).toBe(true);
+    const copied=saved.objects[2].bodyGroup;
+    expect(copied).not.toBe('fruit');
+    expect(saved.objects[3].bodyGroup).toBe(copied);
+    expect(saved.events?.map(e=>e.objectGroup)).toEqual(['fruit',copied]);
   });
 });

@@ -1,11 +1,12 @@
-import { access, mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { constants } from "node:fs";
 import { spawn } from "node:child_process";
 import path from "node:path";
 import os from "node:os";
 import { pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
-import { webModelingPlanSchema, type WebModelingPlan } from "@jarvis/runtime/videoStudio/browser";
+import { sampleWebSceneObjectMotion, webModelingPlanSchema, type WebModelingPlan } from "@jarvis/runtime/videoStudio/browser";
+import { blenderProbeEnvironment, verifiedPortableBlenders } from './canvas/scene/blenderPortable';
 import { buildSceneRenderEvidence, SCENE_RENDER_MAX_BYTES } from './canvas/scene/renderEvidence';
 
 export type BlenderCapability = { available: boolean; executable?: string; version?: string; message: string; formats: string[] };
@@ -15,6 +16,15 @@ export type BlenderSceneRenderResult = { id: string; projectId: string; nodeId: 
 async function candidateExecutables(): Promise<string[]> {
   const configured = process.env.JARVIS_BLENDER_EXECUTABLE?.trim();
   const paths = configured ? [configured] : [];
+  if(configured)return paths;
+  if(process.platform==='win32'){
+    paths.push(...await verifiedPortableBlenders([
+      path.resolve(process.cwd(),'../pi-manju-tools/blender'),
+      path.resolve(process.cwd(),'../../../pi-manju-tools/blender'),
+      path.join(os.homedir(),'Projects/Project/pi-manju-tools/blender'),
+      path.join(process.env.LOCALAPPDATA||os.homedir(),'JarvisStudio/tools/blender')
+    ]));
+  }
   if(process.platform === "darwin"){
     for(const root of ["/Applications",path.join(os.homedir(),"Applications")]){
       paths.push(path.join(root,"Blender.app/Contents/MacOS/Blender"));
@@ -34,9 +44,9 @@ async function candidateExecutables(): Promise<string[]> {
   return [...new Set(paths)];
 }
 
-function runVersion(executable: string): Promise<string> {
+function runVersion(executable: string, directory: string): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(executable, ["--version"], { stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+    const child = spawn(executable, ["--version"], { cwd: directory, env: blenderProbeEnvironment(directory), stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
     let output = "";
     const timer = setTimeout(() => { child.kill("SIGTERM"); reject(new Error("timeout")); }, 4_000);
     child.stdout.on("data", chunk => { output += String(chunk); });
@@ -52,10 +62,10 @@ settings.file_format = 'FFMPEG'
 bpy.context.scene.render.ffmpeg.format = 'MPEG4'
 bpy.context.scene.render.ffmpeg.codec = 'H264'`;
 
-function supportsVideoOutput(executable: string): Promise<boolean> {
+function supportsVideoOutput(executable: string, directory: string): Promise<boolean> {
   return new Promise(resolve => {
     const script = `import bpy\n${configureVideoOutput}\nprint('JARVIS_VIDEO_OUTPUT_OK')`;
-    const child = spawn(executable, ["--background", "--factory-startup", "--disable-autoexec", "--python-exit-code", "1", "--python-expr", script], { stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+    const child = spawn(executable, ["--background", "--factory-startup", "--disable-autoexec", "--python-use-system-env", "--python-exit-code", "1", "--python-expr", script], { cwd: directory, env: blenderProbeEnvironment(directory), stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
     let output = "";
     child.stdout.on("data", chunk => { output = (output + String(chunk)).slice(-4096); });
     const timer = setTimeout(() => { child.kill("SIGTERM"); resolve(false); }, 8_000);
@@ -65,20 +75,33 @@ function supportsVideoOutput(executable: string): Promise<boolean> {
 }
 
 export async function detectBlender(): Promise<BlenderCapability> {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'jarvis-blender-probe-'));
+  try {
   for (const executable of await candidateExecutables()) {
     try {
       if (path.isAbsolute(executable)) await access(executable, constants.X_OK);
-      const version = await runVersion(executable);
-      const video = await supportsVideoOutput(executable);
+      const version = await runVersion(executable, directory);
+      const video = await supportsVideoOutput(executable, directory);
       return { available: true, executable, version, formats: video ? ["mp4", "png"] : ["png"], message: video ? `已检测到 ${version}` : `已检测到 ${version}，但当前 Blender 不支持 MP4 输出，将使用 Three.js 渲染视频。` };
     } catch { /* Try the next configured or platform executable. */ }
   }
-  return { available: false, formats: [], message: "未检测到 Blender，将使用 Three.js 浏览器渲染。" };
+  } finally { await rm(directory, { recursive: true, force: true }); }
+  return { available: false, formats: [], message: process.env.JARVIS_BLENDER_EXECUTABLE ? '指定 Blender 不可用；请检查 JARVIS_BLENDER_EXECUTABLE 的本机绝对路径和运行权限，未切换其他安装。' : '未检测到 Blender。可安装官方 Blender 4.x LTS，或通过 JARVIS_BLENDER_EXECUTABLE 指定受信便携版路径；也可显式选择 Three.js。' };
 }
 
-function pythonScript(): string {
+function pythonScript(plan?: WebModelingPlan): string {
+  // Bake the runtime sampler, not Blender's Bezier/Euler interpolation. The last
+  // output frame is the normalized endpoint, matching the existing frame mapping.
+  const duration = plan?.durationSeconds ?? 4;
+  const frameCount = Math.max(1, duration * 24);
+  const motions = (plan?.objectMotions ?? []).map(motion => ({
+    bodyGroup: motion.bodyGroup,
+    poses: Array.from({ length: frameCount }, (_, index) => sampleWebSceneObjectMotion(
+      motion, frameCount > 1 ? index / (frameCount - 1) * duration : 0, duration,
+    )),
+  }));
   return String.raw`import bpy, json, math, sys
-from mathutils import Vector
+from mathutils import Euler, Matrix, Vector
 
 plan_path, output_path = sys.argv[-2], sys.argv[-1]
 with open(plan_path, 'r', encoding='utf-8') as stream:
@@ -130,36 +153,54 @@ object_items = []
 for item in plan.get('objects', []):
     if item.get('hidden'): continue
     shape, location, scale = item.get('shape', 'cube'), item.get('location', [0, 0, 0]), item.get('scale', [1, 1, 1])
-    if shape == 'sphere' or shape == 'apple': bpy.ops.mesh.primitive_uv_sphere_add(segments=32, ring_count=16, location=location)
-    elif shape == 'cylinder': bpy.ops.mesh.primitive_cylinder_add(vertices=32, location=location)
-    elif shape == 'cone': bpy.ops.mesh.primitive_cone_add(vertices=32, location=location)
-    elif shape == 'torus': bpy.ops.mesh.primitive_torus_add(major_segments=32, minor_segments=12, location=location)
+    if shape in ('sphere', 'apple'):
+        bpy.ops.mesh.primitive_uv_sphere_add(segments=48, ring_count=32, location=location)
+        mesh = bpy.context.object.data
+        # Three's sphere has Y poles. Match its sampling before local deformation.
+        mesh.transform(Matrix.Rotation(-math.pi / 2, 4, 'X'))
+        if shape == 'apple':
+            for vertex in mesh.vertices:
+                x, y, z = vertex.co
+                a = math.atan2(y, x)
+                radial = (1 + .055 * math.cos(5 * a) * z * z) * (1 + .1 * z)
+                height = .88 * z - .14 * math.exp(-((1 - z) / .22)**2) + .06 * math.exp(-((1 + z) / .2)**2)
+                vertex.co = (x * radial, y * radial, height)
+            mesh.update()
+    elif shape == 'cylinder': bpy.ops.mesh.primitive_cylinder_add(vertices=48, location=location)
+    elif shape == 'cone': bpy.ops.mesh.primitive_cone_add(vertices=48, location=location)
+    elif shape == 'torus': bpy.ops.mesh.primitive_torus_add(major_segments=48, minor_segments=16, major_radius=1, minor_radius=.25, location=location)
     else: bpy.ops.mesh.primitive_cube_add(location=location)
     obj = bpy.context.object
     obj.name = str(item.get('name', 'Object'))
     obj.scale = scale
+    # Three intrinsic XYZ is Blender fixed-axis ZYX, including rotation keys.
+    obj.rotation_mode = 'ZYX'
     obj.rotation_euler = item.get('rotation', [0, 0, 0])
     obj.data.materials.append(material(item.get('color', '#cc3333'), item.get('roughness', .4)))
     objects.append(obj)
-    if shape == 'apple':
-        obj.scale.z *= .88
     object_items.append((obj, item))
 
-# Keep object motion consistent with the browser preview. Motion is authored as
-# normalized keyframes and Blender interpolates the transform between them.
-for motion in plan.get('objectMotions', []):
-    group = [(obj, item) for obj, item in object_items if item.get('bodyGroup') == motion.get('bodyGroup')]
+# Keep object motion consistent with the browser preview. Samples come from the
+# runtime sampler; every output frame is keyed, including smooth intermediate poses.
+for motion in json.loads(${JSON.stringify(JSON.stringify(motions))}):
+    group = [(obj, item) for obj, item in object_items if item.get('bodyGroup') == motion['bodyGroup']]
     if not group: continue
-    origin = Vector(group[0][0].location)
+    # Hidden meshes are omitted above, but visibility must not change the group's origin.
+    origin = Vector(next(item['location'] for item in plan.get('objects', []) if item.get('bodyGroup') == motion['bodyGroup']))
     for obj, item in group:
-        offset = Vector(obj.location) - origin
-        for point in motion.get('keyframes', []):
-            frame = 1 + round(float(point.get('at', 0)) * (scene.frame_end - 1))
-            obj.location = Vector(point.get('location', list(obj.location))) + offset
-            rotation = point.get('rotation')
-            if rotation is not None: obj.rotation_euler = rotation
+        offset = Vector(item['location']) - origin
+        # Blender fixed-axis ZYX is Three intrinsic XYZ. Compose, never overwrite,
+        # the part's initial local orientation with the group's world rotation.
+        local_rotation = Euler(item.get('rotation', [0, 0, 0]), 'ZYX').to_quaternion()
+        obj.rotation_mode = 'QUATERNION'
+        rotation = Euler([0, 0, 0], 'ZYX').to_quaternion()
+        for frame, pose in enumerate(motion['poses'], 1):
+            if 'rotation' in pose:
+                rotation = Euler(pose['rotation'], 'ZYX').to_quaternion()
+            obj.location = Vector(pose['location']) + rotation @ offset
+            obj.rotation_quaternion = rotation @ local_rotation
             obj.keyframe_insert(data_path='location', frame=frame)
-            if rotation is not None: obj.keyframe_insert(data_path='rotation_euler', frame=frame)
+            obj.keyframe_insert(data_path='rotation_quaternion', frame=frame)
 
 floor_z = float((plan.get('physics') or {}).get('groundZ', -2))
 bpy.ops.mesh.primitive_plane_add(size=40, location=(0, 0, floor_z))
@@ -233,7 +274,7 @@ export function createBlenderSceneRenderService(outputDirectory: string) {
       const scriptPath = path.join(directory, "render.py");
       const outputPath = path.join(directory, "scene.mp4");
       await writeFile(planPath, JSON.stringify(plan), { mode: 0o600 });
-      await writeFile(scriptPath, pythonScript(), { mode: 0o700 });
+      await writeFile(scriptPath, pythonScript(plan), { mode: 0o700 });
       await new Promise<void>((resolve, reject) => {
         const child = spawn(available.executable!, ["--background", "--factory-startup", "--disable-autoexec", "--python-exit-code", "1", "--python", scriptPath, "--", planPath, outputPath], { stdio: ["ignore", "ignore", "pipe"], windowsHide: true });
         let error = "";

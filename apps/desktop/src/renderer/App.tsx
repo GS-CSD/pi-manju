@@ -248,6 +248,8 @@ function WorkspaceApp({ studioBridge }: { studioBridge?: VideoStudioBridge }): J
         providerBridge={studioBridge}
         discoverCatalog={discoverModelsThroughBridge}
         initialProjectCenter={Boolean(studioEntry.projectCenter)} initialPrompt={studioEntry.prompt}
+        initialCreationBrief={studioEntry.initialCreationBrief}
+        initialContinueId={studioEntry.initialContinueId}
       />
   );
 }

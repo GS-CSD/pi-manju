@@ -1,0 +1,6 @@
+.creative-task-panel { min-width: 0; overflow-wrap: anywhere; }
+.creative-task-panel label { display: grid; gap: 6px; margin: 10px 0; min-width: 0; }
+.creative-task-panel label:has(input[type=checkbox]) { grid-template-columns: auto 1fr; align-items: start; }
+.creative-task-panel input:not([type=checkbox]), .creative-task-panel select { max-width: 100%; min-width: 0; box-sizing: border-box; }
+.creative-task-panel button { max-width: 100%; white-space: normal; margin: 4px 4px 4px 0; }
+.creative-task-panel textarea { min-height: 72px; resize: vertical; }

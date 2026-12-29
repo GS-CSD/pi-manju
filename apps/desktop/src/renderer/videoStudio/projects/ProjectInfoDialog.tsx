@@ -1,4 +1,5 @@
 import { useId, useRef, useState, type FormEvent } from "react";
+import { SlidersHorizontal, X } from "lucide-react";
 import type { StoredStudioProject } from "../../../projectDatabase";
 import { readProjectInfo, type ProjectInfo } from "../../../studioProjectInfo";
 
@@ -9,6 +10,8 @@ const presets = [
 ];
 
 type Props = {
+  initialBrief?: string;
+  initialSize?: [number, number];
   record?: StoredStudioProject;
   compatibility: boolean;
   busy: boolean;
@@ -17,12 +20,12 @@ type Props = {
   onSave(info: ProjectInfo): void;
 };
 
-export function ProjectInfoDialog({ record, compatibility, busy, error, onCancel, onSave }: Props) {
+export function ProjectInfoDialog({ record, initialBrief = "", initialSize = [1920, 1080], compatibility, busy, error, onCancel, onSave }: Props) {
   const id = useId();
   const titleInput = useRef<HTMLInputElement>(null);
   const widthInput = useRef<HTMLInputElement>(null);
   const [info, setInfo] = useState<ProjectInfo>(() => record ? readProjectInfo(record.project) :
-    { title: "", prompt: "", width: 1920, height: 1080, fps: 30 });
+    { title: "", prompt: initialBrief, width: initialSize[0], height: initialSize[1], fps: 30 });
   const [custom, setCustom] = useState(false);
   const [titleTouched, setTitleTouched] = useState(false);
   const invalidTitle = titleTouched && !info.title.trim();
@@ -51,21 +54,41 @@ export function ProjectInfoDialog({ record, compatibility, busy, error, onCancel
   }
 
   return <div className="project-center-overlay">
-    <section role="dialog" aria-modal="true" aria-labelledby={`${id}-heading`}>
-      <h2 id={`${id}-heading`}>{heading}</h2>
+    <section className="project-info" role="dialog" aria-modal="true" aria-labelledby={`${id}-heading`}>
+      <header>
+        <h2 id={`${id}-heading`}>{heading}</h2>
+        <button type="button" disabled={busy} onClick={onCancel} aria-label="关闭项目信息"><X size={18} /></button>
+      </header>
       <form onSubmit={submit}>
         <fieldset disabled={busy}>
-          <label>项目名称
-            <input ref={titleInput} autoFocus required maxLength={200} aria-label="项目名称" value={info.title}
+          <div className="project-info-columns">
+          <div>
+          <label><span>项目名称 <small>{info.title.length} / 200</small></span>
+            <input ref={titleInput} data-safe-focus autoFocus required maxLength={200} aria-label="项目名称" value={info.title}
               placeholder="为作品取个名字" aria-invalid={invalidTitle} aria-describedby={invalidTitle ? `${id}-title-error` : undefined}
               onBlur={() => setTitleTouched(true)} onChange={event => setInfo({ ...info, title: event.target.value })} />
           </label>
           {invalidTitle && <p id={`${id}-title-error`} role="alert">请填写项目名称，不能只输入空格。</p>}
-          <label>创作简介
+          <label><span>创作简介 <small>选填</small></span>
             <textarea aria-label="创作简介" maxLength={10000} rows={3} value={info.prompt}
               onChange={event => setInfo({ ...info, prompt: event.target.value })} placeholder="主题、目标受众、风格与交付要求…" />
           </label>
-          <label>画幅预设
+          </div>
+          <div>
+          <div className="project-format" role="group" aria-label="选择画幅">
+            画幅
+            <div className="project-format-options">
+              {presets.map(item => <button key={item.label} type="button" aria-pressed={!custom && preset === item}
+                title={`${item.width} × ${item.height}`} onClick={() => changePreset(`${item.width}x${item.height}`)}>
+                <span aria-hidden="true"><i style={{ width: 24 * Math.min(1, item.width / item.height), height: 24 * Math.min(1, item.height / item.width) }} /></span>
+                {item.label.split(" ")[1]}
+              </button>)}
+              <button type="button" aria-pressed={custom || !preset} onClick={() => changePreset("custom")}>
+                <span><SlidersHorizontal size={19} aria-hidden="true" /></span>自定义
+              </button>
+            </div>
+          </div>
+          <label>分辨率
             <select aria-label="画幅预设" value={!custom && preset ? `${preset.width}x${preset.height}` : "custom"}
               onChange={event => changePreset(event.target.value)}>
               {presets.map(({ width, height, label }) => <option key={label} value={`${width}x${height}`}>{label} · {width}×{height}</option>)}
@@ -79,7 +102,10 @@ export function ProjectInfoDialog({ record, compatibility, busy, error, onCancel
                 value={info[field] || ""} onChange={event => setInfo({ ...info, [field]: Number(event.target.value) })} />
             </label>)}
           </div>
-          <p id={`${id}-dimensions`}>宽高均需为 16–8192 之间的偶数，用于编辑与导出。</p>
+          <p id={`${id}-dimensions`}>宽高为 16 到 8192 之间的偶数。</p>
+          <div className="project-format-summary"><small>输出规格</small><strong>{info.width || "…"} × {info.height || "…"} · {info.fps} FPS</strong></div>
+          </div>
+          </div>
           {record && <>
             <label>项目封面
               <select aria-label="项目封面" disabled={compatibility} aria-describedby={`${id}-cover`} value={info.coverAssetId ?? ""}
@@ -91,8 +117,8 @@ export function ProjectInfoDialog({ record, compatibility, busy, error, onCancel
             </label>
             <p id={`${id}-cover`}>{compatibility ? "兼容模式下暂不能修改封面。" : "仅可选择本项目图片，远端图片请先导入本地副本。"}</p>
           </>}
+          {error && <p role="alert">{error}</p>}
         </fieldset>
-        {error && <p role="alert">{error}</p>}
         <footer>
           <button type="button" disabled={busy} onClick={onCancel}>取消</button>
           <button type="submit" className="project-center-primary" disabled={busy}>{busy ? "正在保存…" : record ? "保存项目信息" : "创建并进入"}</button>

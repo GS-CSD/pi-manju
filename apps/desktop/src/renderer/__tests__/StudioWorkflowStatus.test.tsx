@@ -1,10 +1,95 @@
 import "@testing-library/jest-dom/vitest";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { createEmptyVideoProject, type CanvasWorkflowRun } from "@jarvis/runtime/videoStudio/browser";
 import type { VideoStudioJob } from "@jarvis/runtime/videoStudio/jobs";
 import { StudioWorkflowStatus } from "../videoStudio/production/StudioWorkflowStatus";
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+describe('工作流队列', () => {
+  const props = { busy: true, canStop: true, connection: 'live' as const, onClose: vi.fn(), onStop: vi.fn() };
+  const version = { runId: 'run', sequence: 7, projectId: 'p', baseRevision: 'r' };
+  function queued(): CanvasWorkflowRun {
+    const run = fixture();
+    run.plan.executeNodeIds.push('c');
+    run.sequence = 7;
+    run.queue = {
+      paused: false, now: 1000,
+      slots: { submitting: 0, remote: 1, polling: 0, maxSubmitting: 2, maxRemote: 3, maxPolling: 4 },
+      nodes: [
+        { nodeId: 'a', phase: 'remote', priority: 1, critical: false },
+        { nodeId: 'b', phase: 'unresolved', priority: 0, critical: false },
+        { nodeId: 'c', phase: 'ready', priority: 0, critical: true, reason: '等待连接空位' }
+      ],
+      connections: [{ connectionId: '平台甲', perMinute: 20, adaptive: false, state: 'open', limit: 2, busy: 1, cooldownUntil: 5000 }]
+    };
+    return run;
+  }
+  function open() { fireEvent.click(screen.getByRole('button', { name: /查看队列/ })); }
+  it('无流程显示说明，Escape 收起并还原焦点', () => {
+    render(<StudioWorkflowStatus {...props} busy={false} />);
+    open();
+    fireEvent.keyDown(screen.getByText(/当前没有工作流/), { key: 'Escape' });
+    expect(screen.getByRole('button', { name: '查看队列' })).toHaveFocus();
+    expect(screen.queryByText(/恢复流程状态/)).toBeNull();
+  });
+  it('显示真实槽位和倒计时，缺失 ETA 和宿主能力时不虚构', () => {
+    vi.useFakeTimers();
+    render(<StudioWorkflowStatus {...props} run={queued()} />);
+    open();
+    const queue = screen.getByLabelText('工作流队列');
+    expect(queue).toHaveTextContent('远端 1/3');
+    expect(queue).toHaveTextContent('关键链');
+    expect(queue).toHaveTextContent('等待连接空位');
+    expect(queue).not.toHaveTextContent('预计剩余');
+    expect(queue).toHaveTextContent('冷却剩余 4 秒');
+    act(() => { vi.advanceTimersByTime(2000); });
+    expect(queue).toHaveTextContent('冷却剩余 2 秒');
+    expect(screen.getByLabelText('平台甲 每分钟速率')).toBeDisabled();
+  });
+  it('只调整未派发任务，暂停恢复和核对使用最新版本', async () => {
+    const run = queued();
+    const onControl = vi.fn(async () => {});
+    const panel = () => <StudioWorkflowStatus {...props} run={run} onControl={onControl} />;
+    const view = render(panel());
+    open();
+    expect(screen.getAllByRole('combobox')).toHaveLength(1);
+    expect(screen.getAllByRole('option')).toHaveLength(11);
+    await act(async () => { fireEvent.change(screen.getByLabelText('c 优先级'), { target: { value: '-5' } }); });
+    expect(onControl).toHaveBeenCalledWith({ ...version, type: 'priority', nodeId: 'c', priority: -5 });
+    await act(async () => { fireEvent.click(screen.getByText('暂停派发')); });
+    expect(onControl).toHaveBeenCalledWith({ ...version, type: 'pause' });
+    run.sequence = 8;
+    run.queue!.paused = true;
+    run.queue!.etaMs = 12000;
+    view.rerender(panel());
+    expect(screen.getByText('预计剩余 12 秒')).toBeVisible();
+    await act(async () => { fireEvent.click(screen.getByText('恢复派发')); });
+    expect(onControl).toHaveBeenCalledWith({ ...version, sequence: 8, type: 'resume' });
+    await act(async () => { fireEvent.click(screen.getByText(/核对未决（只读）/)); });
+    expect(onControl).toHaveBeenCalledWith({ ...version, sequence: 8, type: 'reconcile' });
+    run.baseRevision = 'other';
+    view.rerender(panel());
+    expect(screen.queryByLabelText('工作流队列')).toBeNull();
+  });
+  it('速率限定整数 0–600，连同自适应设置一起提交', async () => {
+    const onControl = vi.fn(async () => {});
+    render(<StudioWorkflowStatus {...props} run={queued()} onControl={onControl} />);
+    open();
+    const rate = screen.getByLabelText('平台甲 每分钟速率');
+    const apply = screen.getByLabelText('应用 平台甲 连接策略');
+    for (const value of ['', '-1', '601', '0.5']) {
+      fireEvent.change(rate, { target: { value } });
+      expect(apply).toBeDisabled();
+    }
+    fireEvent.click(screen.getByLabelText('平台甲 自适应'));
+    for (const perMinute of [0, 600]) {
+      fireEvent.change(rate, { target: { value: String(perMinute) } });
+      await act(async () => { fireEvent.click(apply); });
+      expect(onControl).toHaveBeenLastCalledWith({ ...version, type: 'policy', connectionId: '平台甲', adaptive: true, perMinute });
+    }
+  });
+});
 function fixture(): CanvasWorkflowRun {
   const project = createEmptyVideoProject({ id: "p", title: "Parallel", prompt: "test", createdAt: "2026-09-09T00:00:00.000Z", initialRevisionId: "r" });
   project.graph.nodes = ["a", "b"].map(id => ({ id, title: id, capabilityId: "image.generate", capabilityVersion: "1", position: { x: 0, y: 0 }, params: {}, inputs: {}, outputAssetIds: [], status: "running", approval: "approved" }));

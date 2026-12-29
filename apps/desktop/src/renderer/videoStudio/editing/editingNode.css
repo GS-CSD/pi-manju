@@ -1,18 +1,23 @@
 /* StudioNodeDialog portals to body, outside the workspace palette. */
-:where(.studio-editing-dialog) {
-  --surface: #181f23;
-  --raised: #222c31;
-  --hairline: #303c41;
-  --ink: #efefef;
-  --secondary: #abb0b1;
-  --mint: #b8ebda;
-  --mint-wash: #233732;
+.studio-editing-dialog {
+  --surface: #202226;
+  --raised: #2a2d32;
+  --hairline: #393c42;
+  --ink: #f6f7f8;
+  --secondary: #b3bac3;
+  --mint: #87e6ef;
+  --mint-wash: #233a40;
+  --deck: #101113;
   --danger: #f1afa5;
 }
 .studio-node-dialog.studio-editing-dialog {
   --studio-border: var(--hairline);
   --studio-muted: var(--secondary);
   --studio-faint: var(--secondary);
+  --studio-control-height: 32px;
+  --studio-control-radius: 5px;
+  --studio-gap: 12px;
+  overflow: auto;
   container: editing / inline-size;
   display: flex;
   flex-direction: column;
@@ -37,7 +42,7 @@
 .studio-editing-dialog button:disabled { opacity: .45; cursor: not-allowed; }
 .studio-editing-dialog.filmcraft-editor :is(button, input, textarea, select, summary, [tabindex]):focus-visible { outline: 2px solid var(--mint); outline-offset: -2px; }
 .studio-editing-dialog.filmcraft-editor :is(.editing-export-action, .studio-monitor-buttons button:nth-child(2), .studio-clip-actions button[type=submit], .studio-source-monitor footer button) {
-  color: var(--surface); background: var(--mint); border-color: var(--mint); border-radius: var(--studio-control-radius); font-weight: 600;
+  color: var(--deck); background: #fff; border-color: #fff; border-radius: var(--studio-control-radius); font-weight: 600;
 }
 .studio-editing-dialog.filmcraft-editor :is(.editing-export-action, .studio-monitor-buttons button:nth-child(2), .studio-clip-actions button[type=submit], .studio-source-monitor footer button):focus-visible { outline-color: var(--surface); outline-offset: -4px; }
 .studio-editing-dialog > .studio-node-dialog-close { position: absolute; top: 14px; right: 16px; z-index: 2; }
@@ -52,7 +57,10 @@
 .editing-node-heading > div > span { color: var(--secondary); }
 .editing-node-heading > div:last-child { flex-shrink: 0; flex-wrap: wrap; }
 .editing-node-notice { flex-shrink: 0; padding: 7px 16px; margin: 0; overflow-wrap: anywhere; color: var(--secondary); }
-.editing-node-notice summary { cursor: pointer; }
+.editing-reference-bar { display: flex; flex-wrap: wrap; flex: none; background: var(--deck); border-bottom: 1px solid var(--hairline); }
+.editing-reference-bar details[open] { width: 100%; box-sizing: border-box; max-height: 32dvh; overflow: auto; }
+.editing-node-notice summary { width: fit-content; cursor: pointer; }
+.editing-node-notice summary:hover { color: var(--ink); }
 .editing-node-help p { margin: 6px 0; }
 .studio-editing-dialog :is([role=alert], .editing-continuity-overview .is-warning, .editing-continuity-shot em, .studio-clip-actions button:last-child) { color: var(--danger); }
 .editing-continuity-overview { flex-shrink: 0; margin: 0 16px 8px; }
@@ -73,7 +81,7 @@
   --inputs-height: 0px;
   display: grid; flex: 1 0 0px;
   min-height: calc(278px + var(--timeline-size) + var(--inputs-height) + var(--inspector-height));
-  grid-template-columns: clamp(188px, 19cqw, 280px) minmax(0, 1fr) var(--inspector-width);
+  grid-template-columns: clamp(216px, 21cqw, 310px) minmax(0, 1fr) var(--inspector-width);
   grid-template-rows: minmax(260px, 1fr) 8px var(--timeline-size);
   grid-template-areas: 'inputs monitor inspector' 'resize resize resize' 'timeline timeline timeline';
 }
@@ -81,20 +89,32 @@
 .editing-node-layout:not(:has(.editing-node-inspector :is(.studio-clip-editor, [role=status], [role=alert]))) { --inspector-width: 0px; --inspector-height: 0px; }
 .editing-node-inspector:not(:has(.studio-clip-editor, [role=status], [role=alert])) { display: none; }
 .editing-node-inputs { grid-area: inputs; overflow: auto; padding: 0 var(--studio-gap); border-right: 1px solid var(--hairline); }
-.editing-node-inputs header { position: sticky; top: 0; display: flex; align-items: center; justify-content: space-between; background: var(--surface); min-height: var(--studio-control-height); border-bottom: 1px solid var(--hairline); }
+.editing-node-inputs header { position: sticky; z-index: 1; top: 0; display: flex; align-items: center; justify-content: space-between; background: var(--surface); height: 39px; border-bottom: 1px solid var(--hairline); }
+.editing-node-inputs header strong { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.editing-node-inputs header svg, .editing-input-empty > svg { color: var(--mint); }
+.editing-connect { width: 100%; margin-block: 10px; }
+.editing-connect:disabled, .editing-input-strip:empty { display: none; }
 .editing-node-inputs section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-block: var(--studio-gap); }
 .editing-node-inputs section > strong, .editing-node-inputs small, .editing-node-inputs p, .editing-input-empty { color: var(--secondary); font-size: 11px; }
 .editing-node-heading strong span, .editing-continuity-shot strong, .editing-node-inputs section > strong, .editing-input-asset span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .studio-editing-dialog .editing-node-inputs .editing-input-asset { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 8px; padding: 8px; text-align: left; }
-.editing-input-asset svg { grid-row: span 2; color: var(--secondary); }
+.editing-input-thumbnail { position: relative; grid-row: span 2; display: grid; place-items: center; width: clamp(54px, 6cqw, 84px); aspect-ratio: 16 / 10; border-radius: 4px; background: var(--deck); color: var(--secondary); }
+.editing-input-thumbnail img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: var(--deck); }
+.editing-input-asset small { overflow-wrap: anywhere; }
+.editing-input-asset[aria-pressed=true] .editing-input-thumbnail { color: var(--mint); }
 .studio-editing-dialog .editing-node-inputs button[aria-pressed=true], .studio-editing-dialog .studio-timeline-toolbar button:is([aria-expanded=true], [aria-pressed=true]), .studio-editing-dialog .studio-handle-toggle[aria-pressed=true] { background: var(--mint-wash); border-color: var(--mint); color: var(--mint); }
 .editing-input-asset[aria-pressed=true] svg { color: inherit; }
-.editing-input-empty { display: grid; justify-items: start; gap: 6px; padding: 18px 0; }
+.editing-input-empty { display: grid; justify-items: center; text-align: center; gap: 8px; padding: clamp(16px, 6vh, 64px) 6px 0; }
+.studio-editing-dialog .editing-input-empty button, .studio-editing-dialog .editing-connect:enabled { background: var(--mint-wash); color: var(--mint); border-color: var(--hairline); }
 .editing-input-empty strong { color: var(--ink); font-size: 13px; }
 .editing-input-empty p { margin: 0; line-height: 1.7; font-size: 12px; }
 
-.studio-editing-dialog .editing-node-layout > .studio-editing-stage { grid-area: monitor; background: color-mix(in srgb, var(--surface), black 38%); }
-.studio-editing-dialog.filmcraft-editor .studio-monitor-tabs { background: var(--surface); }
+.studio-editing-dialog .editing-node-layout > .studio-editing-stage { grid-area: monitor; grid-template-rows: 40px minmax(0, 1fr); background: #090a0c; }
+.studio-editing-dialog.filmcraft-editor .studio-monitor-tabs button { display: inline-flex; align-items: center; gap: 7px; height: 40px; }
+.studio-editing-dialog.filmcraft-editor .studio-monitor-tabs { background: var(--surface); align-items: center; padding-left: 8px; gap: 8px; }
+.studio-editing-dialog.filmcraft-editor .studio-monitor-tabs > div { flex: none; padding: 2px; border-radius: 6px; background: var(--deck); }
+.studio-editing-dialog.filmcraft-editor .studio-monitor-tabs button { height: 28px; border: 0; border-radius: 4px; padding-inline: 10px; white-space: nowrap; }
+.editing-monitor-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; flex: 1; }
 .studio-editing-dialog.filmcraft-editor .studio-monitor-tabs :is(button, span) { color: var(--secondary); font-size: 12px; }
 .studio-editing-dialog.filmcraft-editor .studio-monitor-tabs button[aria-selected=true] { color: var(--mint); border-color: var(--mint); background: var(--mint-wash); }
 .studio-editing-dialog.filmcraft-editor .studio-source-monitor { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
@@ -108,14 +128,18 @@
 .studio-editing-dialog .studio-monitor-empty strong { font-size: 14px; color: var(--ink); }
 .studio-editing-dialog :is(.studio-monitor-empty svg, .studio-source-audio) { color: var(--mint); }
 .studio-editing-dialog .studio-playback-preview.is-docked { z-index: 0; padding: 8px; gap: 6px; overflow: auto; justify-content: safe center; }
-.studio-editing-dialog .studio-playback-screen.is-empty { display: grid; place-items: center; background: var(--surface); border: 1px dashed var(--hairline); border-radius: var(--studio-panel-radius); box-shadow: none; }
+.studio-editing-dialog.filmcraft-editor .is-docked .studio-playback-screen.is-empty { display: grid; place-items: center; background: var(--deck); border: 1px solid var(--hairline); box-shadow: none; }
+.studio-editing-dialog .is-empty .studio-playback-placeholder { justify-items: center; gap: 12px; }
+.studio-editing-dialog .studio-playback-placeholder svg { color: var(--ink); }
+.studio-editing-dialog .is-empty::before { content: ''; position: absolute; inset: 12px; pointer-events: none; background: linear-gradient(#777b80 0 0) left top, linear-gradient(#777b80 0 0) right top, linear-gradient(#777b80 0 0) left bottom, linear-gradient(#777b80 0 0) right bottom; background-size: 14px 1px; background-repeat: no-repeat; border-inline: 1px solid #777b80; mask-image: linear-gradient(black 14px, transparent 14px calc(100% - 14px), black calc(100% - 14px)); }
 .studio-editing-dialog .studio-playback-placeholder { box-sizing: border-box; color: var(--secondary); line-height: 1.6; font-size: 13px; }
 .studio-editing-dialog .studio-playback-caption, .studio-editing-dialog .studio-monitor-status { overflow-wrap: anywhere; }
 .studio-editing-dialog.filmcraft-editor .studio-monitor-transport { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; flex-shrink: 0; width: min(100%, 560px); color: var(--secondary); }
 .studio-editing-dialog .studio-monitor-buttons { display: flex; gap: 6px; }
 .studio-editing-dialog .studio-monitor-buttons button { width: var(--studio-control-height); height: var(--studio-control-height); padding: 0; }
 .studio-editing-dialog .studio-monitor-time { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 4px 8px; }
-.studio-editing-dialog .studio-monitor-time output { color: var(--ink); }
+.studio-editing-dialog .studio-monitor-time output { color: var(--mint); }
+.studio-editing-dialog .studio-monitor-time { align-items: center; font: 12px ui-monospace, monospace; }
 .studio-editing-dialog .studio-monitor-transport input { grid-column: 1 / -1; width: 100%; max-width: none; margin: 0; accent-color: var(--mint); }
 
 .studio-editing-dialog .editing-node-inspector { grid-area: inspector; border-left: 1px solid var(--hairline); padding: var(--studio-gap); overflow-wrap: anywhere; }
@@ -131,19 +155,37 @@
 /* Keep insert/subtitle popovers above the monitor's size container. */
 .studio-editing-dialog .editing-node-layout > .studio-timeline { grid-area: timeline; position: relative; z-index: 5; grid-template-rows: auto 24px minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); background: var(--surface); border-color: var(--hairline); }
 .studio-editing-dialog .studio-timeline-insert { max-height: min(65dvh, 460px); background: var(--surface); border-color: var(--hairline); border-radius: var(--studio-panel-radius); color: var(--ink); overflow-wrap: anywhere; }
-.studio-editing-dialog .studio-timeline-toolbar { overflow-x: auto; background: var(--surface); border-color: var(--hairline); padding: 5px var(--studio-gap); white-space: nowrap; }
+.studio-editing-dialog .studio-timeline-toolbar { justify-content: flex-start; overflow-x: auto; gap: 10px; background: var(--surface); border-color: var(--hairline); padding: 6px var(--studio-gap); white-space: nowrap; }
+.studio-editing-dialog .studio-timeline-toolbar > [role=group] { display: flex; align-items: center; gap: 4px; }
+.studio-editing-dialog .studio-timeline-toolbar > div + div { border-left: 1px solid var(--hairline); padding-left: 10px; }
+.studio-editing-dialog .studio-timeline-toolbar > label { margin-left: auto; color: var(--secondary); }
+.studio-editing-dialog .studio-timeline-toolbar > [aria-label="时间线播放"] { margin-inline: auto; padding: 2px 8px; background: var(--deck); border: none; border-radius: 6px; }
+.studio-editing-dialog .studio-timeline-toolbar > [aria-label="剪辑历史"] { border: none; padding-left: 0; }
+.studio-editing-dialog .studio-timeline-toolbar button[aria-label="播放预览"] { color: var(--mint); }
+.studio-editing-dialog .studio-timeline-toolbar button { background: transparent; border-color: transparent; }
+.studio-editing-dialog .studio-timeline-toolbar button:enabled:hover { background: var(--raised); }
+.studio-editing-dialog .studio-timeline-toolbar button[aria-label="添加素材到时间线"] { background: var(--mint-wash); color: var(--mint); }
+.studio-editing-dialog .studio-timeline-toolbar .studio-screening-launch { width: 32px; padding: 0; }
+.studio-editing-dialog .studio-timeline-toolbar [role=group] strong { margin-left: 6px; color: var(--mint); font: 12px ui-monospace, monospace; }
+.studio-editing-dialog .studio-timeline-toolbar [role=group] span { font-family: ui-monospace, monospace; color: var(--secondary); }
 .studio-editing-dialog .studio-timeline-toolbar > * { flex-shrink: 0; }
 .studio-editing-dialog .studio-timeline-toolbar :is(.studio-icon-button, .studio-undo-edit) { width: var(--studio-control-height); padding: 0; }
 .studio-editing-dialog .studio-timeline-toolbar :is(span, strong), .studio-editing-dialog .studio-track > strong, .studio-editing-dialog .studio-timeline-clip { font-size: 11px; }
 .studio-editing-dialog .studio-timeline input[type=range] { accent-color: var(--mint); }
-.studio-editing-dialog .studio-timeline-scroll { container-type: inline-size; scroll-padding-inline-start: 112px; }
-.studio-editing-dialog .studio-time-ruler i { font-size: 10px; }
+.studio-editing-dialog .studio-timeline-scroll { container-type: inline-size; scroll-padding-inline-start: 112px; background: var(--deck); }
+.studio-editing-dialog .studio-timeline-content { min-height: 100%; }
+.studio-editing-dialog .studio-time-ruler { height: 30px; border-bottom: 1px solid var(--hairline); }
+.studio-editing-dialog .studio-time-ruler > span { display: flex; align-items: center; padding-left: 14px; font-weight: 600; color: var(--ink); }
+.studio-editing-dialog .studio-time-ruler > div { height: 100%; background-image: linear-gradient(to right, #60656c 1px, transparent 1px); background-repeat: repeat-x; background-position: left bottom; }
+.studio-editing-dialog .studio-time-ruler i { color: var(--secondary); font: 11px ui-monospace, monospace; top: 4px; }
 .studio-editing-dialog .studio-track, .studio-editing-dialog .studio-track > strong, .studio-editing-dialog .studio-time-ruler > span { border-color: var(--hairline); background: var(--surface); }
 .studio-editing-dialog .studio-track-lane { background-color: color-mix(in srgb, var(--surface), black 25%); }
-.studio-editing-dialog .studio-track-lane.kind-video .studio-timeline-clip { color: var(--ink); background: #314951; border-color: #597780; }
+.studio-editing-dialog.filmcraft-editor .studio-track-lane.kind-video .studio-timeline-clip { color: var(--ink); background: #28434a; border-color: #52757c; }
+.studio-editing-dialog.filmcraft-editor .studio-track-lane:is(.kind-voice, .kind-music, .kind-caption) .studio-timeline-clip { color: var(--ink); background: #30353b; border-color: #555b61; }
+.studio-editing-dialog .studio-playback-head::before { width: 10px; height: 12px; transform: translateX(-5px); clip-path: polygon(0 0,100% 0,100% 60%,50% 100%,0 60%); }
 .studio-editing-dialog .studio-playback-head, .studio-editing-dialog .studio-playback-head::before { background: var(--mint); }
-.studio-editing-dialog .studio-timeline-empty { position: sticky; left: 0; width: 100cqw; height: auto; min-height: 74px; box-sizing: border-box; padding: 8px; flex-wrap: wrap; gap: 8px; font-size: 12px; }
-.studio-editing-dialog .studio-timeline-empty button { color: var(--mint); background: var(--mint-wash); }
+.studio-editing-dialog .studio-timeline-empty { position: sticky; left: 0; width: 100cqw; height: auto; min-height: 88px; box-sizing: border-box; padding: 12px; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--secondary); background: #16191d; border-bottom: 1px dashed var(--hairline); }
+.studio-editing-dialog .studio-timeline-empty button { color: var(--deck); font-weight: 600; background: #fff; border-color: #fff; }
 
 @media (max-width: 760px) { .studio-node-dialog.studio-editing-dialog { inset: 6px !important; } }
 @container editing (max-width: 1000px) {
@@ -152,7 +194,7 @@
   .editing-node-heading > div:last-child { width: 100%; }
   .editing-node-layout {
     --inspector-height: 220px;
-    grid-template-columns: 176px minmax(0, 1fr); grid-template-rows: minmax(270px, 1fr) var(--inspector-height) 8px var(--timeline-size);
+    grid-template-columns: 200px minmax(0, 1fr); grid-template-rows: minmax(270px, 1fr) var(--inspector-height) 8px var(--timeline-size);
     grid-template-areas: 'inputs monitor' 'inspector inspector' 'resize resize' 'timeline timeline';
   }
   .studio-editing-dialog .editing-node-inspector { max-height: 220px; border-top: 1px solid var(--hairline); border-left: 0; }
@@ -160,23 +202,37 @@
 }
 @container editing (max-width: 760px) {
   .studio-editing-dialog .studio-timeline-toolbar { flex-wrap: wrap; gap: 5px; padding: 6px; }
-  .studio-editing-dialog .studio-timeline-toolbar > div { flex-wrap: wrap; gap: 4px; flex: 1 1 auto; }
+  .studio-editing-dialog .studio-timeline-toolbar > div + div { padding-left: 5px; }
+  .studio-editing-dialog .studio-timeline-toolbar > div[role=group] { gap: 2px; }
   .studio-editing-dialog .studio-timeline-toolbar > label { display: flex; margin-left: auto; }
-  .editing-node-layout { --timeline-size: max(260px, var(--editing-timeline-height)); }
+  .studio-editing-dialog .studio-timeline-toolbar > label input[type=range] { width: 84px; }
+  .editing-node-layout { --timeline-size: clamp(222px, var(--editing-timeline-height), 34dvh); }
 }
 @container editing (max-width: 580px) {
   .editing-node-heading > div:last-child { gap: 5px; }
   .studio-editing-dialog .editing-node-heading button { font-size: 11px; padding: 5px 7px; }
   .editing-node-layout {
-    --inputs-height: 132px;
-    --timeline-size: max(300px, var(--editing-timeline-height));
+    --inputs-height: 124px;
     grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(270px, 1fr) var(--inputs-height) var(--inspector-height) 8px var(--timeline-size);
     grid-template-areas: 'monitor' 'inputs' 'inspector' 'resize' 'timeline';
   }
   .editing-node-inputs { border-right: 0; border-top: 1px solid var(--hairline); }
-  .editing-node-inputs section { margin-block: 6px; }
-  .editing-input-empty { padding: 6px 0; }
-  .editing-input-empty svg { display: none; }
+  .editing-node-inputs:not(:has(.editing-input-empty)) { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 36px minmax(0, 1fr); gap: 0 8px; }
+  .editing-node-inputs:not(:has(.editing-input-empty)) header { grid-column: 1; height: auto; border: 0; }
+  .editing-node-inputs:not(:has(.editing-input-empty)) .editing-connect { margin: 2px 0; font-size: 11px; }
+  .editing-input-strip { grid-column: 1 / -1; display: flex; gap: 10px; overflow: auto; scrollbar-width: thin; align-items: start; }
+  .editing-node-inputs section { flex: 0 0 196px; min-width: 0; gap: 3px; margin: 0; }
+  .studio-editing-dialog .editing-node-inputs .editing-input-asset { padding: 4px; }
+  .editing-monitor-title { display: none; }
+  .editing-node-inputs:has(.editing-input-empty) { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; gap: 8px; }
+  .editing-node-inputs :is(header, section) { grid-column: 1 / -1; }
+  .editing-input-empty { padding: 0; text-align: left; gap: 0 10px; grid-template-columns: minmax(0, 1fr) auto; justify-items: start; align-items: center; }
+  .editing-input-empty:has(button) { grid-column: 1 / -1; }
+  .editing-input-empty button { grid-column: 2; grid-row: 1 / 3; white-space: nowrap; }
+  .editing-input-empty > svg { display: none; }
+  .studio-editing-dialog.filmcraft-editor .studio-monitor-tabs > span { display: block; font-size: 10px; }
+  .studio-editing-dialog .studio-timeline-toolbar > div[aria-label="时间线播放"] { order: -1; width: 100%; justify-content: center; padding: 0; border: 0; }
+  .studio-editing-dialog .studio-timeline-toolbar > label > span { display: inline; }
   .studio-editing-dialog .studio-source-monitor footer { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 6px; }
   .studio-editing-dialog .studio-source-monitor footer strong { max-width: 100%; }
   .studio-editing-dialog .studio-source-monitor footer button { grid-column: 2; grid-row: 1 / 3; }

@@ -508,10 +508,24 @@ it.each([
   await service.setModelCapabilityStatus('official',modelId,'video.generate','confirmed');
   node.capabilityId='video.generate';
   node.providerBinding={connectionId:'official',operationId,modelId};
-  const dependencies={secrets,providerStore,outputDirectory,jobs:createMemoryVideoStudioJobStore(),fetchImpl};
+  const folder=outputDirectory+'/restart-jobs';
+  const dependencies={secrets,providerStore,outputDirectory,jobs:createJsonVideoStudioJobStore(folder),fetchImpl};
   const submitted=await createVideoStudioExecutionService(dependencies).submitNode(project,node.id);
   expect(submitted.remoteTaskId).toBe('original-id');
-  const completed=await createVideoStudioExecutionService(dependencies).pollJob(submitted.id);
+  // Advance the persisted retry deadline without waiting on a real provider.
+  await dependencies.jobs.save({...submitted,nextPollAt:'2025-01-01T00:00:00Z'});
+  await dependencies.jobs.save({...submitted,nextPollAt:undefined,id:'later',createdAt:'2030-01-01T00:00:00Z',updatedAt:'2030-01-01T00:00:00Z',status:'cancelled'});
+  const restarted=createVideoStudioExecutionService({...dependencies,jobs:createJsonVideoStudioJobStore(folder)});
+  const query={jobId:submitted.id,nodeId:node.id,projectId:project.id};
+  await expect(restarted.submitNode(project,node.id)).rejects.toThrow(/未结束/);
+  await expect(restarted.startWorkflow({project,approvedNodeIds:[node.id]})).rejects.toThrow(/未结束/);
+  await expect(restarted.checkOriginalVideo({...query,projectId:'other'})).rejects.toThrow();
+  await expect(restarted.checkOriginalVideo({...query,nodeId:'other'})).rejects.toThrow();
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  expect(await Promise.all([restarted.checkOriginalVideo(query),restarted.checkOriginalVideo(query)])).toEqual(['succeeded','succeeded']);
+  expect(await restarted.checkOriginalVideo(query)).toBe('succeeded');
+  const completed=(await restarted.getJob(submitted.id))!;
+  expect(fetchImpl.mock.calls.map(([,init])=>init?.method)).toEqual(['POST','GET']);
   expect(completed.outputs[0].uri).toBe('https://cdn.example.com/final.mp4');
   expect(fetchImpl.mock.calls.map(([url])=>String(url))).toEqual([
     template.baseUrl+'/'+path,template.baseUrl+'/tasks?task_ids=original-id']);
@@ -584,4 +598,111 @@ it.each(['paused','retrying'])('blocks a stored %s job before billing for any si
   const restarted=createVideoStudioExecutionService({...data,jobs,fetchImpl});
   await expect(restarted.startWorkflow({project:data.project,approvedNodeIds:[fresh.id,data.node.id]})).rejects.toThrow('未结束');
   expect(fetchImpl).toHaveBeenCalledOnce();
+});
+
+it.each([false,true])('shares remote admission across restart and releases confirmed cancellation (overlapping restore %s)',async overlap=>{
+    const { outputDirectory, providerStore, secrets, project, node } = await fixture();
+    const catalog = await providerStore.load();
+    const manifest = catalog.manifests[0];
+    manifest.operations["image.generate"].jobMapping = {
+      taskIdPath: "task.id",
+      pollOperationId: "image.poll",
+      cancelOperationId: "image.cancel",
+      outputPaths: []
+    };
+    manifest.operations["image.poll"] = {
+      id: "image.poll",
+      capability: "image.generate",
+      method: "GET",
+      path: "tasks/{taskId}",
+      requestKind: "json",
+      responseKind: "json",
+      requestFields: [],
+      jobMapping: {
+        statusPath: "task.status",
+        outputPaths: ["task.output.url"],
+        statusMap: { running: ["running"], succeeded: ["succeeded"] }
+      }
+    };
+    manifest.operations["image.cancel"] = {
+      id: "image.cancel",
+      capability: "image.generate",
+      method: "POST",
+      path: "tasks/{taskId}/cancel",
+      requestKind: "json",
+      responseKind: "json",
+      requestFields: [],
+      jobMapping: {
+        statusPath: "task.status",
+        outputPaths: [],
+        statusMap: { cancelled: ["cancelled"] }
+      }
+    };
+    await providerStore.save(catalog);
+
+
+  const jobs=createMemoryVideoStudioJobStore();
+  let requests=0;
+  let confirmCancel!:()=>void;
+  const cancelGate=new Promise<void>(resolve=>{confirmCancel=resolve;});
+  const fetchImpl=vi.fn<typeof fetch>(async input=>{
+    const url=String(input);
+    if(url.endsWith('/cancel')){
+      if(overlap)await cancelGate;
+      return Response.json({task:{status:'cancelled'}});
+    }
+    if(url.endsWith('/images/generations')){
+      requests++;
+      return Response.json({task:{id:'remote-'+requests}});
+    }
+    return Response.json({task:{status:'succeeded',output:{url:'https://cdn.example/image.png'}}});
+  });
+  const create=()=>createVideoStudioExecutionService({jobs,providerStore,secrets,fetchImpl,outputDirectory,maxPerConnection:1,pollIntervalMs:10});
+  const service=create();
+  const other={...project,id:'another_project'};
+  const first=await service.submitNode(project,node.id);
+  expect(first.remoteTaskId).toBe('remote-1');
+  await expect(service.submitNode(other,node.id)).rejects.toThrow('并发');
+  const restarted=create();
+  if(overlap){
+    const cancelling=restarted.cancelJob(first.id);
+    await vi.waitFor(()=>expect(fetchImpl.mock.calls.some(([url])=>String(url).endsWith('/cancel'))).toBe(true));
+    const list=jobs.list!.bind(jobs);
+    jobs.list=async()=>{
+      jobs.list=list;
+      const stale=await list();
+      confirmCancel();
+      expect((await cancelling).status).toBe('cancelled');
+      return stale;
+    };
+    expect((await restarted.submitNode(other,node.id)).remoteTaskId).toBe('remote-2');
+    expect(requests).toBe(2);
+    return;
+  }
+  await expect(restarted.submitNode(project,node.id)).rejects.toThrow('未结束');
+  await expect(restarted.submitNode(other,node.id)).rejects.toThrow('并发');
+  const run=await restarted.startWorkflow({project:other,approvedNodeIds:[node.id]});
+  await vi.waitFor(async()=>expect((await restarted.getWorkflow(run.id))?.queue?.nodes[0]?.reason).toContain('并发'));
+  expect(requests).toBe(1);
+  expect((await restarted.cancelJob(first.id)).status).toBe('cancelled');
+  await vi.waitFor(()=>expect(requests).toBe(2));
+  await vi.waitFor(async()=>expect((await restarted.getWorkflow(run.id))?.status).toBe('succeeded'),{timeout:5000});
+});
+
+it('rejects concurrent standalone requests on a connection already held by a workflow',async()=>{
+  const data=await fixture();
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  const fetchImpl=vi.fn<typeof fetch>(async()=>{await gate;return Response.json({data:[{url:'https://cdn.example/image.png'}]});});
+  const service=createVideoStudioExecutionService({...data,jobs:createMemoryVideoStudioJobStore(),fetchImpl,maxPerConnection:1});
+  const run=await service.startWorkflow({project:data.project,approvedNodeIds:[data.node.id]});
+  await vi.waitFor(()=>expect(fetchImpl).toHaveBeenCalledOnce());
+  const other={...data.project,id:'independent'};
+  try{
+    await expect(service.submitNode(other,data.node.id)).rejects.toThrow('连接并发已满');
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  }finally{release();}
+  await vi.waitFor(async()=>expect((await service.getWorkflow(run.id))?.status).toBe('succeeded'));
+  expect((await service.submitNode(other,data.node.id)).status).toBe('succeeded');
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
 });

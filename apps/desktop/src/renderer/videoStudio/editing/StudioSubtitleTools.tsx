@@ -1,3 +1,5 @@
+import {alignDialogue,localVoiceClips} from './dialogue';
+import {audioWaveformCache} from './audioWaveform';
 import { useEffect, useRef, useState } from "react";
 import type { ProjectOperation, VideoProject } from "@jarvis/runtime/videoStudio/browser";
 import { importSubtitleOperations, parseSubtitles, serializeSubtitles, subtitleTrackCues, SUBTITLE_BYTE_LIMIT, type SubtitleCue } from "./subtitles";
@@ -8,10 +10,15 @@ export function StudioSubtitleTools({ project, disabled, commit, close }: {
   project: VideoProject; disabled: boolean; commit(operations: ProjectOperation[]): void; close(): void;
 }): JSX.Element {
   const [pending, setPending] = useState<{ name: string; cues: SubtitleCue[] }>();
+  const voices=localVoiceClips(project);
+  const [voiceId,setVoiceId]=useState(voices[0]?.id??'');
+  const [lines,setLines]=useState(''),[pause,setPause]=useState(.35);
+  const lease=useRef<ReturnType<typeof audioWaveformCache.acquire>>();
+  function discard(){setError('');setStatus('');setPending(undefined);}
   const [trackId, setTrackId] = useState(""); const [error, setError] = useState(""); const [status, setStatus] = useState(""); const [busy, setBusy] = useState(false);
   const mounted = useRef(true); const working = useRef(false);
   const latest = useRef({ disabled, commit }); latest.current = { disabled, commit };
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false;lease.current?.release(); }; }, []);
   async function run(action: () => Promise<void>) {
     if (disabled || working.current) return;
     working.current = true; setBusy(true); setError(""); setStatus("");
@@ -31,8 +38,33 @@ export function StudioSubtitleTools({ project, disabled, commit, close }: {
           const cues = parseSubtitles(text); if (mounted.current) { setPending({ name: file.name, cues }); setStatus(`已读取 ${cues.length} 条字幕，确认后才会写入时间线。`); }
         });
       }} /></label>
+      <details className="dialogue-tools">
+        <summary>按配音停顿对齐对白</summary>
+        {!voices.length?<small>请先在时间线上加入本地配音片段。</small>:<>
+          <small>适合干净人声，每行对应一段声音。仅分析原始波形，背景声会影响结果。最多 16 MB、5 分钟。</small>
+          <label>配音片段<select value={voiceId} onChange={e=>{discard();setVoiceId(e.target.value);}}>
+            {voices.map(c=><option key={c.id} value={c.id}>{project.assetIndex[c.assetId].name} · {c.startSeconds.toFixed(2)} 秒起</option>)}
+          </select></label>
+          <label>分句停顿<select value={pause} onChange={e=>{discard();setPause(Number(e.target.value));}}>
+            {[.2,.35,.6].map(value=><option key={value} value={value}>{value} 秒</option>)}
+          </select></label>
+          <label>逐行对白<textarea rows={3} maxLength={20000} value={lines} onChange={e=>{discard();setLines(e.target.value);}}/></label>
+          <button type="button" disabled={!lines.trim()} onClick={()=>void run(async()=>{
+            discard();
+            const clip=voices.find(c=>c.id===voiceId);
+            if(!clip)throw Error('配音已变化，请重新选择。');
+            const handle=audioWaveformCache.acquire(project.id,project.assetIndex[clip.assetId]);
+            lease.current=handle;
+            try{
+              const cues=alignDialogue(await handle.promise,clip,lines,pause);
+              if(mounted.current)setPending({name:'对白对齐',cues});
+            }finally{handle.release();lease.current=undefined;}
+          })}>预览对白时间</button>
+        </>}
+      </details>
       <label>字幕轨道<select aria-label="字幕轨道" value={trackId} onChange={event => setTrackId(event.target.value)}><option value="">新建字幕轨道</option>{tracks.map(track => <option key={track.id} value={track.id}>{track.title}{track.locked ? "（已锁定，仅导出）" : ""}</option>)}</select></label>
       {pending && <><p>{pending.name} · {pending.cues.length} 条 · 结束于 {pending.cues[pending.cues.length - 1].end.toFixed(3)} 秒</p>
+        {pending.name==='对白对齐'&&<ol className="dialogue-cues">{pending.cues.map(c=><li key={c.start}>{c.start.toFixed(2)}–{c.end.toFixed(2)} 秒 · {c.text}</li>)}</ol>}
         <button type="button" onClick={() => void run(async () => {
           const assetId = `subtitle_${crypto.randomUUID()}`;
           const operations = importSubtitleOperations(project, pending.cues, pending.name, assetId, trackId, `track_${crypto.randomUUID()}`);

@@ -1,3 +1,4 @@
+import {readAdmission} from '../agents/readAdmission';
 import { useEffect, useRef, useState } from 'react';
 import { fullBlenderSceneSchema, sceneReviewPlanKey, type VideoProject } from '@jarvis/runtime/videoStudio/browser';
 import type { VideoStudioBridge } from '../../../videoStudioBridge';
@@ -12,25 +13,6 @@ type FullSceneAutomationTask = SceneTask & Partial<NodeAutomationTask>;
 
 export type AutomationBridge = VideoStudioBridge;
 export type AutomationModel = Pick<FullSceneAutomationStart, 'engine' | 'model' | 'thinkingLevel'>;
-// Only for read-only admission/status checks. A start has unknown effects on
-// timeout and must never be retried by this helper.
-async function readAdmission<T>(read:()=>Promise<T>, signal:AbortSignal):Promise<T>{
-  let timer:ReturnType<typeof setTimeout>|undefined;
-  let abort=()=>{};
-  try {
-    signal.throwIfAborted();
-    const interrupted=new Promise<never>((_,reject)=>{
-      abort=()=>reject(Error('已取消等待。'));
-      signal.addEventListener('abort',abort,{once:true});
-      timer=setTimeout(()=>reject(Error('读取后台状态超时，未启动新任务。')),8000);
-    });
-    return await Promise.race([read(),interrupted]);
-  } finally {
-    clearTimeout(timer);
-    signal.removeEventListener('abort',abort);
-  }
-}
-
 export function useFullSceneAutomation({ project, bridge, ready, flush, adopt, onBusy }: {
   project: VideoProject; bridge?: AutomationBridge; ready: boolean; flush(): Promise<boolean>;
   adopt(projectId: string, expected: string, desired: string): Promise<VideoProject>; onBusy(busy: boolean): void;
@@ -39,6 +21,8 @@ export function useFullSceneAutomation({ project, bridge, ready, flush, adopt, o
   const [waitingForAgent,setWaitingForAgent]=useState(false);
   const [pending, setPending] = useState(false);
   const [resolvedOwnership, setResolvedOwnership] = useState<{projectId:string;bridge:AutomationBridge}>();
+  const refreshStatus=useRef<()=>void>();
+  const [lookupFailed,setLookupFailed]=useState(false);
   const [error, setError] = useState('');
   const live = useRef({ project, bridge, ready, flush, adopt, onBusy }); live.current = { project, bridge, ready, flush, adopt, onBusy };
   const admission=useRef<AbortController>();
@@ -79,10 +63,11 @@ export function useFullSceneAutomation({ project, bridge, ready, flush, adopt, o
   useEffect(() => {
     const gen = ++generation.current;
     owned.current = undefined; revision.current = project.headRevision; operation.current = false; conflict.current = false;
-    setTask(undefined); setError(''); setPending(false); setWaitingForAgent(false); setResolvedOwnership(undefined);
+    setLookupFailed(false);setTask(undefined); setError(''); setPending(false); setWaitingForAgent(false); setResolvedOwnership(undefined);
     const get = bridge?.getNodeAgentTask ?? bridge?.getFullSceneAutomation;
     if (!ready || !get) return;
     setPending(true);
+    const reads=new AbortController();
     let disposed = false, polling = false, nextIdleRead = 0, resolved = false;
     const poll = async () => {
       if (disposed || polling || operation.current) return;
@@ -91,22 +76,27 @@ export function useFullSceneAutomation({ project, bridge, ready, flush, adopt, o
       polling = true;
       try {
         const current = owned.current;
-        const value = await get({ projectId: project.id, ...(current ? { nodeId: current.nodeId, taskId: current.id } : {}) });
+        const value = await readAdmission(()=>get({ projectId: project.id, ...(current ? { nodeId: current.nodeId, taskId: current.id } : {}) }),reads.signal);
+        if(disposed||operation.current||current!==owned.current)return;
+        if((current&&(!value||current.id!==value.id||current.nodeId!==value.nodeId))||
+           (value&&value.projectId!==project.id))throw Error('任务回执不匹配');
+        setLookupFailed(false);
         if (!disposed && value && !operation.current) await receive(value, gen);
         if (!disposed && !resolved) {
           resolved = true; setPending(false);
           if (bridge) setResolvedOwnership({projectId:project.id,bridge});
         }
         nextIdleRead = Date.now() + 15000;
-      } catch (cause) { if (!disposed) setError(cause instanceof Error ? cause.message : '任务状态读取失败，请核对后台任务。'); }
+      } catch { if (!disposed && !operation.current) setLookupFailed(true); }
       finally { polling = false; }
     };
+    refreshStatus.current=()=>{nextIdleRead=0;void poll();};
     void poll(); const timer = setInterval(() => void poll(), 1000);
     const resume = () => { if (!document.hidden) { nextIdleRead = 0; void poll(); } };
     document.addEventListener('visibilitychange', resume);
     window.addEventListener('focus', resume);
     return () => {
-      disposed = true; ++generation.current; admission.current?.abort(); clearInterval(timer);
+      disposed = true;refreshStatus.current=undefined;reads.abort(); ++generation.current; admission.current?.abort(); clearInterval(timer);
       document.removeEventListener('visibilitychange', resume);
       window.removeEventListener('focus', resume);
     };
@@ -233,6 +223,6 @@ export function useFullSceneAutomation({ project, bridge, ready, flush, adopt, o
     if (!value || waitingForAgent || operation.current) return;
     try { await stopTask(value); } catch { setError('停止失败，请重试；任务可能仍在运行。'); }
   }
-  return { waitingForAgent, task: task?.projectId === project.id ? task : undefined, busy, error, start, startSceneAuto: (nodeId: string, model: AutomationModel, stillAuthorized = () => true) => start(nodeId, model, NODE_TASK_POLICY, undefined, stillAuthorized), startNode, stop, nodeAvailable: Boolean(ready && bridge?.startNodeAgentTask && bridge.getNodeAgentTask && bridge.cancelNodeAgentTask), available: Boolean(ready && bridge?.startFullSceneAutomation && bridge.getFullSceneAutomation && bridge.cancelFullSceneAutomation) };
+  return { lookupFailed, recheck:()=>refreshStatus.current?.(), waitingForAgent, task: task?.projectId === project.id ? task : undefined, busy, error, start, startSceneAuto: (nodeId: string, model: AutomationModel, stillAuthorized = () => true) => start(nodeId, model, NODE_TASK_POLICY, undefined, stillAuthorized), startNode, stop, nodeAvailable: Boolean(ready && bridge?.startNodeAgentTask && bridge.getNodeAgentTask && bridge.cancelNodeAgentTask), available: Boolean(ready && bridge?.startFullSceneAutomation && bridge.getFullSceneAutomation && bridge.cancelFullSceneAutomation) };
 }
 export type FullSceneAutomationController = ReturnType<typeof useFullSceneAutomation>;

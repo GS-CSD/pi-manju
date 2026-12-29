@@ -16,6 +16,29 @@ function piBridge(askPiStudioAgent = vi.fn().mockResolvedValue({ configured: tru
   return { listProviders: vi.fn().mockResolvedValue([]), listModels: vi.fn().mockResolvedValue([]), askPiStudioAgent, cancelPiStudioAgent: vi.fn().mockResolvedValue(undefined), getPiStudioAgentStatus: vi.fn().mockResolvedValue({ available: true, configured: true, model: { provider: "test", id: "test", name: "Test" }, models: [{ provider: "test", id: "test", name: "Test" }], message: "ready" }) } as unknown as VideoStudioBridge;
 }
 describe("studio planner conversations", () => {
+  it("keeps catalog diagnostics collapsed and opens configuration without losing the draft", async () => {
+    const bridge = piBridge();
+    vi.mocked(bridge.getPiStudioAgentStatus!).mockResolvedValue({
+      available: false, configured: false, models: [], message: "PI_NODE_EXECUTABLE 未配置"
+    });
+    render(<VideoStudio askAi={vi.fn()} providerBridge={bridge}/>);
+    const chat = within(screen.getByLabelText("Studio chat workspace"));
+    const summary = await chat.findByText("模型目录暂时不可用");
+    const details = chat.getByText("PI_NODE_EXECUTABLE 未配置").closest("details");
+    expect(details?.open).toBe(false);
+    fireEvent.click(summary);
+    expect(details?.open).toBe(true);
+    expect(chat.getByRole("button", {name:"重试读取目录"})).toBeTruthy();
+    fireEvent.click(summary);
+    const input = chat.getByLabelText("Studio prompt") as HTMLTextAreaElement;
+    fireEvent.change(input, {target:{value:"未发送的分镜"}});
+    fireEvent.click(chat.getByRole("button", {name:"配置模型"}));
+    expect(screen.getByRole("dialog", {name:"模型与中转配置"})).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", {name:"关闭配置"}));
+    expect(input.value).toBe("未发送的分镜");
+    expect(bridge.askPiStudioAgent).not.toHaveBeenCalled();
+  });
+
   it("prefills welcome prompts and lets keyboard users browse commands without sending or interrupting IME", async () => {
     const bridge = piBridge();
     render(<VideoStudio askAi={vi.fn()} providerBridge={bridge}/>);

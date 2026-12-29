@@ -28,6 +28,7 @@ export type PiStudioScopedExecution = {
   maxToolCalls: number;
 };
 import { createVideoStudioCapabilityRegistry, createVideoStudioPlannerPrompt, fullBlenderSceneSchema, parseVideoProject, parseVideoStudioPlannerReply, type DiscoveredModel, type VideoProject } from "@jarvis/runtime/videoStudio/browser";
+import {AGENT_IMAGE_DATA_URL_MAX_CHARS} from '../../media/imageInputLimits';
 export type PiStudioEngine = "pi" | "codex" | "dsh";
 export type PiStudioModel = { engines?: PiStudioEngine[]; provider: string; providerLabel?: string; id: string; name: string; version?: string; contextWindow?: number; reasoning?: boolean; inputModalities?: Array<"text" | "image">; engine?: "pi" | "dsh" | "codex" };
 export type PiThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "auto";
@@ -343,13 +344,15 @@ export function createPiStudioAgentService(options: { testThree?:ThreeSmoke; dir
       if (Buffer.byteLength(JSON.stringify(project)) > 2 * 1024 * 1024) throw failure("PI_REPLY_INVALID");
       if (input.conversationId !== undefined && !isConversationId(input.conversationId)) throw failure("PI_REPLY_INVALID");
       if (input.conversation && (!Array.isArray(input.conversation) || input.conversation.length > 50 || input.conversation.some(m => !m || !["user", "assistant"].includes(m.role) || typeof m.text !== "string"))) throw failure("PI_REPLY_INVALID");
-      if (input.imageDataUrls && (!Array.isArray(input.imageDataUrls) || input.imageDataUrls.length < 1 || input.imageDataUrls.length > 3 || input.imageDataUrls.some(image => typeof image !== "string" || image.length > 420_000 || !/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(image)))) throw failure("PI_REPLY_INVALID");
+      if (input.imageDataUrls && (!Array.isArray(input.imageDataUrls) || input.imageDataUrls.length < 1 || input.imageDataUrls.length > 3 || input.imageDataUrls.some(image => typeof image !== "string" || image.length > AGENT_IMAGE_DATA_URL_MAX_CHARS || !/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/.test(image)))) throw failure("PI_REPLY_INVALID");
       if (input.visualReview !== undefined && (input.visualReview !== true || !input.imageDataUrls?.length || !project.graph.nodes.some(node => node.id === input.selectedNodeId && node.capabilityId === "model.generate"))) throw failure("PI_REPLY_INVALID");
       if (input.engine !== undefined && (!["pi", "codex", "dsh"].includes(input.engine) || !input.model)) throw failure("AGENT_ENGINE_UNSUPPORTED");
       if (input.model && (typeof input.model.provider !== "string" || typeof input.model.id !== "string" || input.model.provider.length > 200 || input.model.id.length > 500)) throw failure("PI_MODEL_UNAVAILABLE");
       if (input.thinkingLevel !== undefined && !PI_THINKING_LEVELS.has(input.thinkingLevel)) throw failure("PI_REPLY_INVALID");
       if (cancellations.has(input.requestId) || executionRequests() >= 2) throw failure("PI_BUSY");
-      if (options.persistSessions) {
+      // Scoped tasks own independent worker IDs; only planner chat turns resume a
+      // persistent conversation. Never let one role supersede or block a sibling.
+      if (options.persistSessions && !execution) {
         const previousRequestId = projectRequests.get(project.id);
         const canResumeFromRefresh = /^(?:继续|按刚才的方案|按上一版|确认|直接做|a|b|c)/i.test(input.request.trim());
         if (previousRequestId && previousRequestId !== input.requestId) {
@@ -371,8 +374,9 @@ export function createPiStudioAgentService(options: { testThree?:ThreeSmoke; dir
         const names = new Set<string>();
         const sceneTools = /^studio_scene_(?:inspect|configure|create_program|edit_source|apply_draft|execute|wait|capture|accept|export|complete)$/;
         const nodeTools = /^studio_node_(?:inspect|edit_prompt|execute|wait|capture|accept|complete|handoff)$/;
+        const creativeTools = /^studio_creative_(?:inspect|direct|branch|produce|assemble|preview|role_emit|visual_emit)$/;
         if (!input.engine || !input.model || !Number.isFinite(execution.timeoutMs) || execution.timeoutMs <= 0 || !Number.isInteger(execution.maxToolCalls) || execution.maxToolCalls < 1 || execution.maxToolCalls > 64 || typeof execution.execute !== 'function' || !Array.isArray(execution.tools) || !execution.tools.length || execution.tools.some(tool => {
-          if (!tool || (!sceneTools.test(tool.name) && !nodeTools.test(tool.name)) || names.has(tool.name) || tool.availability !== 'ready' || tool.policy === 'user_only' || !tool.parameters || typeof tool.parameters.properties !== 'object' || !tool.parameters.properties) return true;
+          if (!tool || (!sceneTools.test(tool.name) && !nodeTools.test(tool.name) && !creativeTools.test(tool.name)) || names.has(tool.name) || tool.availability !== 'ready' || tool.policy === 'user_only' || !tool.parameters || typeof tool.parameters.properties !== 'object' || !tool.parameters.properties) return true;
           names.add(tool.name);
           return Object.values(tool.parameters.properties).some(value => !value || typeof value !== 'object' || (value as { type?: string }).type !== 'string');
         })) throw failure('PI_REPLY_INVALID');

@@ -1,5 +1,6 @@
+import { removeTestDatabase } from "./removeTestDatabase";
 import { expect, it } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createEmptyVideoProject, fullBlenderSceneSchema } from '@jarvis/runtime/videoStudio/browser';
@@ -63,5 +64,5 @@ it('lists v2 history with unknown zero counts rather than inferring script objec
     expect(versions).toHaveLength(2);
     expect(versions[0]).toMatchObject({ objects: 0, cameras: 0 });
     expect(versions[1].objects).toBe(1);
-  } finally { await db.close(); await rm(directory, { recursive: true, force: true }); }
+  } finally { await db.close(); await removeTestDatabase(directory); }
 });

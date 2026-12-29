@@ -1,0 +1,108 @@
+.studio-workflow-status:is(.queue-idle, [aria-label]) {
+  box-sizing: border-box;
+  max-width: min(650px, calc(100vw - 40px));
+  max-height: min(680px, 70dvh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color-scheme: dark;
+  background: #171a1f;
+  border-color: #393f48;
+  color: #eef1f5;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+/* The selected media node's composer sits at 15. Its editor must not intercept
+   clicks on the last rows or stop button of an expanded queue. */
+.studio-workflow-status:has(.workflow-queue) { z-index: 16; }
+.studio-workflow-status.queue-idle {
+  width: fit-content;
+  max-width: min(330px, calc(100% - 40px), calc(100vw - 40px));
+  padding: 0;
+  border: 0;
+  gap: 0;
+}
+.queue-idle [role=region] { padding: 10px 14px; color: #c6ced8; }
+.studio-workflow-status:is(.queue-idle, [aria-label]) button,
+.workflow-queue :is(select, input[type=number]) {
+  min-height: 30px;
+  color: #eef1f5;
+  background: #252931;
+  border: 1px solid #474e59;
+  border-radius: 6px;
+  padding: 5px 10px;
+  white-space: nowrap;
+}
+.studio-workflow-status[aria-label] .workflow-queue .queue-primary { background: #f5f7fa; color: #14171c; font-weight: 600; }
+.studio-workflow-status :is(button, input, select, summary, ul):focus-visible { outline: 2px solid #a2edf8; outline-offset: 2px; }
+.studio-workflow-status button:enabled:hover { border-color: #a2edf8; }
+.studio-workflow-status :disabled { opacity: .6; cursor: not-allowed; }
+.workflow-queue {
+  flex: 1 0 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.65;
+  container-type: inline-size;
+}
+.workflow-queue strong { font-size: 14px; }
+.workflow-queue summary { cursor: pointer; color: #a2edf8; padding: 5px 0; }
+.workflow-queue details, .workflow-queue [role=group] { margin-bottom: 8px; }
+.workflow-queue .queue-filters label { flex-wrap: nowrap; white-space: nowrap; }
+.workflow-queue .queue-filters label:last-child { flex: 1 1 180px; }
+.workflow-queue .queue-filters select { min-width: 0; max-width: 100%; text-overflow: ellipsis; }
+.workflow-queue .queue-filters label:first-child:nth-last-child(3) { min-width: 0; flex: 1 1 150px; }
+.workflow-queue .queue-phases, .workflow-queue .queue-slots {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px 12px;
+  margin-bottom: 8px;
+}
+.workflow-queue .queue-phases {
+  background: #20252c;
+  color: #bcc6d2;
+  padding: 8px 10px;
+  border-radius: 6px;
+}
+.workflow-queue .queue-active { color: #a2edf8; font-weight: 600; }
+.workflow-queue .queue-full, .workflow-queue [role=alert] { color: #ffcd87; }
+.workflow-queue meter { display: block; width: 100%; height: 12px; }
+.workflow-queue meter::-webkit-meter-bar { background: #394350; border: none; }
+.workflow-queue meter::-webkit-meter-optimum-value { background: #79d6df; }
+.workflow-queue .queue-full meter::-webkit-meter-optimum-value { background: #ffcd87; }
+.workflow-queue > div:has(+ .queue-line) { margin-bottom: 6px; }
+.workflow-queue b { color: #a2edf8; }
+.workflow-queue small { display: block; color: #b5bfcb; font-size: 12px; }
+.workflow-queue ul {
+  list-style: none;
+  padding: 0 4px;
+  margin: 0 0 8px;
+  max-height: min(34dvh, 320px);
+  overflow: auto;
+  scroll-padding: 6px;
+  scrollbar-width: thin;
+}
+.workflow-queue li:focus-within, .workflow-queue li:hover { background: #20252c; }
+.workflow-queue .queue-line, .workflow-queue form, .workflow-queue label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.workflow-queue .queue-line { padding: 9px 0; border-top: 1px solid #333941; }
+.workflow-queue .queue-line > div { min-width: 0; flex: 1 1 150px; }
+.workflow-queue .queue-line > strong { margin-right: auto; }
+.workflow-queue > small { margin-bottom: 9px; }
+.workflow-queue input[type=number] { width: 72px; box-sizing: border-box; }
+.workflow-queue input[type=checkbox] { accent-color: #a2edf8; }
+@media (max-width: 500px) {
+  .studio-workflow-status[aria-label] { left: 8px; right: 8px; max-width: calc(100vw - 16px); padding: 10px; }
+}
+@container (max-width: 480px) {
+  .workflow-queue form { flex-basis: 100%; }
+  .workflow-queue .queue-filters label { display: grid; gap: 3px; }
+  .workflow-queue .queue-filters label:last-child { flex-basis: 130px; }
+}
+@container (max-width: 310px) {
+  .workflow-queue .queue-phases { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .workflow-queue .queue-slots { grid-template-columns: 1fr; }
+}

@@ -1,5 +1,6 @@
+import { removeTestDatabase } from "./removeTestDatabase";
 import {afterEach,it,expect,vi} from 'vitest';
-import {mkdir,mkdtemp,rm,writeFile,readFile} from 'node:fs/promises';
+import {mkdir,mkdtemp,writeFile,readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {createHash} from 'node:crypto';
@@ -9,7 +10,7 @@ import {createMotionRenderService,type MotionWorkerInput} from '../canvas/motion
 const cleanup:Array<()=>Promise<void>>=[];
 afterEach(async()=>{for(const fn of cleanup.splice(0).reverse())await fn();});
 async function setup(run?: (input:MotionWorkerInput)=>Promise<void>){
-  const directory=await mkdtemp(path.join(tmpdir(),'motion-host-'));cleanup.push(()=>rm(directory,{recursive:true,force:true}));
+  const directory=await mkdtemp(path.join(tmpdir(),'motion-host-'));cleanup.push(()=>removeTestDatabase(directory));
   const db=createProjectDatabase(path.join(directory,'projects.sqlite'));cleanup.push(()=>db.close());
   const p=createEmptyVideoProject({id:'project',title:'Motion',prompt:'test',initialRevisionId:'r1',createdAt:'2026-12-11T00:00:00Z'});
   p.graph.nodes.push({id:'scene',title:'Shot',capabilityId:'code.video',capabilityVersion:'1',position:{x:0,y:0},inputs:{},params:{motionProgram:{version:1,kind:'canvas-motion',title:'Shot',html:'<canvas></canvas><script>window.renderFrame=t=>{};</script>',durationSeconds:1},motionSequence:{id:'s',title:'Motion',count:1,index:0,startSeconds:0,durationSeconds:1}},status:'draft',approval:'required',outputAssetIds:[]});

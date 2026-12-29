@@ -315,7 +315,7 @@ function ProviderSettings(config:Props) {
     return ()=>clearTimeout(timer);
   },[savedId]);
   const [mobileDetail,setMobileDetail]=useState(!!initialTemplateId);
-  const [collapsed,setCollapsed]=useState(true);
+  const [collapsed,setCollapsed]=useState(false);
   const [filter,setFilter]=useState('');
   const matches=(name:string)=>name.toLowerCase().includes(filter.trim().toLowerCase());
   const add=useRef<HTMLButtonElement>(null);
@@ -326,7 +326,7 @@ function ProviderSettings(config:Props) {
   const copilot=piModels.filter(m=>m.provider==='studio-copilot');
   const official=MEDIA_PROVIDER_PRESETS.filter(t=>t.official&&!t.legacy&&!find(t.id));
   function navigate(next:View){
-    setSavedId('');setRecent(undefined);setFilter('');setView(next);setMobileDetail(true);setWizard(null);
+    setSavedId('');setRecent(undefined);setView(next);setMobileDetail(true);setWizard(null);
   }
   function choose(id:string){
     setImportDraft(undefined);
@@ -334,14 +334,14 @@ function ProviderSettings(config:Props) {
     else setWizard(id);
   }
   function saved(connection:Connection){
-    navigate({connection:connection.id});setRecent(connection);setSavedId(connection.id);
+    setFilter('');navigate({connection:connection.id});setRecent(connection);setSavedId(connection.id);
   }
   function closeWizard(){setImportDraft(undefined);setWizard(null);requestAnimationFrame(()=>add.current?.focus());}
   function row(key:string,title:string,brand:string|undefined,count:number,active:boolean,status:string,onSelect:()=>void,ariaLabel?:string){
-    const color=status==='已配置'?'#64b789':status==='需要凭据'?'#de9956':'var(--cy-muted)';
+    const color=status==='已配置'?'var(--mint)':'transparent';
     return <ProviderListEntry key={key} title={title} icon={<ProviderLogoMark id={brand}/>} selected={active} aria-pressed={active}
       aria-label={ariaLabel ?? [title,count+' 个模型',status].join('，')} statusColor={color} disabled={busy} onSelect={onSelect}
-      annotation={count>0 ? <small title={count+' 个模型'}>{count}</small>:undefined}/>;
+      annotation={ariaLabel ? <Plus size={15} aria-hidden/> : <small>{count>0 ? `${count} 个模型` : status}</small>}/>;
   }
   const activePreset=MEDIA_PROVIDER_PRESETS.find(t=>t.id===wizard);
   const accountPane=preset==='chatgpt-subscription'||preset==='github-copilot';
@@ -351,6 +351,15 @@ function ProviderSettings(config:Props) {
   const configuredTitle=aliases.configured??configured[0]?.providerLabel??'GPT · 模型配置';
   const subscriptionTitle=aliases.subscription??'OpenAI Codex';
   const copilotTitle=aliases.copilot??'GitHub Copilot';
+  const visibleChannels=official.filter(t=>matches(t.label));
+  function openDirectory(){setImportDraft(undefined);setSearch('');setWizard('');}
+  function returnToList(){
+    setMobileDetail(false);
+    requestAnimationFrame(()=>{
+      const active=dialog.current?.querySelector<HTMLButtonElement>('.cy-rail [aria-current=true]');
+      (active ?? providerSearch.current)?.focus();
+    });
+  }
   return <dialog ref={dialog} aria-label="模型与中转配置" aria-modal="true" className="studio-provider-dialog studio-provider-simple cy-settings" role="dialog"
       onCancel={e=>{e.preventDefault();if(wizard===null)onClose();}}
       onMouseDown={e=>{if(e.currentTarget===e.target&&wizard===null)onClose();}}
@@ -358,12 +367,11 @@ function ProviderSettings(config:Props) {
       <button aria-label="关闭配置" title="关闭" className="cy-icon cy-close" type="button" onClick={onClose}><X size={17}/></button>
       <div className="cy-panes" data-detail={mobileDetail}>
         <aside className="cy-rail" aria-label="供应商列表">
-          <div className="cy-routing-bar">
+          <div className="cy-routing-bar"><strong>供应商与模型</strong></div>
+          <div className="cy-rail-scroll">
             <ProviderListEntry icon={<Route size={16}/>} title="智能路由" selected={preset==='routes'} onSelect={()=>choose('routes')}
               statusColor="transparent" disabled={busy}/>
-          </div>
-          <div className="cy-rail-scroll">
-            <label className="cy-search cy-rail-search"><Search size={14}/><input ref={providerSearch} aria-label="筛选我的供应商" type="search" placeholder="搜索已接入的供应商" value={filter} onChange={e=>setFilter(e.target.value)}/></label>
+            <label className="cy-search cy-rail-search"><Search size={14}/><input ref={providerSearch} aria-label="筛选我的供应商" type="search" placeholder="搜索供应商或官方渠道" value={filter} onChange={e=>setFilter(e.target.value)}/></label>
             <ProviderRail layout={config.layout} clearFilter={()=>{setFilter('');providerSearch.current?.focus();}} filtered={!!filter.trim()} items={[
               ...(configured.length&&matches(configuredTitle)?[{id:'configured',row:row('configured',configuredTitle,undefined,configured.length,preset==='configured','已配置',()=>choose('configured'))}]:[]),
               ...providers.filter(p=>p.manifestId!=='studio-libtv-cli' && matches(aliases['connection:'+p.id]??p.name)).map(p=>({id:'connection:'+p.id,row:row(p.id,aliases['connection:'+p.id]??p.name,matchMediaProviderTemplate(p)?.id,models.filter(m=>m.connectionId===p.id).length,current?.id===p.id,
@@ -373,21 +381,21 @@ function ProviderSettings(config:Props) {
               ...(storageBridge?.listChatGptAccounts&&matches(subscriptionTitle)?[{id:'subscription',row:row('subscription',subscriptionTitle,'chatgpt-subscription',accounts.length,subscription,accounts.length?'已配置':'订阅账号',()=>choose('chatgpt-subscription'))}]:[]),
               ...(storageBridge?.copilotAccount&&matches(copilotTitle)?[{id:'copilot',row:row('copilot',copilotTitle,'github-copilot',copilot.length,preset==='github-copilot',copilot.length?'已配置':'设备授权',()=>choose('github-copilot'))}]:[])
             ]}/>
-            {official.length>0 && <section aria-label="官方渠道接入">
+            {visibleChannels.length>0 && <section aria-label="官方渠道接入">
               <button className="cy-group" type="button" aria-expanded={!collapsed} onClick={()=>setCollapsed(!collapsed)}>
-                官方渠道 <small>{official.length}</small><ChevronDown size={14}/></button>
-              {!collapsed&&official.map(t=>row(t.id,t.label,t.id,0,false,'未配置',()=>choose(t.id),'配置 '+t.label))}
+                官方渠道 <small>{visibleChannels.length}</small><ChevronDown size={14}/></button>
+              {!collapsed&&visibleChannels.map(t=>row(t.id,t.label,t.id,0,false,'未配置',()=>choose(t.id),'配置 '+t.label))}
             </section>}
           </div>
           <div className="cy-rail-footer">
-            <button type="button" className="cy-button" ref={add} disabled={busy} onClick={()=>{setImportDraft(undefined);setSearch('');setWizard('');}}><Plus size={16}/>添加供应商</button>
+            <button type="button" className="cy-button" ref={add} disabled={busy} onClick={openDirectory}><Plus size={16}/>添加供应商</button>
             <button type="button" className="cy-button" disabled={busy} onClick={()=>setWizard('file-import')}><FileInput size={15}/>从文件导入</button>
             <button type="button" className="cy-button" disabled={busy} onClick={()=>setWizard('app-import')}><MonitorDown size={15}/>从本地应用导入</button>
           </div>
         </aside>
         <div className="cy-detail" key={current?.id ?? preset} onChange={()=>setSavedId('')}>
+          <button className="cy-return" type="button" onClick={returnToList}><ArrowLeft size={16}/>返回供应商与模型</button>
           {!config.bridgeAvailable && <p className="cy-error" role="alert">模型连接服务暂不可用，请检查本机服务状态。</p>}
-          <button className="cy-return" type="button" onClick={()=>setMobileDetail(false)}><ArrowLeft size={14}/>供应商列表</button>
           {preset==='libtv-cli' && storageBridge?.libtvAccount ?
             <LibTVPanel models={models} account={storageBridge.libtvAccount} refresh={config.onCatalogChanged}/> : current ? <>
             {savedId===current.id && <p role="status" className="cy-toast"><Check size={14}/>{hasKey(current)||isLocal(current.baseUrl)?'连接已保存':'连接已保存，但凭据不可用，请重新填写。'}</p>}
@@ -406,7 +414,15 @@ function ProviderSettings(config:Props) {
               menu={<RenameProvider layout={config.layout} disabled={busy} id="configured" title={configuredTitle}/>} subtitle="来自本机模型配置"
               badges={<span className="cy-badge">API key</span>}/>
             <div className="cy-pane-scroll"><AccountModels models={configured} refresh={onAgentChanged}/></div>
-          </> : <ProviderRoutes models={piModels} routes={config.routes}/>}
+          </> : <ProviderRoutes models={piModels} routes={config.routes} emptyActions={!piModels.length && <section className="cy-connect" aria-label="接入对话模型">
+            <h3>接入对话模型</h3>
+            <p>登录已有账号，或使用供应商的 API Key。接入后即可为引擎选择模型。</p>
+            <div>
+              {storageBridge?.listChatGptAccounts && <button type="button" className="cy-button" disabled={busy} onClick={()=>choose('chatgpt-subscription')}><ProviderLogoMark id="chatgpt-subscription"/>登录 {subscriptionTitle}</button>}
+              {storageBridge?.copilotAccount && <button type="button" className="cy-button" disabled={busy} onClick={()=>choose('github-copilot')}><ProviderLogoMark id="github-copilot"/>授权 {copilotTitle}</button>}
+              <button type="button" className="cy-button primary" disabled={busy} onClick={openDirectory}><KeyRound size={15}/>配置 API 连接</button>
+            </div>
+          </section>}/>}
         </div>
       </div>
       {wizard==='' && <AddProviderWizard busy={busy} search={search} setSearch={setSearch} choose={choose} cancel={closeWizard}/>}

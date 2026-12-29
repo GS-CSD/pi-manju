@@ -67,12 +67,25 @@ function snapshot(value: unknown) {
   return { project, json, digest: createHash("sha256").update(json).digest("hex") };
 }
 
+// Retry only initialization and acquisition. A transaction body or a commit may
+// already have taken effect and must never be replayed after a failed response.
+export async function acquireProjectDatabase<T>(open:()=>Promise<T>):Promise<T>{
+  const started=Date.now();
+  for(let attempt=0;;attempt++){
+    try{return await open();}
+    catch(error){
+      if(attempt>=3||Date.now()-started>=1000||projectDatabaseInitMessage(error)!==PROJECT_DATABASE_INIT_MESSAGES.locked)throw error;
+      await new Promise(resolve=>setTimeout(resolve,50*(2**attempt)));
+    }
+  }
+}
+
 /** Local SQLite, parameterized statements, durable transactions and optimistic concurrency. */
 export function createProjectDatabase(filename: string) {
   let client: Client | undefined;
   let ready: Promise<Client> | undefined;
   let writes: Promise<unknown> = Promise.resolve();
-  const initialize = () => ready ??= (async () => {
+  const initialize = () => ready ??= acquireProjectDatabase(async () => {
     await mkdir(path.dirname(filename), { recursive: true, mode: 0o700 });
     const db = createClient({ url: pathToFileURL(filename).href }); client = db;
     try {
@@ -111,11 +124,12 @@ export function createProjectDatabase(filename: string) {
         await migration.commit();
       } finally { migration.close(); }
       return db;
-    } catch (error) { db.close(); client = undefined; ready = undefined; throw error; }
-  })();
+    } catch (error) { db.close(); client = undefined; throw error; }
+  }).catch(error=>{ready=undefined;throw error;});
   function transaction<T>(operation: (tx: Transaction) => Promise<T>): Promise<T> {
     const pending = writes.then(async () => {
-      const tx = await (await initialize()).transaction("write");
+      const db=await initialize();
+      const tx=await acquireProjectDatabase(()=>db.transaction("write"));
       try { const result = await operation(tx); await tx.commit(); return result; }
       catch (error) { if (!tx.closed) await tx.rollback(); throw error; }
       finally { tx.close(); }
@@ -250,6 +264,22 @@ export function createProjectDatabase(filename: string) {
       });
     },
     save(input: SaveStoredProjectInput) { return transaction(tx => store(tx, input)); },
+    async workflowConnectionIds(id: string): Promise<string[]> {
+      const result = await (await initialize()).execute({
+        sql: `SELECT DISTINCT json_extract(n.value,'$.providerBinding.connectionId') AS connection
+              FROM projects p, json_each(p.snapshot,'$.graph.nodes') n
+              WHERE p.id=? AND p.archived_at IS NULL AND p.snapshot IS NOT NULL
+                AND json_type(n.value,'$.providerBinding.connectionId')='text' LIMIT 128`,
+        args: [identifier(id)]
+      });
+      return result.rows.map(row => String(row.connection));
+    },
+    async hasActiveProject(id: string): Promise<boolean> {
+      const result = await (await initialize()).execute({
+        sql: "SELECT 1 FROM projects WHERE id=? AND archived_at IS NULL AND snapshot IS NOT NULL", args: [identifier(id)]
+      });
+      return result.rows.length > 0;
+    },
     async get(id: string): Promise<StoredStudioProject | undefined> {
       const row = (await (await initialize()).execute({ sql: "SELECT snapshot, version, saved_at FROM projects WHERE id=? AND archived_at IS NULL", args: [identifier(id)] })).rows[0];
       return row ? { project: parseVideoProject(JSON.parse(String(row.snapshot))), version: Number(row.version), savedAt: String(row.saved_at) } : undefined;

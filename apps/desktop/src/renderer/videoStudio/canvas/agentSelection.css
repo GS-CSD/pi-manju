@@ -1,0 +1,44 @@
+.agent-selection{width:min(540px,94vw);max-height:88dvh;box-sizing:border-box;overflow:auto;overscroll-behavior:contain;padding:18px;border:1px solid #44484c;background:#191b1f;color:#f3f4f5;border-radius:16px;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.agent-selection::backdrop{background:#000a}
+.agent-selection :is(header,div){display:flex;align-items:center;justify-content:space-between;gap:8px}
+.agent-selection section{display:grid;gap:8px;padding-top:14px;margin-top:14px;border-top:1px solid #404047}
+.agent-selection :is(input,select,button,textarea){border:1px solid #464b52;min-width:0;padding:8px 10px;background:#272a2f;color:inherit;font:inherit;border-radius:8px}
+.agent-selection button{cursor:pointer;flex:none}
+.agent-selection button:hover{color:#9befed;background:#30454b}
+.agent-selection button:disabled{cursor:default;opacity:.45}
+.agent-selection :is(input,select){flex:1}
+.agent-selection :is(input,textarea){background:#111315}
+.agent-selection dt{min-width:95px;color:#b7c8d8}
+.agent-selection dd{margin:0;flex:1}
+.agent-selection small{color:#bdc4cf;font-size:12px}
+.agent-selection p{margin:0;white-space:pre-line}
+.agent-selection b{display:block;color:#96ddd9}
+.agent-selection [role=alert]{color:#ffbe8c;margin-top:10px}
+
+.visual-library button[aria-pressed=true]{color:#a9faf2;border-color:#508881;background:#223e3e}
+.visual-library button{max-width:75%;white-space:normal;overflow-wrap:anywhere}
+.visual-library [role=status]{color:#9be8e3}
+
+.batch-shots .batch-rows{margin:0;max-height:36dvh;overflow:auto;overscroll-behavior:contain}
+.batch-shots .batch-rows>div{border-bottom:1px solid #FFFFFF17;padding:4px 0 8px}
+.batch-shots input[type=checkbox]{margin-right:9px;accent-color:#9ddfd6}
+.batch-shots [role=status]{color:#97ede2}
+
+.asset-shelf .file-drop{display:grid;gap:8px;background:#162326;color:#9ee8e3;text-align:center;border:1px dashed #48787b;border-radius:10px;padding:12px;cursor:pointer}
+.asset-shelf .file-drop input{max-width:100%}
+.asset-shelf button[aria-pressed=true]{color:#a9faf2;border-color:#508881;background:#223e3e}
+.asset-shelf div>span{flex:1;min-width:0}
+.agent-selection section{grid-template-columns:minmax(0,1fr)}
+.agent-selection .local-review progress{accent-color:#91e4dd;width:100%;height:8px}
+.agent-selection .review-list{display:grid;max-height:29dvh;overflow:auto;overscroll-behavior:contain;gap:8px;justify-content:stretch}
+.agent-selection .review-list article{padding:10px;background:#111315;border-radius:10px;font-size:13px}
+.agent-selection .review-list p{margin:3px 0}
+.agent-selection .studio-execution-content .history-controls{flex-wrap:wrap}
+.agent-selection .studio-execution-content .history-controls input{flex:1 0 100%;box-sizing:border-box}
+.agent-selection .studio-execution-content article{display:grid;gap:5px;padding:12px;background:#111315;border-radius:10px}
+.agent-selection .studio-execution-content article section{padding-top:8px;margin-top:4px}
+.agent-selection .studio-execution-content nav{display:flex;justify-content:space-between;align-items:center;gap:4px}
+.agent-selection [aria-label="项目编辑历史"] button{flex:1;overflow-wrap:anywhere}
+.batch-shots details>select{display:block;width:100%;margin:8px 0}
+.batch-shots details>small{display:block;margin:6px 0}
+.batch-shots summary{cursor:pointer;color:#96ddd9;padding:6px 0}

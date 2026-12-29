@@ -1,3 +1,8 @@
+import { createBlenderProductionService } from './canvas/scene/blenderProductionService';
+import { createBlenderProductionBridge } from './canvas/scene/blenderProductionBridge';
+export { handleBlenderProductionArtifact } from './canvas/scene/blenderProductionBridge';
+import {isVideoQuery,publicVideoState} from './originalVideoCheck';
+import {publicProbe, validProbeId} from './providerProbe';
 import {createVideoTailPreview} from './media/videoTailPreview';
 import {ShotTailError} from './media/shotTail';
 import {createLibTVClient,withLibTV} from './libtv/client';
@@ -21,8 +26,9 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import path from "node:path";
 import { createJsonVideoStudioProviderStore, createVideoStudioService } from "./videoStudioService";
 import { createFileSecretStore, createWindowsSecretStore, ensureFileSecretKey } from "./videoStudioSecrets";
+import {verifyProjectImageFiles} from './media/verifyProjectImages';
 import { createJsonVideoStudioJobStore, createVideoStudioExecutionService } from "./videoStudioExecutionService";
-import type { VideoStudioBridge } from "./videoStudioBridge";
+import { isWorkflowQueueCommand, publicWorkflowPerformance, workflowPerformanceInput, type VideoStudioBridge } from "./videoStudioBridge";
 import type { CanvasWorkflowEvent } from "@jarvis/runtime/videoStudio/browser";
 import { createJsonCanvasWorkflowStore } from "./canvas/workflow/canvasWorkflowStore";
 import { createProjectDatabase, ProjectDatabaseError } from "./projectDatabase";
@@ -37,9 +43,13 @@ import { PiStudioAgentError } from "./agent/pi/agentService";
 import { createStudioAgentService } from "./agent/agentService";
 import { ShotContinuationError } from "./shotContinuation";
 import { createMediaStorageService, MediaStorageError } from './media/mediaStorageService';
+import {createAssetAgentService}from './canvas/scene/assetAgentService';
 import { createBlenderSceneRenderService } from './blenderSceneRenderService';
 import { createFullSceneService } from './canvas/scene/fullSceneService';
 import { createFullSceneAutomation } from './canvas/scene/fullSceneAutomation';
+import {createHdriAssetService}from './canvas/scene/hdriAssetService';
+import {createModelAssetService}from './canvas/scene/modelAssetService';
+import { createCreativeTaskAdapter, recordCreativeReview, type CreativeTask } from './canvas/execution/creativeTaskAdapter';
 import { createNodeAgentTaskRuntime } from './canvas/execution/nodeAgentTaskRuntime';
 import { createNodeAutomationAdapter } from './canvas/execution/nodeAutomationAdapter';
 import { loadNodeTaskProjectLibrary } from './canvas/execution/nodeTaskProjectLibrary';
@@ -69,6 +79,10 @@ export function createPreviewStudioBridge(directory: string, onWorkflowChanged?:
   const libtv=createLibTVClient(directory);
   const {service,executionStore}=withLibTV(libtv,createVideoStudioService({ secrets, providerStore, fetchImpl: fetch }),providerStore);
   const mediaStorage = createMediaStorageService({ directory: path.join(directory, 'media-storage'), publicBaseUrl: process.env.JARVIS_PUBLIC_MEDIA_BASE_URL });
+  const freeHdris=createHdriAssetService(path.join(directory,'hdri-assets'));
+  const freeModels=createModelAssetService(path.join(directory,'model-assets'));
+  const freeAssets=createAssetAgentService(path.join(directory,'free-assets'));
+  const assetProject=async(id:string)=>{if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/.test(id)||!await projects.get(id))throw Error('素材项目不存在');};
   const blenderScene = createBlenderSceneRenderService(path.join(directory, "outputs"));
   const sceneReviews = createSceneReviewEvidenceStore(path.join(directory, 'scene-reviews'));
   const projects = initializedProjects ?? createProjectDatabase(path.join(directory, "projects.sqlite"));
@@ -84,6 +98,8 @@ export function createPreviewStudioBridge(directory: string, onWorkflowChanged?:
     recoverLibTV:createLibTVRecovery(libtv,path.join(directory,'outputs')),
     libtv:createLibTVGenerator(libtv,path.join(directory,'outputs')),
     maxPerConnection:limit && /^[1-4]$/.test(limit) ? Number(limit) : undefined,
+    canReadWorkflowPerformance: id => projects.hasActiveProject(id),
+    workflowConnectionIds: id => projects.workflowConnectionIds(id),
     cacheVideo: (projectId, uri) => cacheVideoOutput(path.join(directory,'outputs'),projectId,uri),
     codexImage: input=>pi.generateImage(input),
     prepareVideoReferences: async (variables, adapter) => mediaStorage.prepareVideoInputs(await mediaStorage.prepareImageInputs(variables, acceptsShotFrame(adapter))),
@@ -110,7 +126,7 @@ export function createPreviewStudioBridge(directory: string, onWorkflowChanged?:
   }, getDshApiKey: () => service.getDeepSeekApiKey() });
   const taskOptions = {
     directory: path.join(directory, 'outputs'), getProject: (id: string) => projects.get(id), saveProject: projects.save,
-    isAgentBusy: () => pi.isBusyForTask() || fullScenes.isBusy(),
+    isAgentBusy: () => pi.isBusyForTask() || fullScenes.isBusy() || production.isBusy(),
     assertProjectIdle: (id: string) => execution.assertProjectDeletable(id),
     runAgent: (input: import('./agent/pi/agentService').PiStudioAgentInput, scoped: import('./canvas/execution/nodeAgentTaskTypes').NodeAgentScopedExecution) => pi.ask(input, scoped),
     cancelAsk: (id: string) => pi.cancel(id)
@@ -118,26 +134,57 @@ export function createPreviewStudioBridge(directory: string, onWorkflowChanged?:
   const nodeTasks = createNodeAgentTaskRuntime(taskOptions);
   const sceneAutomation = createFullSceneAutomation({ ...taskOptions, scenes: fullScenes, sharedRuntime: nodeTasks });
   nodeTasks.register(createNodeAutomationAdapter({ execution, outputDirectory: taskOptions.directory }));
-  const withoutActiveTask = <T>(action: () => T): T => { if (nodeTasks.isBusy()) throw Error('NODE_AGENT_TASK_BUSY'); return action(); };
+  let modelingRenders = 0;
+  const productionService=createBlenderProductionService({directory:path.join(directory,'outputs','production')});
+  nodeTasks.register(createCreativeTaskAdapter({production:productionService,hdris:freeHdris,models:freeModels,assets:freeAssets,previous:async(id,projectId,nodeId)=>{
+    const task=await nodeTasks.get({projectId,nodeId,taskId:id});return task?.kind==='creative'?task as CreativeTask:undefined;
+  }}));
+  const production = createBlenderProductionBridge({
+    directory: path.join(directory, 'outputs', 'production'),
+    service: productionService,
+    getProject: id => projects.get(id),
+    assertIdle: async id => {
+      if (pi.isBusyForTask() || fullScenes.isBusy() || nodeTasks.isBusy() || motionRenders.isBusy() || modelingRenders) throw Error('BLENDER_PRODUCTION_BUSY');
+      await execution.assertProjectDeletable(id);
+    },
+  });
+  const withoutActiveTask = <T>(action: () => T): T => { if (nodeTasks.isBusy() || production.isBusy()) throw Error('NODE_AGENT_TASK_BUSY'); return action(); };
   const bridge: VideoStudioBridge = {
-    startCodeMotionRender: input => motionRenders.start(input),
+    ...production.api,
+    searchFreeAssets:async i=>{await assetProject(i.projectId);return freeAssets.search(i)},
+    downloadFreeAsset:async i=>{await assetProject(i.projectId);return freeAssets.start(i)},
+    getFreeAsset:async i=>{await assetProject(i.projectId);return freeAssets.get(i)},
+    cancelFreeAsset:async i=>{await assetProject(i.projectId);return freeAssets.cancel(i)},
+    reviewCreativeTask: input=>withoutActiveTask(()=>recordCreativeReview(input,{verifyPreview:productionService.verifyPreview,getTask:i=>nodeTasks.get(i),getProject:projects.get,saveProject:projects.save})),
+    startCreativeTask: input=>withoutActiveTask(async()=>await nodeTasks.start('creative',input) as CreativeTask),
+    getCreativeTask: async input=>{const task=await nodeTasks.get(input);return task?.kind==='creative'?task as CreativeTask:undefined;},
+    cancelCreativeTask: async input=>{const current=await nodeTasks.get(input);if(current?.kind!=='creative')throw Error('NODE_AGENT_TASK_INVALID_TARGET');return await nodeTasks.cancel(input) as CreativeTask;},
+    startCodeMotionRender: input => withoutActiveTask(() => motionRenders.start(input)),
     getCodeMotionRender: input => motionRenders.get(input),
     cancelCodeMotionRender: input => motionRenders.cancel(input),
-    startNodeAgentTask: async input => await nodeTasks.start('node', input) as NodeAutomationTask,
+    startNodeAgentTask: input => withoutActiveTask(async () => await nodeTasks.start('node', input) as NodeAutomationTask),
     getNodeAgentTask: async input => await nodeTasks.get(input) as NodeAutomationTask | undefined,
     cancelNodeAgentTask: async input => await nodeTasks.cancel(input) as NodeAutomationTask | undefined,
-    getSceneStartState: async () => nodeTasks.isBusy() ? 'task' : fullScenes.isBusy() ? 'render'
+    getSceneStartState: async () => nodeTasks.isBusy() || production.isBusy() ? 'task' : fullScenes.isBusy() ? 'render'
       : pi.isBusyForTask() ? 'agent' : 'ready',
-    startFullSceneAutomation:input=>sceneAutomation.start(input),
+    startFullSceneAutomation:input=>withoutActiveTask(()=>sceneAutomation.start(input)),
     getFullSceneAutomation:input=>sceneAutomation.get(input),
     cancelFullSceneAutomation:async input=>{const task=await sceneAutomation.cancel(input);if(!task)throw Error('FULL_SCENE_AUTOMATION_NOT_FOUND');return task;},
+    verifyProjectImages:async input=>{
+      if(!input||typeof input.projectId!=='string'||!Array.isArray(input.assetIds)||input.assetIds.some(id=>typeof id!=='string'))throw Error('无效的图片核对参数。');
+      const record=await projects.get(input.projectId);if(!record)throw Error('项目不存在。');
+      return verifyProjectImageFiles(record.project,input.assetIds,path.join(directory,'outputs'));
+    },
     getMediaStorageStatus: () => mediaStorage.getStatus(), uploadReferenceVideo: input => mediaStorage.upload(input), uploadReferenceImage: input => mediaStorage.uploadImage(input),
     getModelingEngineCapabilities: async input => ({ ...await blenderScene.capabilities(input?.refresh===true), threeFrameExport: true }),
-    renderModelingScene: input => withoutActiveTask(() => blenderScene.render(input)),
-    startFullScene: input => { if (pi.isBusyForTask()||nodeTasks.isBusy()) throw Error('FULL_SCENE_BUSY'); return fullScenes.start(input); },
+    renderModelingScene: input => withoutActiveTask(async () => {
+      modelingRenders++;
+      try { return await blenderScene.render(input); } finally { modelingRenders--; }
+    }),
+    startFullScene: input => { if (pi.isBusyForTask()||nodeTasks.isBusy()||production.isBusy()) throw Error('FULL_SCENE_BUSY'); return fullScenes.start(input); },
     getFullScene: input => fullScenes.get(input),
     cancelFullScene: input => {if(nodeTasks.isBusy())throw Error('FULL_SCENE_BUSY');return fullScenes.cancel(input);},
-    reviewFullScene: input => { if (pi.isBusyForTask()||nodeTasks.isBusy()) throw Error('FULL_SCENE_BUSY'); return fullScenes.review(input, request => pi.ask(request)); },
+    reviewFullScene: input => { if (pi.isBusyForTask()||nodeTasks.isBusy()||production.isBusy()) throw Error('FULL_SCENE_BUSY'); return fullScenes.review(input, request => pi.ask(request)); },
     getScriptPlanningProgress: async input=>{const stored=await projects.get(input.projectId);if(!stored)throw Error('项目不可用');return getScriptPlanningProgress(stored.project,input.nodeId,projects)},
     getPiSystemTools: async () => pi.tools(),
     getPiWorkspaceStatus: () => getPiWorkspaceStatus(workspaceRoot, true),
@@ -161,10 +208,11 @@ export function createPreviewStudioBridge(directory: string, onWorkflowChanged?:
     cancelChatGptLogin:id=>subscriptions.action("cancel",id), disconnectChatGptAccount:id=>subscriptions.action("disconnect",id),
     getPiStudioAgentStatus: () => pi.status(),
     askPiStudioAgent: input => {
-      if (fullScenes.isBusy()||nodeTasks.isBusy()) throw Error('FULL_SCENE_BUSY');
+      if (fullScenes.isBusy()||nodeTasks.isBusy()||production.isBusy()) throw Error('FULL_SCENE_BUSY');
       return input?.visualReview === true ? sceneReviews.review(input, () => pi.ask(input)) : pi.ask(input);
     },
     ...gateway.bridge,
+    captureBlenderEvidence: input => withoutActiveTask(() => gateway.bridge.captureBlenderEvidence(input)),
     reviewBlenderEvidence: input => withoutActiveTask(() => gateway.bridge.reviewBlenderEvidence(input)),
     recordMediaEvidence: input => sceneReviews.recordMedia(input),
     reviewMediaEvidence: input => withoutActiveTask(() => sceneReviews.reviewMedia(input, analysis => execution.analyzeShot(analysis))),
@@ -190,12 +238,14 @@ export function createPreviewStudioBridge(directory: string, onWorkflowChanged?:
     analyzeShot: input => withoutActiveTask(() => execution.analyzeShot(input)),
     getShotContinuationContext: input => execution.getShotContinuationContext(input),
     draftShotContinuation: input => withoutActiveTask(() => execution.draftShotContinuation(input)),
-    startAutonomousNode: input => execution.startAutonomousNode(input),
+    startAutonomousNode: input => withoutActiveTask(() => execution.startAutonomousNode(input)),
     getAutonomousNode: id => execution.getAutonomousNode(id),
     listAutonomousNodes: id => execution.listAutonomousNodes(id),
     stopAutonomousNode: id => execution.stopAutonomousNode(id),
     startWorkflow: input => withoutActiveTask(() => execution.startWorkflow(input)),
     getWorkflow: id => execution.getWorkflow(id),
+    getWorkflowPerformance: input => execution.getWorkflowPerformance(input),
+    controlWorkflow: input => input.type === 'pause' ? execution.controlWorkflow(input) : withoutActiveTask(() => execution.controlWorkflow(input)),
     stopWorkflow: id => execution.stopWorkflow(id),
     getProviderLayout:providerLayout.read,
     updateProviderLayout:providerLayout.update,
@@ -204,6 +254,7 @@ export function createPreviewStudioBridge(directory: string, onWorkflowChanged?:
     listProviders: () => service.listProviderConnections(),
     saveProvider: input => service.saveProviderConnection(input),
     deleteProvider: id => service.deleteProviderConnection(id),
+    probeProvider: id => service.probeProvider(id),
     discoverModels: id => service.discoverModels(id),
     listModels: id => service.listModels(id),
     addProviderCredential: input => service.addProviderCredential(input),
@@ -212,6 +263,13 @@ export function createPreviewStudioBridge(directory: string, onWorkflowChanged?:
     setModelCapabilityStatus: input => service.setModelCapabilityStatus(input.connectionId, input.modelId, input.capabilityId, input.status),
     submitNode: input => withoutActiveTask(() => execution.submitNode(input.project, input.nodeId, input.acknowledgedUnknownJobId, true)),
     resumeNode: input => withoutActiveTask(() => execution.resumeNode(input.jobId, input.project, input.nodeId)),
+    checkOriginalVideo: input => withoutActiveTask(async()=>{
+      if(!isVideoQuery(input))throw Error('原任务参数无效。');
+      const saved=await projects.get(input.projectId);
+      if(!saved?.project.graph.nodes.some(n=>n.id===input.nodeId&&n.capabilityId==='video.generate'))
+        throw Error('请先核对当前项目的视频节点。');
+      return execution.checkOriginalVideo(input);
+    }),
     pollJob: id => execution.pollJob(id),
     cancelJob: id => execution.cancelJob(id),
     getVideoTail,
@@ -235,7 +293,7 @@ export function createPreviewStudioBridge(directory: string, onWorkflowChanged?:
     }),
     getJob: id => execution.getJob(id)
   };
-  return withProjectDeletion(bridge, {directory, projects, execution, isAgentBusy: () => pi.isBusyForDeletion() || fullScenes.isBusy() || nodeTasks.isBusy() || motionRenders.isBusy()});
+  return withProjectDeletion(bridge, {directory, projects, execution, isAgentBusy: () => pi.isBusyForDeletion() || fullScenes.isBusy() || nodeTasks.isBusy() || motionRenders.isBusy() || modelingRenders > 0 || production.isBusy()});
 }
 
 export function studioPreviewRequestAllowed(request: Pick<IncomingMessage, "headers" | "method">, expectedHost: string): boolean {
@@ -247,20 +305,20 @@ export function studioPreviewRequestAllowed(request: Pick<IncomingMessage, "head
     && (!request.headers["sec-fetch-site"] || request.headers["sec-fetch-site"] === "same-origin");
 }
 
-const methods = new Set<keyof VideoStudioBridge>(["startCodeMotionRender","getCodeMotionRender","cancelCodeMotionRender",
+const methods = new Set<keyof VideoStudioBridge>(['reviewCreativeTask','startCreativeTask','getCreativeTask','cancelCreativeTask','startBlenderProduction', 'getBlenderProduction', 'cancelBlenderProduction', "startCodeMotionRender","getCodeMotionRender","cancelCodeMotionRender",
   'deleteStoredProject', 'finishStoredProjectDeletion',
   'startNodeAgentTask','getNodeAgentTask','cancelNodeAgentTask',
   'getSceneStartState','startFullSceneAutomation','getFullSceneAutomation','cancelFullSceneAutomation',
-  'getVideoTail', 'getMediaStorageStatus', 'uploadReferenceVideo', 'uploadReferenceImage',
+  'verifyProjectImages', 'getVideoTail', 'getMediaStorageStatus', 'uploadReferenceVideo', 'uploadReferenceImage',
   'getBlenderGatewayStatus', 'captureBlenderEvidence', 'reviewBlenderEvidence',
   "libtvAccount", "libtvModel", "copilotAccount", "prepareLocalCodexLink", "linkLocalCodexAccount", "getLocalCodexLogin", "listChatGptAccounts", "addChatGptAccount", "updateChatGptAccount", "removeChatGptAccount", "getChatGptAccount", "startChatGptLogin", "cancelChatGptLogin", "disconnectChatGptAccount", "getScriptPlanningProgress", "getPiSystemTools", "getPiWorkspaceStatus", "getPiToolAudit", "getCodexReconnect", "loadToolHistory", "getPiToolApprovals", "resolvePiToolApproval", "getPiStudioAgentStatus", "askPiStudioAgent", "cancelPiStudioAgent",
-  "getProjectPiInstance", "listModelingVersions", "loadNodeHistory", "getNodeHistoryDetail", "loadStudioChat", "appendStudioChat", "loadProjectCatalog", "loadProjectLibrary", "saveStoredProject", "getStoredProject", "removeStoredProject", "recordMediaEvidence", "reviewMediaEvidence", "listSceneReviewEvidence", "getSceneReviewEvidence", "getModelingEngineCapabilities", "renderModelingScene", "startFullScene", "getFullScene", "cancelFullScene", "reviewFullScene",
+  "getProjectPiInstance", "listModelingVersions", "loadNodeHistory", "getNodeHistoryDetail", "loadStudioChat", "appendStudioChat", "loadProjectCatalog", "loadProjectLibrary", "saveStoredProject", "getStoredProject", "removeStoredProject", "recordMediaEvidence", "reviewMediaEvidence", "listSceneReviewEvidence", "getSceneReviewEvidence", "searchFreeAssets", "downloadFreeAsset", "getFreeAsset", "cancelFreeAsset", "getModelingEngineCapabilities", "renderModelingScene", "startFullScene", "getFullScene", "cancelFullScene", "reviewFullScene",
   "listJobs",
   "startAutonomousNode", "getAutonomousNode", "listAutonomousNodes", "stopAutonomousNode",
   "analyzeShot",
   "getShotContinuationContext", "draftShotContinuation",
-  "getProviderLayout", "updateProviderLayout", "getModelVisibility", "updateModelVisibility", "listProviders", "saveProvider", "deleteProvider", "discoverModels", "listModels", "addProviderCredential",
-  "setProviderCredentialEnabled", "deleteProviderCredential", "setModelCapabilityStatus", "submitNode", "resumeNode", "pollJob", "cancelJob", "getJob", "inspectLibTVJob", "recoverLibTVJob", "startWorkflow", "getWorkflow", "stopWorkflow"
+  "getProviderLayout", "updateProviderLayout", "getModelVisibility", "updateModelVisibility", "listProviders", "saveProvider", "deleteProvider", "probeProvider", "discoverModels", "listModels", "addProviderCredential",
+  "setProviderCredentialEnabled", "deleteProviderCredential", "setModelCapabilityStatus", "submitNode", "resumeNode", "checkOriginalVideo", "pollJob", "cancelJob", "getJob", "inspectLibTVJob", "recoverLibTVJob", "startWorkflow", "getWorkflow", "getWorkflowPerformance", "controlWorkflow", "stopWorkflow"
 ]);
 
 export async function handleStudioPreviewRequest(request: IncomingMessage, response: ServerResponse, expectedHost: string, getBridge: () => VideoStudioBridge): Promise<void> {
@@ -284,17 +342,46 @@ export async function handleStudioPreviewRequest(request: IncomingMessage, respo
     if (size > limit * 1024 * 1024) { send(413, { error: "Studio 请求过大。" }); return; }
     if (!body || !body.method || !methods.has(body.method)) { send(400, { error: "未知的 Studio 操作。" }); return; }
     method = body.method;
+    if(method==='checkOriginalVideo'){
+      if(!isVideoQuery(body.input)){send(400,{error:'无效的原任务参数。'});return;}
+      try{
+        const state=await getBridge().checkOriginalVideo!(body.input);
+        send(200,{result:publicVideoState(state)});
+      }catch{send(400,{error:'原任务无法核对，请检查项目、连接和队列状态。'});}
+      return;
+    }
+    if (method === 'probeProvider') {
+      if (!validProbeId(body.input)) { send(400, {error:'无效的连接标识。'}); return; }
+      try {
+        const result = await getBridge().probeProvider!(body.input);
+        send(200, {result:publicProbe(result)});
+      } catch { send(400, {error:'连接测试失败。'}); }
+      return;
+    }
+    const performanceQuery = method === "getWorkflowPerformance" ? workflowPerformanceInput(body.input) : undefined;
+    if (method === "controlWorkflow" && !isWorkflowQueueCommand(body.input)) {
+      send(400, { error: "无效的队列控制参数。" }); return;
+    }
     const bridge = getBridge();
     // Dispatch is restricted to the explicit bridge allowlist; each service validates domain input.
+    if (performanceQuery) {
+      const { projectId } = performanceQuery;
+      const result = await bridge.getWorkflowPerformance!(performanceQuery);
+      send(200, { result: publicWorkflowPerformance(projectId, result) }); return;
+    }
     const call = bridge[body.method] as (input: unknown) => Promise<unknown>;
     send(200, { result: await call(body.input) });
   } catch (error) {
+    if (method && ['startBlenderProduction', 'getBlenderProduction', 'cancelBlenderProduction'].includes(method)) { send(400, { error: 'Blender 生产操作失败，请核对项目版本、阶段批准和活动任务。' }); return; }
+    if (method === "getWorkflowPerformance") { send(400, { error: "工作流统计不可用。" }); return; }
+    if (method === "controlWorkflow") { send(400, { error: "队列操作失败，请刷新并核对项目与流程版本。" }); return; }
     if(method==='getProviderLayout'||method==='updateProviderLayout'){
       send(400,{error:'无法读写本机供应商显示设置，请检查名称和配置文件。'});return;
     }
     if(method==='getModelVisibility'||method==='updateModelVisibility'){
       send(400,{error:'无法读写本机模型显示配置，请检查数据目录或配置文件。'});return;
     }
+    if(method==='verifyProjectImages'){send(400,{error:error instanceof Error?error.message:'无法核对本项目图片。'});return;}
     if (error instanceof ProjectDeletionError) { send(409, {error:error.message}); return; }
     if (!method && size > 2 * 1024 * 1024) { send(413, { error: "Studio 请求过大。" }); return; }
     if (method && ['getMediaStorageStatus', 'uploadReferenceVideo', 'uploadReferenceImage'].includes(method)) { send(400, { error: error instanceof MediaStorageError ? error.message : '素材处理失败，请检查文件大小和上传授权。' }); return; }
@@ -345,6 +432,11 @@ export async function handleStudioPreviewRequest(request: IncomingMessage, respo
       send(400,{error:error instanceof ShotTailError?error.message:'无法读取本机视频，请检查原片是否存在或重新下载。'});return;
     }
     if(method==="recoverLibTVJob"  || method==="inspectLibTVJob"){send(400,{error:"核对未完成，请确认账号、项目与原任务一致。未重新提交。"});return;}
+    if(method==='startCreativeTask'&&error instanceof Error&&error.message==='NODE_AGENT_TASK_BASE_PLAN_CHANGED'){
+      send(400,{error:'NODE_AGENT_TASK_BASE_PLAN_CHANGED：父任务与当前计划不一致，请选择新的基础任务。当前编辑已保留。'});return;
+    }
+    if(method==='reviewCreativeTask'&&error instanceof Error&&error.message==='NODE_AGENT_TASK_PREVIEW_PROOF_REQUIRED'){send(400,{error:'NODE_AGENT_TASK_PREVIEW_PROOF_REQUIRED：旧小样缺少产物证明，请重新预览后再审片。原工程仍可下载。'});return;}
+    if(method==='reviewCreativeTask'){send(400,{error:'小样、当前计划或审片定位未能核实，未记录已查看。'});return;}
     // Validation errors can contain submitted values. Do not echo request bodies or keys.
     send(400, { error: "Studio 请求失败。请检查连接地址、模型权限和参数；预览服务重启后需要重新填写 API Key。" });
   }

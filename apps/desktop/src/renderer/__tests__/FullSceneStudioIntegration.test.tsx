@@ -1,6 +1,7 @@
+import { removeTestDatabase } from "../../__tests__/removeTestDatabase";
 import React from 'react';
 import { webcrypto } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -58,5 +59,5 @@ it('opens full source instead of Three, flushes before execution, and applies a 
     fireEvent.click(apply);
     await waitFor(async()=>expect((await db.get('native'))!.project.graph.nodes[0].params.modelingPlan).toMatchObject({version:2,script:'import bpy\n# corrected after actual-render evidence'}));
     expect(start).toHaveBeenCalledTimes(1);expect(review).toHaveBeenCalledTimes(1);
-  }finally{cleanup();await new Promise(resolve=>setTimeout(resolve,40));await db.close();await rm(directory,{recursive:true,force:true});localStorage.clear();vi.unstubAllGlobals();}
+  }finally{cleanup();await new Promise(resolve=>setTimeout(resolve,40));await db.close();await removeTestDatabase(directory);localStorage.clear();vi.unstubAllGlobals();}
 });

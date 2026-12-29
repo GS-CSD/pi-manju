@@ -1,0 +1,15 @@
+.blender-scene-settings { min-width: 0; font-size: 12px; color: inherit; }
+.blender-scene-settings summary { cursor: pointer; font-weight: 600; padding: 10px 0; }
+.blender-scene-settings p { margin: 6px 0 10px; line-height: 1.6; overflow-wrap: anywhere; }
+.blender-scene-settings fieldset { min-width: 0; margin: 10px 0; padding: 10px; border: 1px solid var(--border, #58616e); border-radius: 6px; }
+.blender-scene-settings legend { padding: 0 4px; font-weight: 600; }
+.blender-settings-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.blender-settings-vector { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
+.blender-scene-settings label { display: flex; flex-direction: column; min-width: 0; gap: 5px; }
+.blender-scene-settings input:not([type=checkbox]), .blender-scene-settings select { box-sizing: border-box; width: 100%; min-width: 0; min-height: 32px; color: inherit; background: var(--surface, #202630); border: 1px solid var(--border, #58616e); border-radius: 4px; padding: 4px 6px; font: inherit; }
+.blender-scene-settings .blender-settings-check { flex-direction: row; align-items: center; margin: 10px 0; }
+.blender-scene-settings button { min-height: 32px; padding: 5px 10px; color: inherit; background: var(--surface, #202630); border: 1px solid var(--border, #58616e); border-radius: 4px; cursor: pointer; }
+.blender-scene-settings :is(input, select, button):focus-visible { outline: 2px solid #6db6dd; outline-offset: 2px; }
+.blender-scene-settings :disabled { cursor: not-allowed; opacity: .6; }
+.blender-scene-settings [role=alert] { color: #ffb9ac; }
+@media (max-width: 540px) { .blender-settings-vector { grid-template-columns: minmax(0, 1fr); } }

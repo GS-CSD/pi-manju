@@ -26,13 +26,13 @@ describe("local workflow journal", () => {
     const original = run(); await data.store.save([original]);
     expect(await createJsonCanvasWorkflowStore(data.file).load()).toEqual([original]);
     expect(JSON.parse(await readFile(data.file, "utf8")).version).toBe(1);
-    expect(await readdir(data.dir)).toEqual(["workflows.json"]);
+    expect((await readdir(data.dir)).sort()).toEqual([".studio-writes.sqlite","workflows.json"]);
   });
   it("serializes concurrent writes and captures snapshots before caller mutation", async () => {
     const data = await store(); const first = run(); const second = { ...run(), sequence: 2 };
     const a = data.store.save([first]); const b = data.store.save([second]); second.sequence = 99;
     await Promise.all([a, b]); expect((await data.store.load())[0].sequence).toBe(2);
-    expect(await readdir(data.dir)).toEqual(["workflows.json"]);
+    expect((await readdir(data.dir)).sort()).toEqual([".studio-writes.sqlite","workflows.json"]);
   });
   it("does not turn corrupt or unsupported files into an empty journal", async () => {
     const data = await store(); await writeFile(data.file, "broken json"); await expect(data.store.load()).rejects.toThrow();
@@ -81,4 +81,14 @@ it('round-trips large execution plans including reused dependencies',async()=>{
   }
   await journal.save([snapshot]);
   expect(await createJsonCanvasWorkflowStore(file).load()).toEqual([snapshot]);
+});
+
+it('refuses to overwrite a newer journal with a stale peer snapshot',async()=>{
+  const data=await store();
+  await data.store.save([run()]);
+  const peer=createJsonCanvasWorkflowStore(data.file);
+  const [older]=await peer.load();
+  await data.store.save([{...run(),sequence:3,status:'stopped'}]);
+  await expect(peer.save([{...older,sequence:2}])).rejects.toThrow('未覆盖');
+  expect((await data.store.load())[0].sequence).toBe(3);
 });

@@ -1,0 +1,182 @@
+/* Loaded after studioSurface. Scope the editing chrome to the canvas workspace. */
+.video-studio-workspace.canvas-first.filmcraft-editor.is-node-editing {
+  & .studio-toolbar, & .studio-canvas-shell {
+    --mint: #87e6ef;
+    --mint-wash: #25393e;
+    --ink: #f5f2eb;
+    --hairline: #33363c;
+    --raised: #24272d;
+    --surface: #191c21;
+    color: var(--ink);
+  }
+  & .studio-toolbar {
+    background: #202226;
+    border-bottom: 1px solid var(--hairline);
+    gap: 14px;
+  }
+  & .studio-project-title { flex: 0 1 360px; gap: 10px; align-items: center; }
+  & .project-slate { color: var(--mint); }
+  & .studio-project-title strong { display: block; font-size: 14px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  & .studio-project-title span { color: #a8abb2; font-variant-numeric: tabular-nums; }
+  & .studio-toolbar-actions { gap: 8px; align-items: center; }
+  & .studio-toolbar-actions > button, & .studio-toolbar-more > summary, & .studio-project-title > button {
+    gap: 6px; font-size: 12px; background: transparent; border-color: transparent; color: #d9d9d6;
+  }
+  & .studio-toolbar-actions > button[aria-expanded=true] { background: var(--mint-wash); color: var(--mint); }
+  & .studio-toolbar-actions > button[aria-label="导出视频"]:enabled { background: white; color: #101113; }
+  & .studio-toolbar-actions > button[aria-label="导出视频"]:enabled:hover { background: var(--mint); }
+  & .studio-toolbar-actions > .studio-agent-toggle { border-color: #45484e; white-space: nowrap; }
+  & .studio-toolbar-actions > .studio-agent-toggle:hover { color: var(--mint); border-color: currentColor; }
+  & .cut-tools { display: flex; align-items: center; border-inline: 1px solid #393d43; padding-inline: 8px; gap: 2px; }
+  & .cut-tools button {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-width: 32px; height: var(--studio-control-height); padding: 0 10px; font-size: 12px;
+    color: var(--ink); background: transparent; border: 0; border-radius: 6px; white-space: nowrap;
+  }
+  & .cut-tools button:enabled:hover, & .studio-project-title button:hover { background: #30333a; }
+  & .studio-canvas-shell {
+    container-type: size;
+    background: radial-gradient(#ffffff12 .8px, transparent 1px) 0 0 / 24px 24px, #101113;
+  }
+  & .studio-canvas-shell > .react-flow { background: #101113; }
+  & .studio-canvas-shell .canvas-view-bar {
+    display: flex; align-items: center; padding: 12px 14px 4px; border: 0; background: transparent;
+  }
+  & .canvas-workflow-tools, & .studio-canvas-shell .studio-canvas-statusbar, & .studio-canvas-shell .studio-floating-dock {
+    display: flex; align-items: center; gap: 3px; padding: 4px; width: fit-content;
+    background: #202226; border: 1px solid #ffffff16; border-radius: 13px;
+    color: #c6c9cf; box-shadow: 0 4px 16px #05060752;
+  }
+  & .canvas-workflow-tools { min-width: 0; padding-right: 10px; gap: 10px; }
+  & .canvas-workflow-tools .canvas-run {
+    display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; height: 32px;
+    border-radius: 9px; background: white; color: #101113; font-size: 12px; white-space: nowrap;
+  }
+  & .canvas-run:disabled { background: #34373c; color: #b4b8c0; cursor: not-allowed; }
+  & .canvas-run:enabled:hover, & .studio-floating-dock > .studio-dock-add:enabled:hover { background: var(--mint); }
+  & .canvas-view-bar .studio-production-flow { width: auto; }
+  & .canvas-view-bar .studio-production-flow summary { gap: 7px; min-height: 32px; }
+  & .canvas-view-bar .studio-production-flow[open] { padding: 6px; }
+  & .studio-canvas-statusbar .studio-status-divider { display: none; }
+  & .view-rule { height: 15px; width: 1px; background: #41444a; margin: 0 3px; }
+  & .studio-canvas-statusbar button { min-width: 32px; height: 32px; }
+  & .studio-canvas-statusbar select {
+    background: transparent; color: #e7eaef; width: 60px; border: none; font-variant-numeric: tabular-nums;
+  }
+  & .studio-canvas-statusbar option { background: #202226; }
+  & .studio-canvas-shell > .studio-canvas-bottom {
+    display: flex; flex-flow: row wrap; padding: 5px 14px 12px; gap: 8px;
+  }
+  & .studio-canvas-bottom .canvas-zoom { gap: 0; border-radius: 20px; }
+  & .studio-canvas-bottom .canvas-zoom button:hover { background: #35393e; color: var(--mint); }
+  & .studio-canvas-shell .studio-floating-dock {
+    --dock-control-width: 36px; --dock-control-height: 36px;
+    flex-wrap: nowrap; justify-content: flex-start; padding: 5px; box-sizing: border-box;
+  }
+  & .studio-floating-dock > button { color: #c6c8ce; border-radius: 8px; }
+  & .studio-floating-dock > .studio-dock-add { background: white; color: #101113; }
+  & .studio-floating-dock > button[aria-pressed=true] { background: var(--mint-wash); color: var(--mint); }
+  & :is(.studio-canvas-bottom, .canvas-view-bar, .studio-toolbar-actions) :is(button,select,summary):focus-visible {
+    outline: 2px solid var(--mint); outline-offset: -2px;
+  }
+  /* Anchor the rail to the zoom lane, which already clears the active composer. */
+  @container (width > 600px) {
+    & .studio-canvas-shell > .react-flow { margin-left: 68px; width: calc(100% - 68px) !important; }
+    & .canvas-tool-rail {
+      /* cqh measures the content box, excluding the composer's reserved padding. */
+      position: absolute; left: 14px; bottom: 100%; height: max(44px, calc(100cqh - 126px));
+      display: flex; align-items: center;
+    }
+    & .canvas-tool-rail .studio-floating-dock { flex-direction: column; max-height: 100%; overflow-y: auto; scrollbar-width: thin; }
+    & .studio-floating-dock > i { flex: none; height: 1px; width: 22px; margin: 3px 0; border: 0; background: #41444a; }
+    & .canvas-delete-popover { left: 58px; bottom: 50%; transform: translateY(50%); width: 320px; max-height: 100%; overflow: auto; pointer-events: auto; }
+    & .canvas-delete-trigger::after { display: none; }
+  }
+
+  & .studio-canvas-empty {
+    width: min(536px, 94%); text-align: left; align-items: stretch; padding: 14px 6px;
+    gap: 16px; pointer-events: auto;
+  }
+  & .studio-canvas-empty strong { color: var(--ink); font-size: 22px; font-weight: 600; }
+  & .studio-canvas-empty p { display: flex; align-items: center; gap: 12px; color: #acafb6; margin: 10px 0 0; font-size: 12px; }
+  & .studio-canvas-empty p::after { content: ''; flex: 1; height: 1px; background: var(--hairline); }
+  & .first-node, & .brief-templates { display: grid; gap: 8px; grid-template-columns: repeat(4,minmax(0,1fr)); }
+  & .brief-templates { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  & .studio-canvas-empty button {
+    display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 4px;
+    border: 1px solid #383c44; border-radius: 8px; color: var(--ink); background: #202329;
+    font-size: 13px; min-height: 48px; white-space: nowrap; cursor: pointer;
+  }
+  & .first-node button:first-child { background: var(--mint); color: #101216; font-weight: 600; }
+  & .brief-templates button { background: #16191e; border-color: #292d32; text-align: left; }
+  & .brief-templates svg { width: 17px; color: var(--mint); }
+  & .brief-templates small { display: block; margin-top: 5px; font-size: 11px; color: #abaeb6; }
+  & .studio-canvas-empty button:hover:enabled { background: #2c3936; color: var(--mint); border-color: var(--mint); }
+  & .studio-canvas-empty button:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+
+  & .studio-canvas-shell .studio-flow-node {
+    --node-accent: #bcf3d6;
+    --card-surface: #14161a;
+    background: #202329; border: 1px solid #40444b; border-radius: 12px;
+    box-shadow: 0 5px 16px #06070950;
+    &.selected { border: 1px solid var(--mint); box-shadow: 0 0 0 1px var(--mint); }
+    & > header {
+      display: grid; grid-template-columns: 21px minmax(0,1fr) auto 28px;
+      align-items: center; min-height: 42px; height: auto; gap: 8px; padding: 7px 10px 7px 13px;
+    }
+    & > header .studio-node-icon { width: 20px; height: 20px; background: transparent; color: var(--mint); }
+    & > header strong { display: block; font-size: 14px; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    & > header .studio-node-status.status-draft { background: transparent; color: #afb2b9; }
+    & > .mc-stage { border: 0; box-shadow: none; border-radius: 0; background: #121417; }
+    & .mc-empty { display: grid; justify-items: center; gap: 12px; width: 80%; text-align: center; color: #b3b6bb; }
+    & .mc-empty svg { color: var(--mint); }
+    & .mc-empty span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-size: 13px; line-height: 1.7; }
+    & > .studio-node-actions { display: flex; align-items: center; gap: 5px; padding: 8px 10px; border: 0; }
+    & > .studio-node-actions .studio-node-open { color: var(--mint); background: transparent; margin-right: auto; }
+    & > .studio-node-actions :is(button,summary):hover:enabled { background: #30383a; }
+    & > :is(.studio-note-sheet,.studio-script-sheet,.studio-mini-edit,.studio-storyboard-sheet.board-card) {
+      background: var(--card-surface); border: 0; border-radius: 0; margin: 0;
+    }
+    & :is(.studio-note-sheet p,.studio-script-sheet pre) {
+      white-space: pre-wrap; overflow-wrap: anywhere; max-height: 120px; overflow: auto;
+      line-height: 1.7; font-size: 14px; color: #e4e1db;
+    }
+    & .board-card table { min-width: 740px; }
+    & .board-card col:nth-child(6) { width: 24%; }
+    & .board-card col:nth-child(4) { width: 12%; }
+    & .board-card table :is(th,td) { border-color: #30333a; border-left: none; }
+    & .board-card table th { background: #23262c; color: #d1d2cf; }
+    & .board-card tbody tr:hover { background: #212927; }
+    & .board-card td small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    & .board-card .board-visual img { width: 100%; max-height: 96px; object-fit: contain; }
+    & .board-card .board-scroll:not(:has(tbody tr)) table { display: none; }
+    & .board-card .board-scroll:not(:has(tbody tr)) p { padding: 45px 14px; color: #bdc0c6; }
+  }
+  @media (max-width: 820px) {
+    & .studio-toolbar { gap: 4px; padding: 0 6px; }
+    & .studio-project-title { min-width: 0; gap: 4px; }
+    & .studio-toolbar-actions { gap: 3px; }
+    & .studio-toolbar-actions > button, & .cut-tools button { width: 32px; padding: 0; }
+    & .studio-toolbar-actions > button span, & .cut-tools span, & .project-slate, & .studio-autosave-status { display: none; }
+    & .cut-tools { padding-inline: 3px; }
+  }
+  @container (max-width: 600px) {
+    & .studio-canvas-shell .studio-floating-dock { --dock-control-width: 32px; --dock-control-height: 32px; gap: 2px; padding: 3px; overflow-x: auto; }
+    & .studio-canvas-shell .canvas-view-bar { padding: 6px 7px 2px; gap: 4px; }
+    & .canvas-view-bar :is(.studio-canvas-statusbar button span,.canvas-link-count), & .studio-floating-dock > i { display: none; }
+    & .canvas-workflow-tools { gap: 6px; }
+    & .studio-canvas-shell > .studio-canvas-bottom { padding: 4px 7px 6px; gap: 5px; flex-wrap: nowrap; }
+    & .canvas-tool-rail { min-width: 0; max-width: 100%; margin-left: auto; }
+    & .studio-canvas-bottom .canvas-zoom { flex: none; padding: 3px; }
+    & .studio-canvas-bottom .canvas-zoom button { min-width: 28px; }
+    & .studio-canvas-bottom .studio-layout-notice { position: absolute; bottom: 100%; left: 7px; right: 7px; }
+    & .canvas-delete-popover { pointer-events: auto; max-height: 45cqh; overflow: auto; }
+    & .view-rule, & .brief-templates small { display: none; }
+    & .studio-canvas-empty button { gap: 5px; font-size: 12px; }
+  }
+  @container (max-width: 410px) {
+    & .first-node { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    & .brief-templates svg, & .studio-floating-dock > i { display: none; }
+    & .studio-canvas-shell .studio-floating-dock { --dock-control-width: 29px; }
+  }
+}

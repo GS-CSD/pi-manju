@@ -1,5 +1,7 @@
 /* Cindy ProvidersSection 59ac4ce6. Scope utility styles to the ported components. */
 .studio-provider-dialog.studio-provider-simple.cy-settings {
+  --surface:#181b20; --raised:#24282e; --ink:#f5f2eb; --secondary:#adb2b9;
+  --mint:#bcf3d6; --mint-wash:#bcf3d617; --hairline:#ffffff1a;
   --settings-theme-card-bg:var(--surface); --settings-theme-card-border:var(--hairline);
   --settings-integration-avatar-bg:var(--raised); --settings-integration-avatar-border:var(--hairline);
   --settings-integration-avatar-icon:var(--ink); --settings-section-title:var(--ink);
@@ -7,7 +9,7 @@
   --provider-border:var(--hairline); --provider-bg:var(--surface);
   --provider-accent:var(--mint); --provider-surface:var(--raised); --provider-text:var(--ink); --provider-muted:var(--secondary);
   display:grid; color:var(--provider-text); font:13px/1.45 system-ui,sans-serif;
-  width:min(1380px,100vw - 32px); height:min(890px,100dvh - 32px); min-height:0; max-height:none; max-width:none;
+  width:min(1080px,100vw - 32px); height:min(696px,100dvh - 32px); min-height:0; max-height:none; max-width:none;
   padding:0; margin:auto; grid-template-rows:minmax(0,1fr); position:fixed; inset:0; border:0;
   border-radius:var(--studio-panel-radius); background:var(--provider-bg); color-scheme:dark; box-sizing:border-box; overflow:hidden;
 }
@@ -19,13 +21,13 @@
 .cy-settings .cy-settings-title { justify-content:space-between; align-items:flex-start; padding:0; }
 .cy-settings-title strong { font-size:21px; font-weight:600; letter-spacing:-.4px; }
 .cy-settings .cy-settings-title p { color:#aaacb3; margin:5px 0 0; font-size:13px; }
-.cy-settings .cy-panes { min-height:0; display:grid; grid-template-columns:224px minmax(0,1fr); overflow:hidden; border:1px solid var(--provider-border); border-radius:12px; background:var(--settings-theme-card-bg); }
+.cy-settings .cy-panes { min-height:0; display:grid; grid-template-columns:264px minmax(0,1fr); overflow:hidden; border:1px solid var(--provider-border); border-radius:12px; background:var(--settings-theme-card-bg); }
 .cy-rail,.cy-detail,.cy-rail-scroll,.cy-rail-scroll section,.cy-rail-footer,.cy-directory,.cy-modal-inner,.cy-settings .cy-connection-form { display:flex; flex-direction:column; min-width:0; min-height:0; }
 .cy-rail { border-right:1px solid var(--provider-border); }
 .cy-settings .cy-rail button,.cy-settings .cy-choices button,.cy-settings .cy-icon,.cy-settings .cy-return {
   background:transparent; border:0; color:var(--settings-section-title); text-align:left; min-height:0;
 }
-.cy-rail .cy-routing-bar { padding:0 8px; flex:none; height:73px; border-bottom:1px solid var(--provider-border); }
+.cy-rail .cy-routing-bar { padding:0 18px; font-size:16px; flex:none; height:58px; border-bottom:1px solid var(--provider-border); }
 .cy-rail-scroll,.cy-pane-scroll,.cy-form-body,.cy-choices { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; }
 .cy-rail-scroll,.cy-rail-footer { padding:8px; gap:2px; }
 .cy-rail-footer { flex:none; gap:7px; border-top:1px solid var(--provider-border); }
@@ -177,7 +179,35 @@
 .cy-preview p[role=alert] { color:#ffb8ae; }
 
 .cy-settings::backdrop { background:rgb(3 8 12 / 72%); }
-.cy-settings .cy-rail { background:color-mix(in srgb,var(--surface),black 14%); }
+.cy-settings .cy-rail { background:#101216; }
+.cy-settings .cy-rail button[aria-current=true] { --settings-section-title:var(--mint); --settings-integration-avatar-icon:var(--mint); }
+.cy-settings .cy-rail button[aria-current=true] small { color:var(--mint); }
+.cy-settings .cy-rail section[aria-label="官方渠道接入"] { margin-top:8px; border-top:1px solid var(--hairline); }
+.cy-settings .cy-rail section[aria-label="官方渠道接入"] button[aria-current] { gap:7px; padding-block:5px; }
+.cy-settings .cy-rail section[aria-label="官方渠道接入"] button[aria-current] > span:last-child { display:none; }
+.cy-settings .cy-rail .cy-group { font-size:12px; font-weight:600; }
+.cy-settings .cy-rail .cy-group:hover, .cy-settings .cy-rail button[aria-current]:hover > svg { color:var(--mint); }
+.cy-settings .cy-rail .cy-rail-footer { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; padding:10px; }
+.cy-settings .cy-rail .cy-rail-footer button.cy-button { padding:0 4px; font-size:12px; gap:4px; }
+.cy-settings .cy-rail .cy-rail-footer button:first-child { grid-column:1/-1; }
+.cy-settings .cy-routes h3 { font-size:14px; margin:22px 0 4px; font-weight:600; }
+.cy-settings .cy-connect { margin-top:20px; padding:18px; background:#101216; border:1px solid var(--hairline); border-radius:8px; }
+.cy-settings .cy-connect h3 { margin:0; font-size:16px; }
+.cy-settings .cy-connect p { margin:6px 0 16px; line-height:1.6; }
+.cy-settings .cy-connect > div { display:flex; gap:8px; flex-wrap:wrap; }
+.cy-settings .cy-connect .cy-button { max-width:100%; white-space:normal; overflow-wrap:anywhere; min-height:36px; }
+.cy-settings .cy-detail [data-testid=provider-detail-actions] .cy-button:not(.primary) { color:var(--mint); border:1px solid #bcf3d645; background:var(--mint-wash); }
+@media (min-width:681px) and (max-width:820px) {
+ .cy-settings .cy-rail .cy-rail-footer button:not(:first-child) svg { display:none; }
+ .cy-settings .cy-rail .cy-rail-footer button.cy-button { font-size:11px; }
+}
+@media (max-width:680px) {
+ .cy-settings .cy-return { flex:none; min-height:44px; margin-right:44px; font-size:13px; font-weight:600; }
+ .cy-settings .cy-return:hover { background:var(--mint-wash); }
+ .cy-settings .cy-routes { padding:0 12px 12px; }
+ .cy-settings .cy-connect { padding:14px; margin-top:12px; }
+ .cy-settings .cy-connect .cy-button { width:100%; }
+}
 .cy-settings .cy-rail .cy-rail-footer button.cy-button:first-child { background:var(--mint); color:var(--surface); font-weight:600; }
 .cy-settings .cy-rail .cy-rail-footer button.cy-button:first-child:hover { background:color-mix(in srgb,var(--mint),white 20%); }
 .cy-settings .cy-close { position:absolute; top:20px; right:9px; z-index:3; }

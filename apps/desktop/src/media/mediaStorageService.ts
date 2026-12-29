@@ -83,6 +83,7 @@ export function createMediaStorageService(deps: {
       const uri = match ? pathToFileURL(path.join(outputs, match[1], match[2], match[3])).href : asset.uri;
       if (!uri.startsWith('file:')) throw new MediaStorageError('首帧尚未上传，请在视频节点重新上传图片后生成。');
       const { bytes, mime } = await readProjectImage(uri, outputs, prepared.projectId);
+      if(typeof asset.verifiedSourceChecksum==='string'&&createHash('sha256').update(bytes).digest('hex')!==asset.verifiedSourceChecksum)throw new MediaStorageError('已确认参考图内容已变化，请重新选择后生成。');
       const inline=allowModelImageInline===true && (!gateway.origin || asset.providerGenerated);
       const encoded=inline ? await encodeImage(bytes) : undefined;
       const checksum=encoded?.checksum ?? createHash('sha256').update(bytes).digest('hex');

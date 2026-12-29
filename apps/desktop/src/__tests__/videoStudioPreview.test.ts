@@ -3,12 +3,189 @@ import { describe, expect, it, vi } from "vitest";
 import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { handleStudioPreviewRequest, studioPreviewRequestAllowed } from "../videoStudioPreview";
-import type { VideoStudioBridge } from "../videoStudioBridge";
+import { VIDEO_STUDIO_CHANNELS, type VideoStudioBridge } from "../videoStudioBridge";
+import * as canvas from "../canvas/workflow/canvasWorkflowService";
+import { createVideoStudioExecutionService, createMemoryVideoStudioJobStore } from "../videoStudioExecutionService";
+import { createStudioPreviewBridge } from "../renderer/videoStudio/previewBridge";
 import { getPiWorkspaceStatus } from "../agent/tools/workspaceTools";
 
 const host = "127.0.0.1:62840";
 const headers = { host, origin: `http://${host}`, "content-type": "application/json", "x-jarvis-studio": "1", "sec-fetch-site": "same-origin" };
 describe("local Studio preview boundary", () => {
+  it('only checks scoped video tasks, accepts no provider parameters and redacts failures',async()=>{
+    const checkOriginalVideo=vi.fn().mockResolvedValue('pending');
+    const call=(input:unknown)=>invoke(JSON.stringify({method:'checkOriginalVideo',input}),{checkOriginalVideo});
+    const query={projectId:'p',nodeId:'v',jobId:'job'};
+    for(const bad of [null,{},'job',{...query,jobId:'../job'},{...query,remoteTaskId:'other'},{...query,projectId:''}]){
+      const {response,getBridge}=await call(bad);
+      expect(response.writeHead.mock.calls[0][0]).toBe(400);
+      expect(getBridge).not.toHaveBeenCalled();
+    }
+    expect(JSON.parse((await call(query)).response.end.mock.calls[0][0])).toEqual({result:'pending'});
+    checkOriginalVideo.mockResolvedValueOnce('private').mockRejectedValueOnce(Error('private'));
+    for(let i=0;i<2;i++)expect((await call(query)).response.end.mock.calls[0][0]).not.toContain('private');
+  });
+  it("only probes saved identifiers and strips private diagnostics", async () => {
+    const probeProvider=vi.fn().mockResolvedValue({state:'ok',count:2,elapsedMs:18,debug:'private'});
+    const call=(input:unknown)=>invoke(JSON.stringify({method:'probeProvider',input}),{probeProvider});
+    for (const input of [null,{},'https://example.invalid','constructor','..','a'.repeat(129)]) {
+      const {response,getBridge}=await call(input);
+      expect(response.writeHead.mock.calls[0][0]).toBe(400);
+      expect(getBridge).not.toHaveBeenCalled();
+    }
+    const {response}=await call('local_demo');
+    expect(JSON.parse(response.end.mock.calls[0][0])).toEqual({result:{state:'ok',count:2,elapsedMs:18}});
+    probeProvider.mockRejectedValueOnce(Error('private')).mockResolvedValueOnce({state:'private',elapsedMs:4});
+    for (let i=0;i<2;i++) {
+      const {response}=await call('local_demo');
+      expect(response.writeHead.mock.calls[0][0]).toBe(400);
+      expect(response.end.mock.calls[0][0]).not.toContain('private');
+    }
+  });
+  const identity = { runId: "run", projectId: "project", baseRevision: "rev", sequence: 2 };
+  const pause = { ...identity, type: "pause" } as const;
+  const policy = { ...identity, type: "policy", connectionId: "provider", adaptive: false, perMinute: 0 };
+  const priority = { ...identity, type: "priority", nodeId: "node", priority: 5 };
+  const query = { projectId: "project", minutes: 5, connectionId: "conn-1" };
+  const performanceBody = (input: unknown) => JSON.stringify({ method: "getWorkflowPerformance", input });
+  const receipt = {
+    projectId: "project", now: 100, startedAt: 1, truncated: false, success: 1, failed: 0, cancelled: 0,
+    attempts: 1, retries: 0, rateLimited: 0, perMinute: 1, queueMs: { n: 1, p50: 3, raw: "private" }, executionMs: { n: 0 },
+    shared: [{ connectionId: "conn-1", querying: 1, queryLimit: 2, waiting: 1, perMinute: 10, owner: "private" }],
+    connections: ["conn-1"], issues: [{ nodeId: "n", reason: "/private/token", at: 10, connectionId: "conn-1", job: "private" }],
+    live: { paused: false, now: 100, nodes: [{ nodeId: "n", phase: "done", priority: 0, critical: false, prompt: "private" }],
+      slots: { submitting: 0, remote: 0, polling: 0, maxSubmitting: 1, maxRemote: 2, maxPolling: 3, raw: "private" },
+      connections: [{ connectionId: "conn-1", perMinute: 1, adaptive: false, limit: 1, busy: 0, state: "closed", key: "private" }] },
+    project: "private",
+  };
+
+  it("rejects unscoped workflow performance requests before dispatch and only returns public fields", async () => {
+    const getWorkflowPerformance = vi.fn().mockResolvedValue(receipt);
+    for (const input of [null, { minutes: 5 }, ...[{ projectId: "*" }, { projectId: ["p"] }, { minutes: 2 }, { minutes: "5" },
+      { workspaceId: "other" }, { projectIds: [] }, { connectionId: "../x" }, { connectionId: "constructor" }, { connectionId: null }]
+      .map(fields => ({ ...query, ...fields }))]) {
+      const { response, getBridge } = await invoke(performanceBody(input), { getWorkflowPerformance });
+      expect(response.writeHead.mock.calls[0][0]).toBe(400);
+      expect(getBridge).not.toHaveBeenCalled();
+    }
+    const denied = await invoke(performanceBody(query), { getWorkflowPerformance }, { ...headers, origin: "https://other.example" });
+    expect(denied.response.writeHead.mock.calls[0][0]).toBe(403);
+    expect(getWorkflowPerformance).not.toHaveBeenCalled();
+    for (const minutes of [1, 5, 15, 60]) {
+      const { response } = await invoke(performanceBody({ ...query, minutes }), { getWorkflowPerformance });
+      expect(response.writeHead.mock.calls[0][0]).toBe(200);
+      expect(getWorkflowPerformance).toHaveBeenLastCalledWith({ ...query, minutes });
+      expect(response.end.mock.calls[0][0]).not.toContain("private");
+    }
+    for (const bad of [{ querying: -1 }, { waiting: 1.5 }, { queryLimit: 0 }, { connectionId: 'sk-private' }]) {
+      getWorkflowPerformance.mockResolvedValueOnce({ ...receipt, shared: [{ ...receipt.shared[0], ...bad }] });
+      const { response } = await invoke(performanceBody(query), { getWorkflowPerformance });
+      expect(response.writeHead.mock.calls[0][0]).toBe(400);
+      expect(response.end.mock.calls[0][0]).not.toContain("private");
+    }
+    getWorkflowPerformance.mockResolvedValueOnce({ ...receipt, projectId: "other" }).mockRejectedValueOnce(Error("private"));
+    for (let i = 0; i < 2; i++) {
+      const { response } = await invoke(performanceBody(query), { getWorkflowPerformance });
+      expect(response.writeHead.mock.calls[0][0]).toBe(400);
+      expect(response.end.mock.calls[0][0]).not.toContain("private");
+    }
+  });
+
+  it("requires explicit workspace access before reading workflow performance", async () => {
+    const getWorkflowPerformance = vi.fn().mockResolvedValue(receipt);
+    const factory = vi.spyOn(canvas, "createCanvasWorkflowService").mockReturnValue({ getWorkflowPerformance } as unknown as canvas.CanvasWorkflowService);
+    try {
+      const deps = { jobs: createMemoryVideoStudioJobStore(), fetchImpl: vi.fn(), outputDirectory: ".", providerStore: {} as never, secrets: {} as never };
+      await expect(createVideoStudioExecutionService(deps).getWorkflowPerformance(query)).rejects.toThrow();
+      const execution = createVideoStudioExecutionService({ ...deps, canReadWorkflowPerformance: async id => id === "project" });
+      await expect(execution.getWorkflowPerformance({ ...query, projectId: "other" })).rejects.toThrow();
+      await expect(execution.getWorkflowPerformance({ ...query, minutes: 3 })).rejects.toThrow();
+      expect(getWorkflowPerformance).not.toHaveBeenCalled();
+      const result = await execution.getWorkflowPerformance(query);
+      expect(getWorkflowPerformance).toHaveBeenCalledWith(query);
+      expect(result.queueMs).toEqual({ n: 1, p50: 3 });
+      expect(JSON.stringify(result)).not.toContain("private");
+    } finally { factory.mockRestore(); }
+  });
+
+  it("sends only scoped performance queries via the browser bridge", async () => {
+    expect(VIDEO_STUDIO_CHANNELS.getWorkflowPerformance).toBe("jarvis:videoStudio:getWorkflowPerformance");
+    const request = vi.fn().mockResolvedValue(Response.json({ result: receipt }));
+    vi.stubGlobal("window", { location: { protocol: "http:", hostname: "127.0.0.1" } });
+    vi.stubGlobal("document", { querySelector: () => null });
+    vi.stubGlobal("fetch", request);
+    try {
+      const bridge = createStudioPreviewBridge()!;
+      await expect(bridge.getWorkflowPerformance!({ ...query, minutes: 3 })).rejects.toThrow();
+      expect(request).not.toHaveBeenCalled();
+      await bridge.getWorkflowPerformance!(query);
+      expect(JSON.parse(request.mock.calls[0][1].body)).toEqual(JSON.parse(performanceBody(query)));
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  const queueBody = (input: unknown) => JSON.stringify({ method: "controlWorkflow", input });
+
+  it("only forwards valid queue commands from the same origin and hides private failures", async () => {
+    const controlWorkflow = vi.fn().mockResolvedValue({ id: "run" });
+    for (const input of [pause, { ...pause, type: "resume" }, { ...pause, type: "reconcile" }, priority,
+      { ...priority, priority: -5 }, policy, { ...policy, perMinute: 1 }, { ...policy, perMinute: 600, adaptive: true }]) {
+      const { response } = await invoke(queueBody(input), { controlWorkflow });
+      expect(response.writeHead.mock.calls[0][0]).toBe(200);
+      expect(controlWorkflow).toHaveBeenLastCalledWith(input);
+    }
+    controlWorkflow.mockClear();
+    for (const input of [null, { ...pause, type: "constructor" }, { ...pause, sequence: -1 }, { ...pause, projectId: "" },
+      { ...pause, apiKey: "private-token" }, { ...policy, adaptive: 1 }, { ...policy, connectionId: " " },
+      ...[-1, 0.5, 601, "1"].map(perMinute => ({ ...policy, perMinute })),
+      ...[-6, 2.5, 6, "0"].map(value => ({ ...priority, priority: value }))]) {
+      const { response, getBridge } = await invoke(queueBody(input), { controlWorkflow });
+      expect(response.writeHead.mock.calls[0][0]).toBe(400);
+      expect(response.end.mock.calls[0][0]).not.toContain("private-token");
+      expect(getBridge).not.toHaveBeenCalled();
+    }
+    const denied = await invoke(queueBody(pause), { controlWorkflow }, { ...headers, origin: "https://other.example" });
+    expect(denied.response.writeHead.mock.calls[0][0]).toBe(403);
+    const unknown = await invoke(JSON.stringify({ method: "constructor", input: pause }), { controlWorkflow });
+    expect(unknown.getBridge).not.toHaveBeenCalled();
+    expect(controlWorkflow).not.toHaveBeenCalled();
+    controlWorkflow.mockRejectedValue(Error("/private/token"));
+    const failed = await invoke(queueBody(pause), { controlWorkflow });
+    expect(failed.response.writeHead.mock.calls[0][0]).toBe(400);
+    expect(failed.response.end.mock.calls[0][0]).not.toContain("/private/token");
+    expect(controlWorkflow).toHaveBeenCalledOnce();
+  });
+
+  it("checks run ownership and snapshot version before forwarding to the scheduler", async () => {
+    const run = { ...identity, id: identity.runId, project: { id: identity.projectId } };
+    const controlWorkflow = vi.fn().mockResolvedValue(run);
+    const getWorkflow = vi.fn().mockResolvedValue(run);
+    const factory = vi.spyOn(canvas, "createCanvasWorkflowService").mockReturnValue({ getWorkflow, controlWorkflow } as unknown as canvas.CanvasWorkflowService);
+    try {
+      const execution = createVideoStudioExecutionService({ jobs: createMemoryVideoStudioJobStore(), fetchImpl: vi.fn(),
+        outputDirectory: ".", providerStore: {} as never, secrets: {} as never });
+      await expect(execution.controlWorkflow({ ...pause, sequence: -1 })).rejects.toThrow();
+      expect(getWorkflow).not.toHaveBeenCalled();
+      for (const changes of [{ projectId: "other" }, { baseRevision: "old" }, { sequence: 1 }, { runId: "other" }]) {
+        await expect(execution.controlWorkflow({ ...pause, ...changes })).rejects.toThrow();
+      }
+      expect(controlWorkflow).not.toHaveBeenCalled();
+      await expect(execution.controlWorkflow(pause)).resolves.toEqual(run);
+      expect(controlWorkflow).toHaveBeenCalledWith(pause);
+    } finally { factory.mockRestore(); }
+  });
+
+  it("uses a fixed channel and only sends the command through the browser bridge", async () => {
+    expect(VIDEO_STUDIO_CHANNELS.controlWorkflow).toBe("jarvis:videoStudio:controlWorkflow");
+    const request = vi.fn().mockResolvedValue(Response.json({ result: { id: "run" } }));
+    vi.stubGlobal("window", { location: { protocol: "http:", hostname: "127.0.0.1" } });
+    vi.stubGlobal("document", { querySelector: () => null });
+    vi.stubGlobal("fetch", request);
+    try {
+      await expect(createStudioPreviewBridge()!.controlWorkflow!(pause)).resolves.toEqual({ id: "run" });
+      expect(request).toHaveBeenCalledWith("/api/jarvis/video-studio", expect.objectContaining({ method: "POST", body: queueBody(pause) }));
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it('rejects the retired cloud settings operation even for local callers',async()=>{
     const result=await invoke(JSON.stringify({method:'saveMediaStorage',input:{}}),{});
     expect(result.response.writeHead.mock.calls[0][0]).toBe(400);

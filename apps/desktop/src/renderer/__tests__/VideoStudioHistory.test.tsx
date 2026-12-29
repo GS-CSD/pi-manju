@@ -48,6 +48,19 @@ describe("legacy project recovery through the current workspace", () => {
     fireEvent.click(screen.getByRole('button',{name:'返回启动器'}));expect(exit).toHaveBeenCalledOnce();
     expect(readProjectHistory(localStorage).find(p=>p.id===old.id)).toEqual(old);expect(ask).not.toHaveBeenCalled();expect(service.submitNode).not.toHaveBeenCalled();
   });
+  it("does not attach a different job on the same video node after reopening",async()=>{
+    const old=project('old','History');
+    old.graph.nodes.push({id:'node',capabilityId:'video.generate',capabilityVersion:'1',title:'Video',inputs:{},params:{prompt:'Video'},
+      position:{x:0,y:0},approval:'approved',status:'failed',jobId:'original',outputAssetIds:[]});
+    localStorage.setItem(PROJECT_STORAGE_KEY,JSON.stringify(old));
+    const service=bridge();
+    service.getJob.mockResolvedValue({id:'foreign',projectId:'old',nodeId:'node',status:'running',outputs:[]});
+    await act(async()=>{render(<VideoStudio askAi={vi.fn()} providerBridge={service as unknown as VideoStudioBridge}/>);});
+    expect(service.getJob).toHaveBeenCalledWith('original');
+    expect(JSON.parse(localStorage.getItem(PROJECT_STORAGE_KEY)!).graph.nodes[0].jobId).toBe('original');
+    expect(service.submitNode).not.toHaveBeenCalled();
+    expect(service.pollJob).not.toHaveBeenCalled();
+  });
   it("only queries a recovered retry task until the user explicitly resumes the original job", async () => {
     vi.useFakeTimers();const old=project('old','History');
     old.graph.nodes.push({id:'node',capabilityId:'image.generate',capabilityVersion:'1',title:'Retry task',inputs:{},params:{prompt:'Image'},position:{x:0,y:0},providerBinding:{connectionId:'relay',modelId:'image-model',operationId:'image.generate'},approval:'approved',status:'retrying',jobId:'original-job',outputAssetIds:[]});

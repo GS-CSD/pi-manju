@@ -68,6 +68,10 @@ export const studioNodeSchema = z
     description: z.string().trim().min(1).max(500).optional(),
     position: z.object({ x: z.number().finite(), y: z.number().finite() }).strict(),
     groupId: idSchema.optional(),
+    canvasWidth: z.number().int().min(280).max(640).optional(),
+    visualLocks:z.array(z.object({
+      cardId:idSchema,text:z.string().min(1).max(2000),references:z.array(idSchema).max(6),positions:z.array(z.number().int().min(0).max(5)).max(6).optional()
+    }).strict()).max(12).optional(),
     inputs: z.record(z.array(inputBindingSchema)),
     params: jsonObjectSchema,
     providerBinding: providerBindingSchema.optional(),
@@ -164,6 +168,15 @@ export const timelineTrackSchema = z.object({
   locked: z.boolean().optional()
 }).strict();
 
+// Declarative draft factories only. Never deserialize an executor, operation or provider.
+export const localRecipeSchema = z.object({
+  id:z.string().regex(/^local\.[a-z][a-z0-9_-]{1,31}$/),
+  title:z.string().trim().min(1).max(40),
+  mode:z.enum(['image','video','sequence']),
+  instruction:z.string().trim().min(1).max(400),
+  proposedAt:z.string().datetime(), approvedAt:z.string().datetime().optional()
+}).strict();
+
 export const videoProjectSchema = z
   .object({
     production: productionPlanSchema.optional(),
@@ -180,6 +193,14 @@ export const videoProjectSchema = z
         nodes: z.array(studioNodeSchema),
         edges: z.array(studioEdgeSchema),
         autoEditingHubDismissed: z.boolean().optional(),
+        recipes:z.array(localRecipeSchema).max(24).refine(items=>new Set(items.map(r=>r.id)).size===items.length).optional(),
+        styleCards:z.array(visualConsistencyCardSchema).max(50).optional(),
+        mediaTemplates: z.array(z.object({
+          id:idSchema, title:z.string().trim().min(1).max(40),
+          capabilityId:z.enum(['image.generate','video.generate']),
+          params:z.record(z.string().regex(/^(size|resolution|aspect_ratio|ratio|duration|fps)$/),
+            z.union([z.string().regex(/^[a-z\d_:.×-]{1,32}$/i),z.number().finite().min(-1).max(600)]))
+        }).strict()).max(12).optional(),
         viewport: z
           .object({ x: z.number().finite(), y: z.number().finite(), zoom: positiveSchema })
           .strict()

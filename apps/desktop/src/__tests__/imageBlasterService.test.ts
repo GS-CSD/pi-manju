@@ -1,5 +1,6 @@
+import { removeTestDatabase } from "./removeTestDatabase";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, rm, mkdir, symlink } from "node:fs/promises";
+import { mkdtemp, mkdir, symlink } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { createEmptyVideoProject } from "@jarvis/runtime/videoStudio/browser";
@@ -11,7 +12,7 @@ import type { ImageBlasterRemoteTask } from "../imageBlasterProvider";
 let directory: string;
 let db: ReturnType<typeof createProjectDatabase>;
 beforeEach(async () => { directory = await mkdtemp(path.join(os.tmpdir(), "jarvis-blast-")); db = createProjectDatabase(path.join(directory, "projects.sqlite")); });
-afterEach(async () => { await db.close(); await rm(directory, { recursive: true, force: true }); });
+afterEach(async () => { await db.close(); await removeTestDatabase(directory); });
 function png() { const bytes = Buffer.alloc(33); Buffer.from("89504e470d0a1a0a", "hex").copy(bytes); bytes.write("IHDR", 12); bytes.writeUInt32BE(1, 16); bytes.writeUInt32BE(1, 20); return bytes; }
 
 describe("Image Blaster service boundary", () => {

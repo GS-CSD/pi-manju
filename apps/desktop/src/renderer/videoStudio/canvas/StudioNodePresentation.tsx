@@ -111,8 +111,8 @@ export function StudioNodeContent({ sceneVideo,node, shotFrames, linkedText, pre
   }
   if (kind === "blender") return <div className="studio-media-sheet is-blender" aria-label="建模参考卡片"><div className="studio-media-stage">{preview ? <MediaPreview asset={preview} /> : <div className="studio-media-empty"><Layers3 size={30} /><strong>{node.capabilityId === "blender.video" ? "GLB → MP4 环绕视频" : "GLB → PNG 首帧"}</strong><small>导入已有模型，配置镜头后批准渲染</small></div>}</div><div className="studio-node-chips"><span>{Number(node.params.width??1024)} × {Number(node.params.height??1024)}</span><span>{node.capabilityId === "blender.video"?`${Number(node.params.durationSeconds??4)} 秒`:'PNG 首帧'}</span></div></div>;
   if (kind === "text") return <div className="studio-note-sheet" aria-label="文本便签卡片">
-    <div className="studio-sheet-eyebrow">Aa <span>{generatedText !== undefined ? resultLabel : '创意文本'}</span></div>
-    {selected && onPromptChange && generatedText === undefined ? <textarea key={content} className="nodrag nowheel" aria-label="画布文本内容" defaultValue={content} placeholder={presentation.placeholder} onBlur={event => { if (event.target.value !== content) onPromptChange(event.target.value); }} /> : <p>{content || presentation.placeholder}</p>}
+    {generatedText !== undefined && <div className="studio-sheet-eyebrow">{resultLabel}</div>}
+    {selected && onPromptChange && generatedText === undefined ? <textarea key={content} className="nodrag nowheel" aria-label="画布文本内容" defaultValue={content} placeholder={presentation.placeholder} onBlur={event => { if (event.target.value !== content) onPromptChange(event.target.value); }} /> : <p className="nowheel nodrag nopan" tabIndex={0}>{content || presentation.placeholder}</p>}
     <small>{content.length} 字符 · {generatedText !== undefined ? '点击节点查看完整结果' : '本地保存'}</small>
   </div>;
   if (kind === "script") return <div className="studio-script-sheet" aria-label="剧本卡片"><div className="studio-sheet-eyebrow">剧本 <span>{generatedText !== undefined ? resultLabel : '正文'}</span></div><pre>{content || "场景 / 时间\n\n在这里编写画面、动作与对白。"}</pre><small>{content ? `${content.split("\n").length} 行正文` : "尚未编写剧本"}</small></div>;
@@ -153,15 +153,25 @@ export function StudioNodeContent({ sceneVideo,node, shotFrames, linkedText, pre
   </div>;
   if(node.capabilityId==='video.generate'||kind==='image'){
     const asset=preview??firstFrame;
+    const pending = ['queued', 'running', 'retrying'].includes(node.status);
+    const failed = node.status === 'failed';
     const contents=<>
-      {asset?<MediaPreview asset={asset}/>:<Icon size={27} strokeWidth={1.8} aria-hidden="true"/>}
+      {asset ? <MediaPreview asset={asset}/> : <div className="mc-empty">
+        <Icon size={32} strokeWidth={1.6} aria-hidden="true"/>
+        {!pending && !failed && <strong>{kind === 'video' ? '添加视频描述' : '添加画面描述'}</strong>}
+        <span>{content || (kind === 'video' ? '描述镜头运动或接入首帧' : '描述画面或接入参考图')}</span>
+      </div>}
+      {failed && <span className="mc-state is-error" role="status">生成失败，打开设置核对后重试</span>}
+      {pending && kind === 'image' && <span className="mc-state" role="status">
+        {node.status === 'queued' ? '排队中' : node.status === 'retrying' ? '正在重试' : '正在生成图片'}
+      </span>}
       {kind==='video'&&preview&&firstFrame?.provenance.source==='derived'&&node.params.tailFrameId===firstFrame.id&&
         <span className="mc-input-tail" title="点击节点可核对原片末帧">
           <img loading="lazy" src={previewImageUri(firstFrame.uri)} alt="本次生成的接续输入"/>
           {firstFrame.provenance.params?.selection==='decoded_last_frame'?'上镜末帧':'历史输入'}
         </span>}
-      {kind==='video'&&!preview&&firstFrame&&<small>{node.params.image_mode==='reference_image'?'图片参考':'首帧参考'} · 尚未生成视频</small>}
-      {kind==='image'&&!preview&&firstFrame&&<small>参考图 · 尚未生成图片</small>}
+      {kind==='video'&&!preview&&firstFrame&&!failed&&!pending&&<small>{node.params.image_mode==='reference_image'?'图片参考':'首帧参考'} · 尚未生成视频</small>}
+      {kind==='image'&&!preview&&firstFrame&&!failed&&!pending&&<small>参考图 · 尚未生成图片</small>}
       {!!preview&&node.status==='stale'&&<small>上次结果 · 待更新</small>}
     </>;
     return <div className="mc-stage" aria-label={kind==='video'?'视频生成卡片':'图片生成卡片'}>

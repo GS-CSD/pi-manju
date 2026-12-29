@@ -1,5 +1,6 @@
+import { removeTestDatabase } from "./removeTestDatabase";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createEmptyVideoProject } from "@jarvis/runtime/videoStudio/browser";
@@ -9,7 +10,7 @@ import type { VideoStudioJob } from "@jarvis/runtime/videoStudio/jobs";
 let directory: string;
 let stores: ReturnType<typeof createProjectDatabase>[];
 beforeEach(async () => { directory = await mkdtemp(path.join(os.tmpdir(), "project-delete-")); stores = []; });
-afterEach(async () => { for (const store of stores) await store.close(); await rm(directory, { recursive: true, force: true }); });
+afterEach(async () => { for (const store of stores) await store.close(); await removeTestDatabase(directory); });
 function open() { const db = createProjectDatabase(path.join(directory, "projects.sqlite")); stores.push(db); return db; }
 const project = (id = "p", title = "Private title") => createEmptyVideoProject({ id, title, prompt: "Private prompt", createdAt: "2026-09-15T00:00:00Z", initialRevisionId: "r" });
 const confirmation = { id: "p", expectedVersion: 1, confirmationTitle: "Private title" };

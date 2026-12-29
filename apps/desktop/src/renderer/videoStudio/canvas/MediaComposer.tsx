@@ -1,3 +1,4 @@
+import {useCanvasImageAnchors} from './CanvasImageAnchors';
 import {ReferenceOrder} from './ReferenceOrder';
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {ChevronDown,Ellipsis,Expand,GalleryHorizontalEnd,Link2,Plus,SlidersHorizontal,Sparkles,X} from 'lucide-react';
@@ -42,6 +43,7 @@ export function MediaComposer({node,options,prompt,references,model,controls,exe
   execution:ReactNode;error?:string;results:ReactNode;tab:(tab:StudioInspectorTab)=>void;
   settings():void;close():void;expand():void;remove():void;deleteDisabled:boolean;
 }){
+  const anchors=useCanvasImageAnchors();
   const [menu,setMenu]=useState<Menu>();
   const root=useRef<HTMLElement>(null);
   function open(which:Menu){
@@ -76,6 +78,13 @@ export function MediaComposer({node,options,prompt,references,model,controls,exe
         event.preventDefault();event.target.blur();setMenu('references');
       }
     }}>
+    <div className="mc-heading">
+      <h3>{continuous?'分镜参考':video?'视频提示词':'图片提示词'}</h3>
+      <span title={node.title}>{node.title}</span>
+      <button type="button" aria-label="更多操作" className="mc-icon" onClick={()=>open('more')} aria-expanded={menu==='more'}><Ellipsis size={18}/></button>
+      <button className="mc-icon" type="button" aria-label="关闭节点详情" title="关闭" onClick={close}><X size={16}/></button>
+    </div>
+    <div className="mc-body">
     {options.tails}
     <div className="mc-entry" onPointerDown={event=>{
       if(event.target instanceof HTMLTextAreaElement)setMenu(undefined);
@@ -83,22 +92,24 @@ export function MediaComposer({node,options,prompt,references,model,controls,exe
       <button className="mc-add" type="button" aria-label={timed?'查看分镜输入':'添加参考素材'} title={timed?'查看分镜输入':'上传或选择参考图（@）'}
         aria-expanded={menu==='references'} onClick={()=>timed?tab('connections'):open('references')}>
         {frame&&!(timed&&options.tails&&node.params.tailFrameId)?<img src={previewImageUri(frame.uri)} alt={frame.name}/>:clip?<GalleryHorizontalEnd size={21}/>:timed?<Link2 size={21}/>:<Plus size={26} strokeWidth={1.6}/>}
+        <span>{timed?'分镜':clip?'参考视频':'参考图'}</span>
       </button>
       <div className="mc-prompt">{continuous?<ReferenceOrder key={node.id} project={options.project} video={node} compact/>:prompt}</div>
-      <button className="mc-icon" type="button" aria-label="关闭节点详情" title="关闭" onClick={close}><X size={16}/></button>
     </div>
     {error&&<p className="mc-error" role="alert">{error}</p>}
-    <div className="mc-tools">
-      <div className="mc-model" onClick={()=>setMenu(undefined)}>{model}</div>
+    </div>
+    <div className="mc-tools" role="group" aria-label="模型与生成参数">
+      <div className="mc-model" onClick={()=>setMenu(undefined)}><span className="mc-label">模型</span>{model}</div>
       {video&&!timed&&<button type="button" className="mc-pill mc-mode-trigger" onClick={()=>open('mode')} aria-expanded={menu==='mode'}>
         <GalleryHorizontalEnd size={16}/>{clip?'视频参考':referenceMode?'图片参考':node.params.last_frame_url?'首尾帧':'首帧参考'}<ChevronDown size={13}/></button>}
       <button type="button" aria-label="生成参数" className="mc-pill mc-params" onClick={()=>open('params')} aria-expanded={menu==='params'}>
-        <SlidersHorizontal size={15}/><span>{video?videoSummary(node,options):String(node.params.size || (options.manifest==='liblibai' ? node.params.aspect_ratio||'图片参数' : '图片尺寸'))}</span><ChevronDown size={13}/></button>
-      <button type="button" aria-label="更多操作" className="mc-icon" onClick={()=>open('more')} aria-expanded={menu==='more'}><Ellipsis size={18}/></button>
+        <SlidersHorizontal size={15}/><span>{video?videoSummary(node,options):String(node.params.size || node.params.aspect_ratio || '图片尺寸')}</span><ChevronDown size={13}/></button>
       <div className="mc-run" title="提交生成可能计费">{execution}</div>
     </div>
     <section hidden={menu!=='references'} className="mc-popup mc-refs" aria-label="参考素材">
-      <strong>参考素材</strong>{references}
+      <strong>参考素材</strong>
+      {video&&!timed&&anchors&&<button type="button" disabled={options.disabled} onClick={()=>{setMenu(undefined);anchors.pick(node.id);}}><Plus size={14}/>从画布点选图片</button>}
+      {references}
       {video&&!timed&&options.clip&&<>
         {supportsClip&&<label className="mc-clip">
           <Plus size={15}/>添加参考视频 · MP4
@@ -126,6 +137,7 @@ export function MediaComposer({node,options,prompt,references,model,controls,exe
       <button type="button" onClick={settings}>更多参考设置</button>
     </section>}
     {menu==='params'&&<section className="mc-popup mc-settings" aria-label="生成参数设置">
+      <strong>{video?'视频参数':'图片尺寸与参数'}</strong>
       {controls}<button type="button" onClick={settings}>更多节点参数</button>
     </section>}
     {menu==='more'&&<section className="mc-popup mc-more" aria-label="节点操作">

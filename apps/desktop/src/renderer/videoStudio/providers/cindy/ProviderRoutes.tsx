@@ -14,7 +14,7 @@ export type AgentRoutes={
   select(engine:StudioEngine,choice:string):void;
 };
 
-export function ProviderRoutes({models,routes}:{models:PiStudioModel[];routes?:AgentRoutes}) {
+export function ProviderRoutes({models,routes,emptyActions}:{models:PiStudioModel[];routes?:AgentRoutes;emptyActions?:React.ReactNode}) {
   const hidden=useHiddenModels();
   const [refreshing,setRefreshing]=useState(false);
   const [refreshed,setRefreshed]=useState(false);
@@ -32,6 +32,8 @@ export function ProviderRoutes({models,routes}:{models:PiStudioModel[];routes?:A
       {routes?.refresh && !refreshing && (routes.available===false
         ? <p role="alert">无法获取 Agent 配置，请检查本机服务后重试。</p>
         : refreshed && <p role="status">已刷新 Agent 配置，共 {models.length} 个模型。</p>)}
+      {emptyActions}
+      <h3>引擎与模型</h3>
       {(['codex','pi','dsh'] as const).map(engine=>{
         const active=routes?.engine===engine ? routes.choice : routes?.choices[engine] ?? '';
         const choices=models.filter(m=>(m.engines??[m.engine]).includes(engine) &&

@@ -1,6 +1,7 @@
 // @vitest-environment node
+import { removeTestDatabase } from "./removeTestDatabase";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createEmptyVideoProject } from "@jarvis/runtime/videoStudio/browser";
@@ -11,7 +12,7 @@ const p = (id: string) => createEmptyVideoProject({ id, title: id, prompt: "Keep
 const m = (id: string, text = id) => ({ id, role: "user" as const, text });
 function open() { const db = createProjectDatabase(path.join(directory, "projects.sqlite")); stores.push(db); return db; }
 beforeEach(async () => { directory = await mkdtemp(path.join(os.tmpdir(), "jarvis-chat-db-")); stores = []; });
-afterEach(async () => { for (const db of stores) await db.close(); await rm(directory, { recursive: true, force: true }); });
+afterEach(async () => { for (const db of stores) await db.close(); await removeTestDatabase(directory); });
 describe("SQLite Studio conversations", () => {
   it("survives restart, isolates projects and does not alter project revisions", async () => {
     const db = open(); await db.load({ projects: [p("a"), p("b")], currentProjectId: "a" });

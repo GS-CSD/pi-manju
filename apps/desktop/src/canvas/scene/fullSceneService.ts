@@ -2,7 +2,7 @@ import { publishedSceneMovie } from './sceneMovieDelivery';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { chmod, link, lstat, mkdir, open, opendir, realpath, rename, rm } from 'node:fs/promises';
-import { dirname, join, parse, resolve } from 'node:path';
+import { dirname, join, parse, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { fullBlenderSceneSchema, sceneReviewContextKey, sceneReviewPlanKey } from '@jarvis/runtime/videoStudio/browser';
 import { fullSceneRenderSettingsSchema as renderSettingsSchema } from './fullSceneRenderSettings';
@@ -54,7 +54,7 @@ function parseRecord(data: Buffer): Record {
 }
 async function safeDirectory(path: string, create = true) {
   const absolute = resolve(path); let cursor = parse(absolute).root;
-  for (const segment of absolute.slice(cursor.length).split('/').filter(Boolean)) {
+  for (const segment of absolute.slice(cursor.length).split(sep).filter(Boolean)) {
     cursor = join(cursor, segment);
     if (create) { try { await mkdir(cursor, { mode: 0o700 }); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; } }
     const s = await lstat(cursor);

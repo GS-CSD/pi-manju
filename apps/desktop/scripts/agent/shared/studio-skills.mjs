@@ -12,7 +12,14 @@ export async function createStudioSkillResources(sdk, input) {
   return {
     resources,
     async read(filename) {
-      if (typeof filename !== 'string' || !filename || filename.includes('\\')) throw Error('Only registered Studio Skill Markdown and its references may be read');
+      // Windows discovery returns native drive paths. Reject network/device paths,
+      // alternate data streams and traversal before resolving any supplied name.
+      const windows = process.platform === 'win32';
+      if (typeof filename !== 'string' || !filename || filename.includes('\0') ||
+          (!windows && filename.includes('\\')) || /(^|[\\/])\.\.([\\/]|$)/.test(filename) ||
+          (windows && (/^[\\/]/.test(filename) || filename.replace(/^[a-z]:[\\/]/i, '').includes(':')))) {
+        throw Error('Only registered Studio Skill Markdown and its references may be read');
+      }
       const requested = path.isAbsolute(filename)
         ? path.resolve(filename)
         : path.resolve(resources.skills[0]?.baseDir ?? input.cwd, filename);

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { previewMediaUri } from "../previewMediaUri";
-import { Film, Pause, Play, Plus, RotateCcw, StepBack, StepForward, Undo2, Redo2, Captions, Activity, X } from "lucide-react";
+import { Clapperboard, Maximize2, Film, Pause, Play, Plus, RotateCcw, StepBack, StepForward, Undo2, Redo2, Captions, Activity, X } from "lucide-react";
 import { StudioSubtitleTools } from "./StudioSubtitleTools";
 import { StudioTimelineInsert } from "./StudioTimelineInsert";
 import { appendEditingInputs, pendingEditingAssets } from "./editingNode";
@@ -95,8 +95,26 @@ export function StudioTimeline({ project, hidden = false, editingDisabled = fals
   insertRequest?: { id: string; projectId: string; assetId: string };
   batchInsertRequest?: { id: string; projectId: string; nodeId: string; assetIds: string[] };
   onBatchInsertSettled?(): void;
-  onEdit?(operations: ProjectOperation[], baseRevision: string): string;
+  onEdit?(operations: ProjectOperation[], baseRevision: string, direction?:'undo'|'redo'): string;
 }): JSX.Element {
+  const undoButton=useRef<HTMLButtonElement>(null),redoButton=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{
+    if(hidden||!onEdit)return;
+    function shortcut(event:KeyboardEvent){
+      if(event.isComposing||event.defaultPrevented||event.altKey||!(event.ctrlKey||event.metaKey))return;
+      const key=event.key.toLowerCase();
+      if(key!=='z'&&key!=='y')return;
+      const target=event.target instanceof Element?event.target:document.activeElement;
+      if(!target||target.closest('input,textarea,select,[contenteditable],[role="textbox"],dialog'))return;
+      const scope=undoButton.current?.closest(docked?'.studio-editing-dialog':'.studio-timeline');
+      if(!scope||!scope.contains(target)||target.closest('[role="dialog"]')&&target.closest('[role="dialog"]')!==scope)return;
+      const button=key==='y'||event.shiftKey?redoButton.current:undoButton.current;
+      if(!button||button.disabled)return;
+      event.preventDefault();button.click();
+    }
+    document.addEventListener('keydown',shortcut,true);
+    return ()=>document.removeEventListener('keydown',shortcut,true);
+  },[hidden,docked,onEdit]);
   const [time, setTime] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [zoom, setZoom] = useState(42);
@@ -232,31 +250,35 @@ export function StudioTimeline({ project, hidden = false, editingDisabled = fals
   const renderInspector = (content: ReactNode) => docked && !screening ? inspectorTarget ? createPortal(content, inspectorTarget) : null : content;
   return <section aria-label="Studio timeline workspace" className="studio-timeline" hidden={hidden}>
     <header className="studio-timeline-toolbar">
-      <div>
+      <div role="group" aria-label="素材与字幕">
         {onEdit && <button ref={insertButton} aria-expanded={insertOpen} aria-haspopup="dialog" type="button" className="studio-icon-button" aria-label="添加素材到时间线" title="添加素材到时间线" disabled={editingDisabled} onClick={() => { setPlaying(false); setPreviewOpen(false); setSubtitlesOpen(false); setInsertAssetId(""); setInsertOpen(value => !value); }}><Plus size={16} /></button>}
         {onEdit && <button ref={subtitleButton} aria-expanded={subtitlesOpen} aria-haspopup="dialog" type="button" className="studio-icon-button" aria-label="字幕工具" title="字幕工具" disabled={editingDisabled} onClick={() => { setPlaying(false); setPreviewOpen(false); setInsertOpen(false); setSubtitlesOpen(value => !value); }}><Captions size={16} /></button>}
-        <button aria-label={playing ? "暂停预览" : "播放预览"} className="studio-icon-button" disabled={!duration}
+      </div>
+      <div role="group" aria-label="时间线播放">
+        <button title={playing ? "暂停预览" : "播放预览"} aria-label={playing ? "暂停预览" : "播放预览"} className="studio-icon-button" disabled={!duration}
           onClick={() => { onMonitorRequested?.(); setError(""); setPreviewOpen(true); if (time >= duration) setTime(0); setPlaying(value => !value); }} type="button">
           {playing ? <Pause size={16} /> : <Play size={16} />}
         </button>
-        <button aria-label="回到开头" className="studio-icon-button" onClick={() => { setPlaying(false); seek(0); }} type="button"><RotateCcw size={14} /></button>
+        <button title="回到开头" aria-label="回到开头" className="studio-icon-button" onClick={() => { setPlaying(false); seek(0); }} type="button"><RotateCcw size={14} /></button>
         <button type="button" className="studio-icon-button studio-waveform-toggle" aria-label={waveforms ? "隐藏音频波形" : "显示音频波形"} aria-pressed={waveforms}
           title="真实音频波形：单文件 16 MB / 5 分钟；首次开启需读取素材" onClick={() => setWaveforms(value => !value)}><Activity size={16} /></button>
         <strong aria-label="当前播放时间">{timelineTimecode(time)}</strong><span>/ {timelineTimecode(duration)}</span>
         {!docked && <button className="studio-icon-button" aria-label={previewOpen ? "关闭成片预览" : "打开成片预览"} aria-pressed={previewOpen}
           onClick={() => { setScreening(false); setPreviewOpen(value => !value); }} type="button"><Film size={16} /></button>}
-        <button ref={screeningButton} type="button" className="studio-screening-launch" disabled={!duration} onClick={() => { onMonitorRequested?.(); setScreening(true); setPreviewOpen(true); setPlaying(false); setHandles(false); setInsertOpen(false); setSubtitlesOpen(false); if (time >= duration - 1 / project.timeline.fps) seek(0); }}>大屏预览</button>
-        {onEdit && <button type="button" aria-label="撤销剪辑" title="撤销剪辑" className="studio-undo-edit" disabled={!canUndo} onClick={() => {
+        <button ref={screeningButton} title="大屏预览" aria-label="大屏预览" type="button" className="studio-screening-launch" disabled={!duration} onClick={() => { onMonitorRequested?.(); setScreening(true); setPreviewOpen(true); setPlaying(false); setHandles(false); setInsertOpen(false); setSubtitlesOpen(false); if (time >= duration - 1 / project.timeline.fps) seek(0); }}> {docked ? <Maximize2 size={15} /> : "大屏预览"}</button>
+      </div>
+      <div role="group" aria-label="剪辑历史">
+        {onEdit && <button type="button" ref={undoButton} aria-label="撤销剪辑" title="撤销剪辑 · Ctrl/⌘ Z" className="studio-undo-edit" disabled={!canUndo} onClick={() => {
           if (!canUndo) return;
           try {
-            const revision = onEdit(restoreTimelineSnapshot(project.timeline, history.clips[history.clips.length - 1]), project.headRevision);
+            const revision = onEdit(restoreTimelineSnapshot(project.timeline, history.clips[history.clips.length - 1]), project.headRevision, 'undo');
             setHistory({ projectId: project.id, revision, clips: history.clips.slice(0, -1), redo: [...history.redo, structuredClone({ tracks: project.timeline.tracks, clips: project.timeline.clips })] }); setPlaying(false); setError("");
           } catch (cause) { fail(cause instanceof Error ? cause.message : String(cause)); setPreviewOpen(true); }
         }}><Undo2 size={14} /></button>}
-        {onEdit && <button type="button" aria-label="重做剪辑" title="重做剪辑" className="studio-undo-edit" disabled={!canRedo} onClick={() => {
+        {onEdit && <button type="button" ref={redoButton} aria-label="重做剪辑" title="重做剪辑 · Ctrl/⌘ Shift Z" className="studio-undo-edit" disabled={!canRedo} onClick={() => {
           if (!canRedo) return;
           try {
-            const revision = onEdit(restoreTimelineSnapshot(project.timeline, history.redo[history.redo.length - 1]), project.headRevision);
+            const revision = onEdit(restoreTimelineSnapshot(project.timeline, history.redo[history.redo.length - 1]), project.headRevision, 'redo');
             setHistory({ projectId: project.id, revision, clips: [...history.clips, structuredClone({ tracks: project.timeline.tracks, clips: project.timeline.clips })], redo: history.redo.slice(0, -1) }); setPlaying(false); setError("");
           } catch (cause) { fail(cause instanceof Error ? cause.message : String(cause)); setPreviewOpen(true); }
         }}><Redo2 size={14} /></button>}
@@ -273,8 +295,8 @@ export function StudioTimeline({ project, hidden = false, editingDisabled = fals
       }}>
       {screening && <header className="studio-screening-header"><strong>成片预览 · 字幕与配音</strong><button autoFocus type="button" onClick={closeScreening}>关闭大屏预览</button></header>}
       <button className="studio-preview-close" type="button" aria-label="关闭预览面板" onClick={() => setPreviewOpen(false)}><X size={14} /></button>
-      <div className={`studio-playback-screen${!duration ? " is-empty" : ""}`} aria-label="成片预览画面" style={{ aspectRatio: `${project.renderSettings.width} / ${project.renderSettings.height}`, ...(docked && !screening ? { width: `max(120px, min(calc(100cqw - 32px), calc((100cqh - 90px) * ${project.renderSettings.width / project.renderSettings.height})))` } : {}) }}>
-        {!visual && <span className="studio-playback-placeholder">{duration ? "当前为音频或空白片段" : "将素材编排到时间线后预览"}</span>}
+      <div className={`studio-playback-screen${!duration ? " is-empty" : ""}`} aria-label="成片预览画面" style={{ aspectRatio: `${project.renderSettings.width} / ${project.renderSettings.height}`, ...(docked && !screening ? { width: `max(120px, min(calc(100cqw - 32px), calc((100cqh - ${duration ? 90 : 32}px) * ${project.renderSettings.width / project.renderSettings.height})))` } : {}) }}>
+        {!visual && <span className="studio-playback-placeholder">{!duration && docked && <Clapperboard size={32} strokeWidth={1.4} aria-hidden="true" />}{duration ? "当前为音频或空白片段" : "将素材编排到时间线后预览"}</span>}
         {project.timeline.tracks.filter(track => track.kind === "video").map(track => <div className="studio-visual-track" key={track.id}>
           {active.filter(clip => clip.trackId === track.id && !clip.captionText).map(original => {
             const clip = draft && original.id === selectedId ? { ...original, visualTransform: draft } : original;
@@ -329,7 +351,7 @@ export function StudioTimeline({ project, hidden = false, editingDisabled = fals
     <input className="studio-playback-seek" aria-label="播放位置" type="range" min="0" max={duration || 0} step={1 / project.timeline.fps}
       disabled={!duration} value={time} onChange={event => seek(Number(event.target.value))} />
     <div className="studio-timeline-scroll" role="region" aria-label="时间线轨道" tabIndex={0}><div className="studio-timeline-content" style={{ width: width + 112 }}>
-      <div className="studio-time-ruler"><span /><div style={{ width }} onClick={event => seek((event.clientX - event.currentTarget.getBoundingClientRect().left) / zoom)}>
+      <div className="studio-time-ruler"><span>{docked && "时间线"}</span><div style={{ width, backgroundSize: `${zoom}px 6px` }} onClick={event => seek((event.clientX - event.currentTarget.getBoundingClientRect().left) / zoom)}>
         {Array.from({ length: Math.floor(Math.max(15, duration) / tickStep) + 1 }, (_, index) => <i key={index} style={{ left: index * tickStep * zoom }}>{index * tickStep}s</i>)}
       </div></div>
       {project.timeline.tracks.map(track => <div className={`studio-track${track.locked ? " is-locked" : ""}`} key={track.id}><strong>
@@ -350,8 +372,8 @@ export function StudioTimeline({ project, hidden = false, editingDisabled = fals
               style={{ left: next.startSeconds * zoom, width: clip.dissolveTo!.durationSeconds * zoom }}>↔</span>;
           })}
         </div></div>)}
-      {duration > 0 && <div className="studio-playback-head" style={{ left: 112 + time * zoom }} />}
-      {!project.timeline.clips.length && <div className="studio-timeline-empty"><Film size={17} /><span>时间线还没有片段</span>{onEdit && <button type="button" disabled={editingDisabled} onClick={() => { setPlaying(false); setPreviewOpen(false); setSubtitlesOpen(false); setInsertAssetId(""); setInsertOpen(true); }}>添加第一个素材</button>}</div>}
+      {(duration > 0 || docked) && <div className="studio-playback-head" style={{ left: 112 + time * zoom }} />}
+      {!project.timeline.clips.length && <div className="studio-timeline-empty"><Film size={17} /><span>时间线还没有片段</span>{onEdit && <button type="button" disabled={editingDisabled} onClick={() => { setPlaying(false); setPreviewOpen(false); setSubtitlesOpen(false); setInsertAssetId(""); setInsertOpen(true); }}>{docked && <Plus size={16} />}添加第一个素材</button>}</div>}
     </div></div>
   </section>;
 }

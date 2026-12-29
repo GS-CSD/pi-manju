@@ -1,4 +1,5 @@
 import {portraitBatch} from './portraitPlan';
+import { isUnsettledJob } from './remoteJob';
 import {codexImagePrefix} from './codexImage';
 import {libtvConnection} from './libtvCli';
 import {continuousInput} from './motionWorkflow';
@@ -7,7 +8,7 @@ import {outputsFor} from './nodeOutputs';
 import {continuationPlan,previousSegmentVideo,shotStart} from './shotContinuationFrame';
 import {isRowFrame} from './frameLinks';
 import { issuesForProductionNode, productionGates } from "./productionGovernance";
-import { buildCanvasAgentGraph, hasExplicitFirstFrame } from "./nodeAgents";
+import { assertBoundInputsCurrent,buildCanvasAgentGraph, hasExplicitFirstFrame } from "./nodeAgents";
 import { previousShotImage } from './storyboardModeling';
 import { selectedImageRows, assertTimedShotCurrent, readTimedShot, storyboardSource, storyboardTable, type StoryboardImages } from './timedShots';
 import { timeShotTable } from './shotTable';
@@ -48,7 +49,49 @@ export type CanvasWorkflowEvent = { type: "studio.workflow.changed"; runId: stri
 export type CanvasWorkflowConnection = "connecting" | "live" | "reconnecting" | "polling";
 export type CanvasWorkflowScheduling = { maxActiveNodes: number; maxPerWorkflow: number; maxPerConnection: number };
 export const DEFAULT_CANVAS_WORKFLOW_SCHEDULING: CanvasWorkflowScheduling = { maxActiveNodes: 4, maxPerWorkflow: 4, maxPerConnection: 2 };
+export type WorkflowQueueCommand = {
+  runId: string; projectId: string; baseRevision: string; sequence: number;
+} & (
+  | { type: "pause" | "resume" | "reconcile" }
+  | { type: "priority"; nodeId: string; priority: number }
+  | { type: "policy"; connectionId: string; perMinute: number; adaptive: boolean }
+);
+
+export type WorkflowQueueSnapshot = {
+  paused: boolean; now: number;
+  slots: {
+    submitting: number; remote: number; polling: number;
+    maxSubmitting: number; maxRemote: number; maxPolling: number;
+  };
+  nodes: Array<{
+    nodeId: string;
+    phase: "waiting" | "ready" | "submitting" | "remote" | "polling" | "cooldown" | "unresolved" | "done" | "failed";
+    priority: number; critical: boolean; reason?: string; dueAt?: number;
+  }>;
+  connections: Array<{
+    connectionId: string; perMinute: number; adaptive: boolean; limit: number; busy: number;
+    cooldownUntil?: number; state: "closed" | "open" | "half-open";
+  }>;
+  etaMs?: number;
+};
+
+export type WorkflowPerformanceInput = { projectId: string; minutes: number; connectionId?: string };
+export type WorkflowPerformance = {
+  projectId: string; now: number; startedAt: number; truncated: boolean;
+  success: number; failed: number; cancelled: number; attempts: number; retries: number; rateLimited: number; perMinute: number;
+  queueMs: { n: number; p50?: number; p95?: number };
+  executionMs: { n: number; p50?: number; p95?: number };
+  connections: string[];
+  shared?: Array<{
+    connectionId: string; perMinute: number; querying: number; queryLimit: number; waiting: number;
+    nextAt?: number; retryAt?: number;
+  }>;
+  issues: Array<{ nodeId: string; reason: string; at: number; connectionId: string }>;
+  live: WorkflowQueueSnapshot;
+};
+
 export type CanvasWorkflowRun = {
+  queue?: WorkflowQueueSnapshot;
   id: string; projectId: string; baseRevision: string;
   sequence?: number;
   status: "queued" | "running" | "stopping" | "stopped" | "succeeded" | "failed" | "paused";
@@ -71,11 +114,14 @@ export function workflowRateLimited(job: VideoStudioJob) {
 
 // The host supplies all runs. The status panel can explain local contention
 // with the same rules without exposing other projects' jobs.
-export function workflowCapacity(runs: Iterable<CanvasWorkflowRun>, limits: CanvasWorkflowScheduling, now = Date.now()) {
+export function workflowCapacity(runs: Iterable<CanvasWorkflowRun>, limits: CanvasWorkflowScheduling, now = Date.now(),
+  dispatchPaused: (id: string) => boolean = () => false,
+  additional: Iterable<{projectId:string;connectionId:string}> = []) {
   let nextRelease = Infinity;
   let total = 0, codex = 0;
   const busy = new Map<string, number>();
-  const throttled = new Set<string>();
+  const throttled = new Map<string, number>();
+  const cooldowns = new Map<string, number>();
   const canvases = new Set<string>();
   const canvasKey = (projectId: string, connection: string) => JSON.stringify([projectId, connection]);
   function occupy(projectId: string, connection?: string) {
@@ -85,11 +131,13 @@ export function workflowCapacity(runs: Iterable<CanvasWorkflowRun>, limits: Canv
     if (connection.startsWith(codexImagePrefix)) codex++;
     if (libtvConnection(connection)) canvases.add(canvasKey(projectId, connection));
   }
+  for (const hold of additional) occupy(hold.projectId,hold.connectionId);
   for (const run of runs) {
+    const live = isCanvasWorkflowActive(run);
     const active = new Set(canvasWorkflowActiveNodeIds(run));
     for (const [id, job] of Object.entries(run.jobs)) {
-      if (!['succeeded', 'failed', 'cancelled'].includes(job.status)) active.add(id);
-      else if (!isCanvasWorkflowActive(run)) active.delete(id);
+      if (isUnsettledJob(job)) active.add(id);
+      else if (!live) active.delete(id);
     }
     if (!active.size) continue;
     const bindings = new Map(run.project.graph.nodes.map(n => [n.id, n.providerBinding?.connectionId]));
@@ -97,18 +145,19 @@ export function workflowCapacity(runs: Iterable<CanvasWorkflowRun>, limits: Canv
       const job = Object.hasOwn(run.jobs, id) ? run.jobs[id] : undefined;
       const connection = bindings.get(id) ?? job?.connectionId;
       occupy(run.projectId, connection);
-      if (connection && job && workflowRateLimited(job)) {
-        // An inactive run has no retry worker. Retain its reservation but
-        // release the connection-wide cooldown when the provider allows it.
-        if (!isCanvasWorkflowActive(run)) {
-          const due = Date.parse(job.nextPollAt ?? "");
-          if (!(due > now)) continue;
-          nextRelease = Math.min(nextRelease, due);
-        }
-        throttled.add(connection);
+      if (connection && job && (workflowRateLimited(job) ||
+          (job.pauseReason === 'poll_unconfirmed' && job.diagnostics?.httpStatus === 429))) {
+        // A live worker signals its own retry result. Otherwise the connection
+        // stays throttled until its last cooldown expires, without freeing jobs.
+        const until = Date.parse(job.nextPollAt ?? '');
+        if (until > now) cooldowns.set(connection, Math.max(until, cooldowns.get(connection) ?? 0));
+        const retryWorker = live && job.status === 'retrying' && (job.remoteTaskId || !dispatchPaused(run.id));
+        const due = retryWorker ? Infinity : until;
+        if (due > now) throttled.set(connection, Math.max(throttled.get(connection) ?? now, due));
       }
     }
   }
+  for (const due of throttled.values()) nextRelease = Math.min(nextRelease, due);
   function blockedBy(projectId: string, connection?: string) {
     if (connection) {
       if (throttled.has(connection)) return '连接限流';
@@ -120,6 +169,8 @@ export function workflowCapacity(runs: Iterable<CanvasWorkflowRun>, limits: Canv
   }
   return {
     blockedBy, nextRelease,
+    busyOn: (id: string) => busy.get(id) ?? 0,
+    cooldownOn: (id: string) => cooldowns.get(id) ?? 0,
     full: () => total >= limits.maxActiveNodes,
     reserve(projectId: string, connection?: string) {
       if (blockedBy(projectId, connection)) return false;
@@ -317,6 +368,7 @@ export function planCanvasWorkflow(project: VideoProject, storyboardId?: string,
     const execute = new Set(plan.executeNodeIds), reused = new Set(plan.reusedNodeIds);
     for(const id of execute){
       const node=nodes.get(id)!;
+      assertBoundInputsCurrent(project,node,nodes);
       if(node.params.continuousBoardId && continuousInput(project,node).frames.some(f=>!f.asset&&!execute.has(f.id)))
         throw Error('连续运镜缺少分镜画面，请先补齐参考图。');
     }
@@ -343,6 +395,8 @@ export function applyCanvasJobResult(project: VideoProject, nodeId: string, job:
   const next = cloneVideoProject(project);
   const node = next.graph.nodes.find(item => item.id === nodeId);
   if (!node) throw new Error(`Agent ${nodeId} 不存在。`);
+  // An edit can invalidate a completed job before its last observer fires.
+  if((node.status==='stale'||node.status==='blocked')&&node.jobId===job.id)return next;
   node.jobId = job.id;
   node.status = job.status === "submitting" ? "queued" : job.status;
   if (job.status === "succeeded") {
@@ -384,6 +438,10 @@ export function applyCanvasJobResult(project: VideoProject, nodeId: string, job:
         createdAt: job.updatedAt };
       return id;
     });
+    if (!node.params.timedShot && priorOutputs.length &&
+        JSON.stringify(priorOutputs)!==JSON.stringify(node.outputAssetIds)) {
+      invalidateDraftPath(next,[nodeId],true);
+    }
     if (node.capabilityId === 'image.generate' && node.params.timedShot && priorOutputs.length &&
         JSON.stringify(priorOutputs) !== JSON.stringify(node.outputAssetIds)) {
       const children = new Set(next.graph.edges.filter(e => e.sourceNodeId === node.id && !isRowFrame(e,node)).map(e => e.targetNodeId));

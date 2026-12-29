@@ -18,6 +18,22 @@ function fixture(providers = [provider]) {
   return props;
 }
 describe("minimal provider configuration", () => {
+  it('offers API setup directly from empty routes without saving',()=>{
+    render(<ProviderConfigDialog {...fixture([])}/>);
+    fireEvent.click(screen.getByRole('button',{name:'配置 API 连接'}));
+    expect(screen.getByLabelText('搜索供应商')).toBeVisible();
+  });
+  it('keeps the selected provider and search when returning to the list',async()=>{
+    render(<ProviderConfigDialog {...fixture([provider,{...provider,id:'another',name:'其他连接'}])}/>);
+    const search=screen.getByLabelText('筛选我的供应商');
+    fireEvent.change(search,{target:{value:'其他'}});
+    const row=screen.getByRole('button',{name:/其他连接/});
+    fireEvent.click(row);
+    expect(row).toHaveAttribute('aria-current','true');
+    fireEvent.click(screen.getByRole('button',{name:'返回供应商与模型'}));
+    expect(search).toHaveValue('其他');
+    await waitFor(()=>expect(row).toHaveFocus());
+  });
   it("keeps the custom form reachable for an unmatched provider search",()=>{
     render(<ProviderConfigDialog {...fixture()}/>);
     fireEvent.click(screen.getByRole("button",{name:"添加供应商"}));
@@ -45,7 +61,7 @@ describe("minimal provider configuration", () => {
   });
   it('configures official Jimeng with AK/SK and fixed service IDs without a Bearer key',async()=>{
     const props=fixture([]);render(<ProviderConfigDialog {...props}/>);
-    fireEvent.click(screen.getByRole('button',{name:/^官方渠道/}));
+    expect(screen.getByRole('button',{name:/^官方渠道/})).toHaveAttribute('aria-expanded','true');
     expect(screen.queryByRole('button',{name:'配置 火山引擎 · 即梦图片'})).toBeNull();
     expect(screen.queryByRole('button',{name:'配置 火山引擎 · 即梦视频'})).toBeNull();
     fireEvent.click(screen.getByRole('button',{name:'配置 即梦 Jimeng AI'}));
@@ -75,12 +91,11 @@ describe("minimal provider configuration", () => {
     const savedProvider = { ...provider, templateId: 'seedance', manifestId: 'volcengine-seedance', name: 'Ark Seedance' };
     render(<ProviderConfigDialog {...fixture([savedProvider])}/>);
     expect(screen.getByRole('button', { name: /Ark Seedance/ })).toHaveAttribute('aria-pressed','true');
-    fireEvent.click(screen.getByRole('button',{name:/^官方渠道/}));
+    expect(screen.getByRole('button',{name:/^官方渠道/})).toHaveAttribute('aria-expanded','true');
     expect(screen.queryByRole('button', { name: '配置 火山方舟 · Seedance 视频' })).toBeNull();
   });
   it('uses the official Seedream preset and clears unsaved Jimeng credentials on interface changes',()=>{
     render(<ProviderConfigDialog {...fixture([])}/>);
-    fireEvent.click(screen.getByRole('button',{name:/^官方渠道/}));
     fireEvent.click(screen.getByRole('button',{name:'配置 即梦 Jimeng AI'}));
     fireEvent.change(screen.getByLabelText('即梦 Secret Key'),{target:{value:'do-not-retain'}});
     fireEvent.click(screen.getByRole('button',{name:'返回供应商列表'}));
@@ -118,7 +133,6 @@ describe("minimal provider configuration", () => {
   });
   it("automatically supplies the correct official endpoint and protocol when adding MiniMax speech", async () => {
     const props = fixture([]); render(<ProviderConfigDialog {...props} />);
-    fireEvent.click(screen.getByRole('button',{name:/^官方渠道/}));
     fireEvent.click(screen.getByRole('button',{name:'配置 MiniMax 官方 · 配音'}));
     expect(screen.queryByLabelText("API 地址")).toBeNull();
     fireEvent.change(screen.getByLabelText("连接 API Key"), { target: { value: "speech-key" } });
@@ -143,7 +157,6 @@ describe("minimal provider configuration", () => {
   });
   it('exposes unconfigured official channels alongside existing accounts and creates a separate Seedance account', async () => {
     const props = fixture(); render(<ProviderConfigDialog {...props} />);
-    fireEvent.click(screen.getByRole('button',{name:/^官方渠道/}));
     const channels = screen.getByRole('region', { name: '官方渠道接入' });
     expect(within(channels).getByRole('button', { name: '配置 火山方舟 · Seedream 图片' })).toBeVisible();
     expect(within(channels).getByRole('button', { name: '配置 即梦 Jimeng AI' })).toBeVisible();
@@ -402,7 +415,6 @@ it('saves a display name without credentials or a connection update',async()=>{
 
 it('configures Kling video and image models together without manual IDs or legacy credentials',async()=>{
   const props=fixture([]);render(<ProviderConfigDialog {...props}/>);
-  fireEvent.click(screen.getByRole('button',{name:/^官方渠道/}));
   fireEvent.click(screen.getByRole('button',{name:'配置 可灵 Kling AI'}));
   expect(screen.queryByLabelText('API 地址')).toBeNull();
   for(const name of ['Kling 4.5 Preview','Kling 4.0','Kling 4.0 Flash','Kling Image 4.0'])
@@ -416,7 +428,8 @@ it('configures Kling video and image models together without manual IDs or legac
 
 it('configures Vidu through one API key and four built-in models',async()=>{
   const props=fixture([]);render(<ProviderConfigDialog {...props}/>);
-  fireEvent.click(screen.getByRole('button',{name:/^官方渠道/}));
+  fireEvent.change(screen.getByLabelText('筛选我的供应商'),{target:{value:'vidu'}});
+  expect(screen.queryByRole('button',{name:'配置 可灵 Kling AI'})).toBeNull();
   fireEvent.click(screen.getByRole('button',{name:'配置 Vidu'}));
   for(const name of ['Vidu Q4 Preview','Vidu Q3 Pro','Vidu Q3 Turbo','Vidu Q2 图片'])
     expect(screen.getByRole('button',{name})).toHaveAttribute('aria-pressed','true');
@@ -432,7 +445,6 @@ it('configures Vidu through one API key and four built-in models',async()=>{
 
 it('configures LibTV with the LiblibAI AK/SK pair and built-in image and video routes',async()=>{
   const props=fixture([]);render(<ProviderConfigDialog {...props}/>);
-  fireEvent.click(screen.getByRole('button',{name:/^官方渠道/}));
   fireEvent.click(screen.getByRole('button',{name:'配置 LibTV · LiblibAI'}));
   expect(screen.queryByLabelText('连接 API Key')).toBeNull();
   for(const name of ['LibDream 4.5','可灵 O1 · LiblibAI'])

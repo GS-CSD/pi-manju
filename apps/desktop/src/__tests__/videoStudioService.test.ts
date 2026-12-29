@@ -16,6 +16,39 @@ function json(value: unknown): Response {
 }
 
 describe("video studio desktop service", () => {
+  it("probes the live directory once without changing model approvals, catalog or secrets", async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(json({data:[{id:"remote-a"}]}))
+      .mockResolvedValueOnce(new Response("private", {status:401}))
+      .mockResolvedValueOnce(new Response("private", {status:429}))
+      .mockRejectedValueOnce(Error("private")).mockResolvedValueOnce(json({data:[]}));
+    const providerStore = createMemoryVideoStudioProviderStore();
+    const service = createVideoStudioService({ secrets:createMemorySecretStore(), providerStore, fetchImpl });
+    const preset = findMediaProviderTemplate("deepseek-text")!;
+    const config = { name:"Test", templateId:preset.id, baseUrl:preset.baseUrl, manifest:preset.createManifest() };
+    await service.saveProviderConnection({...config,id:"text",discoveryMode:"remote",apiKey:"private"});
+    await service.saveProviderConnection({...config,id:"manual",discoveryMode:"manual",manualModelIds:["test"]});
+    const save = vi.spyOn(providerStore,"save");
+    await expect(service.probeProvider("../text")).rejects.toThrow();
+    await expect(service.probeProvider("manual")).resolves.toMatchObject({state:"unsupported"});
+    expect(fetchImpl).not.toHaveBeenCalled();
+    const pair = await Promise.all([service.probeProvider("text"),service.probeProvider("text")]);
+    expect(pair[0]).toEqual({state:"ok",count:1,elapsedMs:expect.any(Number)});
+    expect(pair[1]).toEqual(pair[0]);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    for(const state of ["credentials","limited","failed","empty"]) {
+      expect(await service.probeProvider("text")).toEqual({state,elapsedMs:expect.any(Number)});
+    }
+    vi.useFakeTimers();
+    try {
+      fetchImpl.mockImplementationOnce(()=>new Promise(()=>{}));
+      const result = service.probeProvider("text");
+      await vi.advanceTimersByTimeAsync(8001);
+      expect(await result).toMatchObject({state:"timeout"});
+    } finally {vi.useRealTimers();}
+    expect(save).not.toHaveBeenCalled();
+    expect(await service.listModels("text")).toEqual([]);
+  });
+
   it.each(['vidu','jimeng','kling','minimax-text','minimax-image','minimax-h3','minimax-tts','jimeng-image','jimeng-video','wan27-i2v','wan27-t2v'])('seeds %s once and preserves selected models and decisions on key changes', async templateId => {
     const fetchImpl = vi.fn();
     const service = createVideoStudioService({ secrets: createMemorySecretStore(), providerStore: createMemoryVideoStudioProviderStore(), fetchImpl });

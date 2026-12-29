@@ -134,12 +134,19 @@ it('automatically collects mixed outputs into one final node and opens its page 
  {...base,id:'voice',title:'旁白',capabilityId:'audio.tts',outputAssetIds:['voice']},
  {...base,id:'music',title:'配乐',capabilityId:'audio.music',outputAssetIds:['music']});
  for(const id of ['picture','voice','music'])project.assetIndex[id]={...project.assetIndex.one,id,name:id,kind:id==='picture'?'image':'audio',durationSeconds:2};
+ project.assetIndex.picture.uri = 'file:///tmp/.jarvis-video-studio-preview/outputs/project/shot/frame.webp';
  project.graph.edges.push({id:'tts',sourceNodeId:'script',sourcePortId:'script',targetNodeId:'voice',targetPortId:'text'},{id:'bgm',sourceNodeId:'script',sourcePortId:'script',targetNodeId:'music',targetPortId:'prompt'});
  localStorage.setItem(PROJECT_STORAGE_KEY,JSON.stringify(project));const askAi=vi.fn();render(<VideoStudio askAi={askAi}/>);
  await waitFor(()=>expect(stored().graph.nodes.filter(node=>node.capabilityId==='timeline.compose')).toHaveLength(1));
  const final=stored().graph.nodes.find(node=>node.capabilityId==='timeline.compose')!;
  expect(stored().graph.edges.filter(edge=>edge.targetNodeId===final.id).map(edge=>edge.sourceNodeId)).toEqual(['one','two','picture','voice','music']);
  fireEvent.click(screen.getByRole('button',{name:'最终剪辑节点'}));expect(screen.getByRole('dialog',{name:'节点剪辑工作台'})).toBeVisible();
+ const inputs = screen.getByLabelText('剪辑输入素材');
+ const thumbnail = within(inputs).getByRole('button', { name: '预览素材：picture' }).querySelector('img')!;
+ expect(inputs.querySelectorAll('img')).toHaveLength(1);
+ expect(thumbnail).toHaveAttribute('src', '/api/jarvis/studio-image/project/shot/frame.webp');
+ fireEvent.error(thumbnail);
+ expect(thumbnail).not.toBeVisible();
  fireEvent.click(screen.getByRole('button',{name:'一键编排 5 个素材'}));await waitFor(()=>expect(stored().timeline.clips).toHaveLength(5));
  const arranged=stored();expect(arranged.timeline.tracks.map(track=>track.kind)).toEqual(['video','voice','music']);
  expect(arranged.timeline.clips.filter(clip=>clip.trackId===arranged.timeline.tracks[0].id).map(clip=>clip.startSeconds)).toEqual([0,3,6]);

@@ -18,6 +18,9 @@ function mount(manifest='volcengine-seedance',params:StudioNode['params']={}){
 it('opens references with @ and provides original controls without starting generation',()=>{
   const {submit,clip}=mount();
   expect(screen.queryByRole('button',{name:'选择参考图'})).toBeNull();
+  expect(screen.getByRole('heading',{name:'视频提示词'})).toBeVisible();
+  expect(screen.getByRole('group',{name:'模型与生成参数'})).toContainElement(screen.getByRole('button',{name:'选择模型'}));
+  expect(screen.getByRole('button',{name:'添加参考素材'})).toHaveTextContent('参考图');
   const text=screen.getByLabelText('输入');
   text.focus();fireEvent.keyDown(text,{key:'@'});
   expect(screen.getByRole('button',{name:'选择参考图'})).toBeVisible();

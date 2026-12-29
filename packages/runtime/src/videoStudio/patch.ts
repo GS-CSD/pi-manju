@@ -1,7 +1,11 @@
+import {assertVisualLocks} from './visualLocks';
+import {applyImageInputReview,preserveImageAnchorGuards,type ImageInputReview} from './imageInputReview';
+import {anchoredSourceChanged,imageSourceVersion,unresolvedAnchorConflict} from './imageReferenceSafety';
+import {explicitImageAnchorIds} from './explicitImageAnchors';
 import {portraitInstruction} from './scriptCast';
 import {editShotText,syncShotRows} from './shotHierarchy';
 import {parseShotTable} from './shotTable';
-import {isRowFrame} from './frameLinks';
+import {hasExplicitFirstFrame,isRowFrame} from './frameLinks';
 import {
   VIDEO_PROJECT_REVISION_SCHEMA_VERSION,
   cloneVideoProject,
@@ -20,7 +24,7 @@ import {
   type VideoProjectBrief,
   type VideoProjectRevision
 } from "./model";
-import { invalidateDraftPath as invalidateNodePath, validateStudioGraph } from "./graph";
+import { capabilityKey,invalidateDraftPath as invalidateNodePath, validateStudioGraph } from "./graph";
 import { readTimedShot, storyboardEditRoots } from './timedShots';
 import { parseVideoProject, parseVideoProjectRevision } from "./schema";
 import { validateStudioTimeline } from "./timeline";
@@ -32,6 +36,7 @@ export type ProjectOperation =
   | { type: "removeNode"; nodeId: string }
   | { type: "moveNode"; nodeId: string; position: StudioPosition }
   | { type: "setNodeParams"; nodeId: string; params: JsonObject }
+  | ({ type: "reviewImageInputs"; nodeId: string } & ImageInputReview)
   | { type: "setNodeInput"; nodeId: string; portId: string; bindings: StudioInputBinding[] }
   | { type: "bindProvider"; nodeId: string; binding?: ProviderBinding }
   | { type: "connectPorts"; edge: StudioEdge }
@@ -127,6 +132,18 @@ function applyOperation(project: VideoProject, operation: ProjectOperation): Vid
     case "setNodeParams": {
       const node = nodeById(project, operation.nodeId);
       const params = structuredClone(operation.params);
+      if(JSON.stringify(node.params)===JSON.stringify(params))return project;
+      if(node.capabilityId==='asset.import'&&Array.isArray(params.assetIds)){
+        const ids=params.assetIds;
+        if(!ids.every((id):id is string=>typeof id==='string'&&Object.hasOwn(project.assetIndex,id)))
+          throw Error('导入节点引用了不存在的素材。');
+        node.params=params;
+        if(JSON.stringify(node.outputAssetIds)===JSON.stringify(ids))return project;
+        node.outputAssetIds=[...ids];
+        node.status=ids.length?'succeeded':'draft';
+        delete node.lastSuccessfulHash;
+        return invalidateNodePath(project,[node.id],true);
+      }
       if(node.capabilityId==='storyboard.text'&&typeof node.params.boardId==='string'&&typeof params.prompt==='string'){
         const board=nodeById(project,node.params.boardId);
         if(board.params.shotScriptId)return applyOperation(project,{type:'setNodeParams',nodeId:board.id,
@@ -186,7 +203,11 @@ function applyOperation(project: VideoProject, operation: ProjectOperation): Vid
       node.params = params;
       return roots.length ? invalidateNodePath(project, roots) : project;
     }
+    case 'reviewImageInputs':
+      applyImageInputReview(project,nodeById(project,operation.nodeId),operation);
+      return invalidateNodePath(project,[operation.nodeId]);
     case "setNodeInput":
+      if(JSON.stringify(nodeById(project,operation.nodeId).inputs[operation.portId]??[])===JSON.stringify(operation.bindings))return project;
       nodeById(project, operation.nodeId).inputs[operation.portId] = structuredClone(operation.bindings);
       return invalidateNodePath(project, [operation.nodeId]);
     case "bindProvider": {
@@ -200,20 +221,34 @@ function applyOperation(project: VideoProject, operation: ProjectOperation): Vid
     case "connectPorts":
       project.graph.edges.push({ ...operation.edge });
       if(isRowFrame(operation.edge,project.graph.nodes.find(n=>n.id===operation.edge.sourceNodeId)))return project;
+      if(operation.edge.targetPortId==='image'&&project.graph.nodes.some(n=>n.id===operation.edge.targetNodeId&&hasExplicitFirstFrame(n)))return project;
       return invalidateNodePath(project, [operation.edge.targetNodeId]);
     case "disconnectPorts": {
       const edge = project.graph.edges.find(item => item.id === operation.edgeId);
       if (!edge) throw new Error(`Video project edge ${operation.edgeId} was not found.`);
       project.graph.edges = project.graph.edges.filter(item => item.id !== operation.edgeId);
       if(isRowFrame(edge,project.graph.nodes.find(n=>n.id===edge.sourceNodeId)))return project;
+      const target=nodeById(project,edge.targetNodeId);
+      if(edge.targetPortId==='image'&&Array.isArray(target.params.imageAnchors))target.params.imageAnchors=target.params.imageAnchors.filter(r=>!r||typeof r!=='object'||Array.isArray(r)||r.edgeId!==edge.id);
+      if(edge.targetPortId==='image'&&hasExplicitFirstFrame(target)){
+        if(target.params.firstFrameSourceNodeId!==edge.sourceNodeId)return project;
+        delete target.params.firstFrameSourceNodeId;
+        delete target.params.firstFrameAssetId;
+      }
       return invalidateNodePath(project, [edge.targetNodeId]);
     }
     case "upsertAsset": {
-      const existed = Boolean(project.assetIndex[operation.asset.id]);
-      project.assetIndex[operation.asset.id] = structuredClone(operation.asset);
-      return existed
-        ? invalidateNodePath(project, directlyBoundNodeIds(project, new Set([operation.asset.id])))
-        : project;
+      const asset=operation.asset,prior=project.assetIndex[asset.id];
+      if(prior&&imageSourceVersion(prior)!==imageSourceVersion(asset))for(const node of project.graph.nodes)anchoredSourceChanged(node,asset.id);
+      project.assetIndex[asset.id]=structuredClone(asset);
+      const payload=(value:StudioAsset)=>[value.kind,value.uri,value.localVideoUri,value.checksum,value.text,
+        value.mimeType,value.width,value.height,value.durationSeconds];
+      if(!prior||JSON.stringify(payload(prior))===JSON.stringify(payload(asset)))return project;
+      const owners=project.graph.nodes.filter(node=>node.outputAssetIds.includes(asset.id));
+      if(owners.length)invalidateNodePath(project,owners.map(node=>node.id),true);
+      const affected=directlyBoundNodeIds(project,new Set([asset.id]));
+      for(const node of project.graph.nodes)if(node.params.firstFrameAssetId===asset.id)affected.push(node.id);
+      return invalidateNodePath(project,affected);
     }
     case "selectAssetCandidate": {
       const candidates = Object.values(project.assetIndex).filter(
@@ -227,9 +262,10 @@ function applyOperation(project: VideoProject, operation: ProjectOperation): Vid
       for (const candidate of candidates) candidate.selected = candidate.id === operation.assetId;
       const affected = new Set<string>();
       for (const node of project.graph.nodes) {
-        for (const bindings of Object.values(node.inputs)) {
+        const pinned=explicitImageAnchorIds(node);
+        for (const [port,bindings] of Object.entries(node.inputs)) {
           for (const binding of bindings) {
-            if (binding.kind === "asset" && previouslySelectedIds.has(binding.assetId)) {
+            if (binding.kind === "asset" && previouslySelectedIds.has(binding.assetId) && !(port==='image'&&pinned.has(binding.assetId))) {
               binding.assetId = operation.assetId;
               affected.add(node.id);
             }
@@ -357,13 +393,40 @@ export function applyProjectPatch(
   }
 
   let next = cloneVideoProject(project);
+  let guarded=cloneVideoProject(project);
   for (const operation of proposal.operations) {
+    if(operation.type==='reviewImageInputs')preserveImageAnchorGuards(guarded,next);
+    const cut=operation.type==='disconnectPorts'?next.graph.edges.find(edge=>edge.id===operation.edgeId):undefined;
     next = applyOperation(next, operation);
+    if(operation.type==='reviewImageInputs')guarded=cloneVideoProject(next);
+    // Only a deliberately detached required input may become incomplete.
+    // Preserve validation errors for unrelated edits on malformed projects.
+    if(cut){
+      const target=nodeById(next,cut.targetNodeId);
+      const port=capabilities.get(capabilityKey(target.capabilityId,target.capabilityVersion))?.inputPorts.find(p=>p.id===cut.targetPortId);
+      const localPrompt=port?.id==='prompt'&&target.capabilityId==='image.generate'&&
+        typeof target.params.prompt==='string'&&target.params.prompt.trim();
+      if(port?.required&&!localPrompt&&target.status==='stale'&&!target.inputs[port.id]?.length&&
+         !next.graph.edges.some(e=>e.targetNodeId===target.id&&e.targetPortId===port.id))target.status='blocked';
+    }
+    if(operation.type==='connectPorts'||operation.type==='setNodeInput'){
+      const id=operation.type==='connectPorts'?operation.edge.targetNodeId:operation.nodeId;
+      const target=next.graph.nodes.find(node=>node.id===id);
+      if(target?.status==='blocked'&&target.outputAssetIds.length){
+        const ports=capabilities.get(capabilityKey(target.capabilityId,target.capabilityVersion))?.inputPorts??[];
+        if(ports.every(port=>!port.required||target.inputs[port.id]?.length||
+          next.graph.edges.some(e=>e.targetNodeId===target.id&&e.targetPortId===port.id)))target.status='stale';
+      }
+    }
   }
+
+  preserveImageAnchorGuards(guarded,next);
 
   next.headRevision = options.revisionId;
   next.updatedAt = options.now;
   next = parseVideoProject(next);
+  // Locks are snapshots of user-approved instructions, independent of later card edits.
+  for(const node of next.graph.nodes)assertVisualLocks(next,node);
 
   const graphResult = validateStudioGraph(next, capabilities);
   const timelineResult = validateStudioTimeline(next);

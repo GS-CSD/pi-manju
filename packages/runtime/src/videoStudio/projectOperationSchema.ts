@@ -19,7 +19,7 @@ import {
 } from "./schema";
 
 export const PROJECT_OPERATION_TYPES = [
-  "setBrief", "addNode", "removeNode", "moveNode", "setNodeParams", "setNodeInput", "bindProvider",
+  "setBrief", "addNode", "removeNode", "moveNode", "setNodeParams", "reviewImageInputs", "setNodeInput", "bindProvider",
   "connectPorts", "disconnectPorts", "upsertAsset", "selectAssetCandidate", "addTrack", "setTrackState", "reorderTracks", "removeTrack",
   "addClip", "moveClip", "trimClip", "removeClip", "setTransition", "setCaption",
   "setClipTransform", "setClipMotion", "setClipVisualFades", "setClipDissolve", "setRenderSettings"
@@ -49,6 +49,10 @@ export const projectOperationSchema = z.discriminatedUnion("type", [
     position: z.object({ x: z.number().finite(), y: z.number().finite() }).strict()
   }).strict(),
   z.object({ type: z.literal("setNodeParams"), nodeId: idSchema, params: jsonObjectSchema }).strict(),
+  z.object({type:z.literal('reviewImageInputs'),nodeId:idSchema,
+    decisions:z.array(z.object({key:z.string().min(1).max(500),action:z.enum(['keep','remove'])}).strict()).max(1000),
+    confirmations:z.array(z.object({assetId:idSchema,sourceVersion:z.string().min(1).max(20000),checksum:z.string().regex(/^[a-f0-9]{64}$/)}).strict()).max(30)
+  }).strict(),
   z.object({
     type: z.literal("setNodeInput"), nodeId: idSchema, portId: idSchema,
     bindings: z.array(inputBindingSchema).max(500)

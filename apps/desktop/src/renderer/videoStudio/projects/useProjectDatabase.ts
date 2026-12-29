@@ -1,3 +1,4 @@
+import {readAdmission} from '../agents/readAdmission';
 import { useCallback, useEffect, useRef, useState } from "react";
 import { parseVideoProject, type VideoProject } from "@jarvis/runtime/videoStudio/browser";
 import type { VideoStudioBridge } from "../../../videoStudioBridge";
@@ -7,7 +8,9 @@ import { browserProjectStorage, readProjectHistorySnapshot } from "./projectHist
 import {assertNoLocalProjectTasks, deleteProjectBrowserData} from './deleteProjectBrowserData';
 import {isBrowserProjectDeleted} from './projectDeletionMarker';
 import type {ProjectCard} from '../../../studioProjectInfo';
-export const DATABASE_PENDING_KEY = "jarvis.videoStudio.pendingDatabase.v1";
+import {DraftWriter,confirmed,readDrafts,draftPrefix,DATABASE_PENDING_KEY,type Draft} from './pendingDrafts';
+import {prepareHistoryProject} from './projectHistory';
+export {DATABASE_PENDING_KEY};
 export function hasMeaningfulProject(project: VideoProject) {
   return project.id !== "project_current" || Boolean(project.production) || project.timeline.tracks.length > 0 || Boolean(project.brief.durationSeconds || project.brief.aspectRatio || project.brief.style) || (project.budget.limitCents ?? 0) > 0 || project.graph.nodes.length > 0 || Object.keys(project.assetIndex).length > 0 || project.timeline.clips.length > 0 || project.title !== "未命名视频" || project.brief.prompt !== "等待用户定义视频需求";
 }
@@ -22,7 +25,26 @@ export function useProjectDatabase(project: VideoProject, bridge: VideoStudioBri
   const hydrate = useRef(onHydrate); hydrate.current = onHydrate;
   const alive = useRef(true), initialized = useRef(false), dirty = useRef(false);
   const versions = useRef(new Map<string, number>()), saved = useRef(new Map<string, string>());
-  const protectedPending = useRef<string | null>(null);
+  const rejectedVersions=useRef(new Map<string,{version:number|null;error:unknown}>());
+  const retiredSceneRevisions=useRef(new Map<string,Set<string>>());
+  const [writer]=useState(()=>new DraftWriter());
+  const [drafts,setDrafts]=useState<Draft[]>([]);
+  const [storageError,setStorageError]=useState('');
+  const [scanError,setScanError]=useState('');
+  const scan=useCallback(()=>{
+    try{
+      const result=readDrafts();
+      setDrafts(result.drafts);
+      setScanError(result.unreadable?'有草稿格式异常，原始内容已保留。':'');
+      return result.drafts;
+    }catch{setScanError('无法读取本机草稿，请检查浏览器存储权限。');return [];}
+  },[]);
+  useEffect(()=>{
+    if(!enabled)return;
+    const changed=(e:StorageEvent)=>{if(!e.key||e.key===DATABASE_PENDING_KEY||e.key.startsWith(draftPrefix))scan();};
+    window.addEventListener('storage',changed);
+    return ()=>window.removeEventListener('storage',changed);
+  },[enabled,scan]);
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const [records, setRecords] = useState<StoredStudioProject[]>([]);
   const [status, setStatus] = useState<"loading" | "ready" | "error">(enabled ? "loading" : "ready");
@@ -30,51 +52,50 @@ export function useProjectDatabase(project: VideoProject, bridge: VideoStudioBri
   const [attempt, setAttempt] = useState(0);
   const accept = useCallback((library: ProjectLibrary) => {
     for (const record of library.projects) { versions.current.set(record.project.id, record.version); saved.current.set(record.project.id, JSON.stringify(record.project)); }
-    if (alive.current) { setRecords(library.projects); setWarnings([...library.warnings, ...(protectedPending.current ? ["有未处理的数据库提交恢复备份，已保留原始内容，请先导出并核对。"] : [])]); }
+    if (alive.current) { setRecords(library.projects); setWarnings(library.warnings); }
   }, []);
   const pendingBackup = useCallback((input: SaveStoredProjectInput) => {
-    try {
-      if (isBrowserProjectDeleted(input.project.id)) return;
-      const existing = localStorage.getItem(DATABASE_PENDING_KEY);
-      if (existing && (existing === protectedPending.current || JSON.parse(existing).project?.id !== input.project.id)) return;
-      localStorage.setItem(DATABASE_PENDING_KEY, JSON.stringify(input));
-    } catch { /* DB failures remain visible; beforeunload still warns if unacknowledged. */ }
-  }, []);
-  const clearPending = useCallback((input: SaveStoredProjectInput) => {
-    try {
-      const raw = localStorage.getItem(DATABASE_PENDING_KEY);
-      if (raw && JSON.stringify(JSON.parse(raw).project) === JSON.stringify(input.project)) { localStorage.removeItem(DATABASE_PENDING_KEY); protectedPending.current = null; }
-    } catch { /* Never replace an unreadable recovery record. */ }
-  }, []);
+    try { const draft=writer.write(input);setStorageError('');return draft; }
+    catch {setStorageError('本机草稿备份失败，请保持页面打开，检查存储空间或下载当前项目。');}
+  }, [writer]);
+  const clearPending = useCallback((draft?:Draft) => {
+    try { if(draft)writer.acknowledge(draft); }
+    catch {setStorageError('项目已保存，但本机草稿清理失败，请重新核对。');}
+    if(alive.current)scan();
+  }, [writer,scan]);
   useEffect(() => {
     if (!enabled) return;
+    const reads=new AbortController();
     let disposed = false; alive.current = true; initialized.current = false; setStatus("loading");
+    rejectedVersions.current.clear(); // A newly admitted host/library owns its CAS scope.
+    retiredSceneRevisions.current.clear();
     const initial = latest.current;
     const before = JSON.stringify(initial);
     const legacy = readProjectHistorySnapshot(browserProjectStorage);
-    let pending: SaveStoredProjectInput | undefined;
-    try {
-      const raw = localStorage.getItem(DATABASE_PENDING_KEY);
-      if (raw) { protectedPending.current = raw; const value = JSON.parse(raw); pending = { ...value, project: parseVideoProject(value.project) }; }
-    } catch { legacy.warnings.push("数据库提交前的本机恢复备份无法读取，原始内容已保留。"); }
+    const pending=scan();
     const candidates = [...(hasMeaningfulProject(initial) ? [initial] : []), ...legacy.projects.filter(p => p.id !== initial.id)];
-    void bridge!.loadProjectLibrary!({ projects: candidates, removedIds: legacy.removedIds, ...(hasMeaningfulProject(initial) ? { currentProjectId: initial.id } : {}), ...(pending ? { pending } : {}) }).then(async library => {
+    void bridge!.loadProjectLibrary!({ projects: candidates, removedIds: legacy.removedIds, ...(hasMeaningfulProject(initial) ? { currentProjectId: initial.id } : {}) }).then(async library => {
       if (disposed) return;
-      if (pending && library.projects.some(p => JSON.stringify(p.project) === JSON.stringify(pending!.project))) clearPending(pending);
+      // The host must not auto-select or auto-commit an emergency copy.
       accept({ ...library, warnings: [...legacy.warnings, ...library.warnings] });
       const selected = library.projects.find(p => p.project.id === library.activeProjectId) ?? (hasMeaningfulProject(initial) ? library.projects.find(p => p.project.id === initial.id) : undefined) ?? library.projects[0];
       // Resolve host task ownership before normal history recovery can rewrite its source revision.
       const getTask = bridge?.getNodeAgentTask ?? bridge?.getFullSceneAutomation;
-      const task = selected && getTask ? await getTask({ projectId: selected.project.id }) : undefined;
+      // The controller retries read-only discovery while holding the editor lock.
+      // An unavailable task service must never be classified as database corruption.
+      const task = selected && getTask
+        ? await readAdmission(()=>getTask({projectId:selected.project.id}),reads.signal).catch(()=>null)
+        : undefined;
+      if(disposed)return;
       // A temporarily unavailable renderer must not make a healthy project library unreadable.
       // Preserve the host revision until ownership can be established.
       const motion = selected && bridge?.getCodeMotionRender
-        ? await bridge.getCodeMotionRender({projectId:selected.project.id}).catch(() => ({status:'unknown'}))
+        ? await readAdmission(()=>bridge.getCodeMotionRender!({projectId:selected.project.id}),reads.signal).catch(() => ({status:'unknown'}))
         : undefined;
       if (disposed) return;
       initialized.current = true;
       if (selected && JSON.stringify(latest.current) === before) {
-        const preserveHostRevision = motion?.status==='unknown' || motion?.status==='running' || task?.projectId === selected.project.id && (task.status === 'running' || task.settling);
+        const preserveHostRevision = pending.some(d=>d.project.id===selected.project.id) || task===null || (!!task&&task.projectId!==selected.project.id) || motion?.status==='unknown' || motion?.status==='running' || task?.projectId === selected.project.id && (task.status === 'running' || task.settling);
         hydrate.current(selected.project, preserveHostRevision ? { preserveHostRevision: true } : undefined);
       }
       setStatus("ready"); setError("");
@@ -86,34 +107,64 @@ export function useProjectDatabase(project: VideoProject, bridge: VideoStudioBri
           "本机项目数据库读取失败，请保留当前编辑，检查数据目录读写权限和磁盘空间后重试。不要删除数据库。");
       }
     });
-    return () => { disposed = true; };
-  }, [enabled, bridge, attempt, accept, clearPending]);
+    return () => { disposed = true; reads.abort(); };
+  }, [enabled, bridge, attempt, accept, scan]);
 
-  const persist = useCallback((value: VideoProject, makeActive = false): Promise<StoredStudioProject> => {
+  const persist = useCallback((value: VideoProject, makeActive = false, scene?:{guard:()=>boolean;backup:true;commit?:(record:StoredStudioProject)=>void}): Promise<StoredStudioProject> => {
     const serialized = JSON.stringify(value);
     const next = queue.current.then(async () => {
       if (!initialized.current || !bridge?.saveStoredProject) throw new Error("数据库尚未加载完成，未写入项目。");
-      if (isBrowserProjectDeleted(value.id)) throw new Error('项目已删除，旧页面不能继续保存，请返回项目中心。');
+      try {
+        if (isBrowserProjectDeleted(value.id)) throw new Error('项目已删除，旧页面不能继续保存，请返回项目中心。');
+      } catch (cause) {
+        if (alive.current) setStorageError('无法确认项目存储状态，已暂停写入。请先下载当前项目。');
+        throw cause;
+      }
       const expectedVersion = versions.current.get(value.id) ?? null;
       const input = { project: value, expectedVersion, makeActive };
+      if(scene&&!scene.guard())throw Error('场景所属工作区已变化，未提交保存。');
+      // A flush can have captured the old workspace while a detached scene save
+      // was awaiting its response. It must never reuse the newly accepted CAS.
+      if(!scene&&retiredSceneRevisions.current.get(value.id)?.has(value.headRevision))throw Error('场景已有较新保存回执，旧工作区保存请求已作废。');
       if (!makeActive && saved.current.get(value.id) === serialized) {
         return { project: value, version: expectedVersion!, savedAt: "" };
       }
-      pendingBackup(input);
+      // An older queued save must not regress a newer pagehide snapshot.
+      const draft=!scene?.backup&&latest.current.id===value.id && JSON.stringify(latest.current)!==serialized
+        ? undefined : pendingBackup(input);
       try {
+        const rejected=rejectedVersions.current.get(value.id);
+        if(rejected&&rejected.version===expectedVersion)throw rejected.error;
         const record = await bridge.saveStoredProject(input);
-        versions.current.set(value.id, record.version); saved.current.set(value.id, serialized); clearPending(input);
+        if(!confirmed(record,value))throw Error('保存回执与项目不一致，已保留草稿。');
+        if(scene){
+          if(!scene.guard())throw Error('SCENE_SAVED_SCOPE_CHANGED');
+          const baseline=latest.current.id===value.id?latest.current.headRevision:undefined;
+          scene.commit?.(record); // Publish within the queue, before another save can run.
+          if(baseline&&baseline!==value.headRevision){
+            const retired=retiredSceneRevisions.current.get(value.id)??new Set<string>();retired.add(baseline);
+            while(retired.size>64)retired.delete(retired.values().next().value!);
+            retiredSceneRevisions.current.set(value.id,retired);
+          }
+          latest.current=value;
+        }
+        clearPending(draft);
+        if(!alive.current || (versions.current.get(value.id)??null)!==expectedVersion)return record;
+        versions.current.set(value.id, record.version); saved.current.set(value.id, serialized);
         if (JSON.stringify(latest.current) === serialized) dirty.current = false;
         if (alive.current) { setRecords(old => [record, ...old.filter(p => p.project.id !== value.id)].slice(0, 20)); setError(""); }
         return record;
       } catch (cause) {
-        if (alive.current) setError(cause instanceof Error ? cause.message : "项目数据库保存失败，编辑仍在内存中，请导出备份。");
+        if((cause as {code?:string})?.code==='PROJECT_CONFLICT'||cause instanceof Error&&/PROJECT_CONFLICT|数据库中已有更新的项目版本/.test(cause.message))
+          rejectedVersions.current.set(value.id,{version:expectedVersion,error:cause});
+        if (alive.current) scan();
+        if (alive.current && latest.current.id===value.id) setError(cause instanceof Error ? cause.message : "项目数据库保存失败，编辑仍在内存中，请导出备份。");
         throw cause;
       }
     });
     queue.current = next.catch(() => undefined);
     return next;
-  }, [bridge, pendingBackup, clearPending]);
+  }, [bridge, pendingBackup, clearPending, scan]);
   const flush = useCallback(async (makeActive = true) => {
     if (!hasMeaningfulProject(latest.current)) return true;
     try { await persist(latest.current, makeActive); return true; }
@@ -134,10 +185,10 @@ export function useProjectDatabase(project: VideoProject, bridge: VideoStudioBri
     versions.current.set(id, record.version); saved.current.set(id, JSON.stringify(record.project)); return record.project;
   }, [bridge]);
   // Host writes must never advance our CAS token until the clean editor accepts that exact revision.
-  const adoptHostRevision = useCallback((projectId: string, expectedRevision: string, desiredRevision: string) => {
+  const adoptHostRevision = useCallback((projectId: string, expectedRevision: string, desiredRevision: string, canAdopt?: () => boolean) => {
     const next = queue.current.then(async () => {
       const check = () => {
-        if (!initialized.current || !alive.current || isBrowserProjectDeleted(projectId) || latest.current.id !== projectId
+        if (canAdopt?.() === false || !initialized.current || !alive.current || isBrowserProjectDeleted(projectId) || latest.current.id !== projectId
           || latest.current.headRevision !== expectedRevision || saved.current.get(projectId) !== JSON.stringify(latest.current)) {
           throw new Error('本地有未保存编辑或版本已改变，已保留本地内容，请停止任务并核对。');
         }
@@ -166,15 +217,18 @@ export function useProjectDatabase(project: VideoProject, bridge: VideoStudioBri
       if (current && saved.current.get(record.project.id) !== JSON.stringify(latest.current)) throw new Error("当前项目仍有未保存编辑，请返回工作区保存后再修改信息。");
       const value = applyProjectInfo(record.project, info, new Date().toISOString(), `revision_${crypto.randomUUID()}`);
       const input = { project: value, expectedVersion: record.version, makeActive: false };
-      if (current) pendingBackup(input);
-      const result = await bridge.saveStoredProject(input);
-      versions.current.set(value.id, result.version); saved.current.set(value.id, JSON.stringify(result.project)); clearPending(input);
-      if (current) { latest.current = result.project; dirty.current = false; update.current?.(result.project); }
+      const draft=pendingBackup(input);
+      const result = await bridge.saveStoredProject(input).catch(error=>{scan();throw error;});
+      if(!confirmed(result,value)){scan();throw Error('项目信息回执不匹配，已保留草稿。');}
+      clearPending(draft);
+      if(!alive.current || (versions.current.get(value.id)??record.version)!==record.version)return result;
+      versions.current.set(value.id, result.version); saved.current.set(value.id, JSON.stringify(result.project));
+      if (current && latest.current.id===value.id && !dirty.current) { latest.current = result.project; dirty.current = false; update.current?.(result.project); }
       if (alive.current) { setRecords(old => [result, ...old.filter(row => row.project.id !== value.id)].slice(0, 20)); setError(""); }
       return result;
     });
     queue.current = next.catch(() => undefined); return next;
-  }, [bridge, pendingBackup, clearPending]);
+  }, [bridge, pendingBackup, clearPending, scan]);
   const archive = useCallback((record: { id: string; version: number }) => {
     const next = queue.current.then(async () => {
       if (!initialized.current || !bridge?.removeStoredProject) throw new Error("数据库尚未就绪。");
@@ -195,9 +249,9 @@ export function useProjectDatabase(project: VideoProject, bridge: VideoStudioBri
       if (latest.current.id === record.id) {
         latest.current = empty; dirty.current = false; update.current?.(empty);
       }
-      versions.current.delete(record.id); saved.current.delete(record.id);
+      versions.current.delete(record.id); saved.current.delete(record.id);rejectedVersions.current.delete(record.id);retiredSceneRevisions.current.delete(record.id);
       await deleteProjectBrowserData(record.id);
-      if (protectedPending.current && localStorage.getItem(DATABASE_PENDING_KEY) === null) protectedPending.current = null;
+      scan();
       const completed = await bridge.finishStoredProjectDeletion(input);
       if (completed.id !== record.id || completed.status !== 'deleted') throw new Error('删除尚未完成，请重试。');
       if (alive.current) { setRecords(old => old.filter(row => row.project.id !== record.id)); setError(''); }
@@ -210,9 +264,10 @@ export function useProjectDatabase(project: VideoProject, bridge: VideoStudioBri
     if (!enabled || status !== "ready") return;
     dirty.current = hasMeaningfulProject(project) && saved.current.get(project.id) !== JSON.stringify(project);
     if (options.suspended || !dirty.current) return;
+    pendingBackup({project,expectedVersion:versions.current.get(project.id)??null,makeActive:false});
     const timer = setTimeout(() => { void flush(false); }, 500);
     return () => clearTimeout(timer);
-  }, [project, enabled, status, flush, options.suspended]);
+  }, [project, enabled, status, flush, options.suspended,pendingBackup]);
   useEffect(() => {
     if (!enabled) return;
     alive.current = true;
@@ -231,5 +286,38 @@ export function useProjectDatabase(project: VideoProject, bridge: VideoStudioBri
       window.removeEventListener("beforeunload", leaving); window.removeEventListener("pagehide", backupAndFlush); document.removeEventListener("visibilitychange", hidden);
     };
   }, [enabled, pendingBackup, flush]);
-  return { enabled, status: enabled ? status : "ready" as const, error: enabled ? error : "", warnings, records, flush, persist, refresh, get, adoptHostRevision, remove, updateInfo, archive, deleteProject, retry: () => setAttempt(n => n + 1) };
+  const recover=useCallback((draft:Draft)=>{
+    const next=queue.current.then(async()=>{
+      const id=draft.project.id, before=latest.current;
+      function check(){
+        if(!alive.current||!initialized.current||isBrowserProjectDeleted(id)||localStorage.getItem(draft.key)!==draft.raw)
+          throw Error('草稿已发生变化，请刷新核对。');
+        if(latest.current!==before||dirty.current)throw Error('当前编辑尚未保存或已改变，请保留草稿后重试。');
+      }
+      check();
+      if(!bridge?.getStoredProject||!bridge.saveStoredProject)throw Error('数据库尚未连接。');
+      const stored=await bridge.getStoredProject(id);
+      check();
+      if(stored&&confirmed(stored,draft.project)){clearPending(draft);return '已确认数据库中有相同内容。';}
+      if((stored?.version??null)!==draft.expectedVersion)throw Error('版本冲突，数据库未被覆盖。已保留副本，可下载核对。');
+      const task=await (bridge.getNodeAgentTask??bridge.getFullSceneAutomation)?.({projectId:id});
+      const motion=await bridge.getCodeMotionRender?.({projectId:id});
+      check();
+      if(task&&(task.projectId!==id||task.status==='running'||task.settling)||motion?.status==='running')
+        throw Error('后台任务尚未结束，已保留草稿。');
+      const restored=prepareHistoryProject(draft.project,new Date().toISOString());
+      restored.headRevision='revision_'+crypto.randomUUID();
+      const record=await bridge.saveStoredProject({project:restored,expectedVersion:draft.expectedVersion,makeActive:false});
+      if(!confirmed(record,restored))throw Error('恢复回执不匹配，已保留草稿。');
+      clearPending(draft);
+      if(!alive.current||latest.current!==before||dirty.current)return '草稿已落库，当前编辑已改变，请重新打开项目核对。';
+      versions.current.set(id,record.version);saved.current.set(id,JSON.stringify(record.project));
+      if(before.id===id){latest.current=record.project;hydrate.current(record.project,{preserveHostRevision:true});}
+      setRecords(old=>[record,...old.filter(p=>p.project.id!==id)]);
+      setError('');
+      return '已恢复「'+restored.title+'」，请重新审阅后再执行。';
+    });
+    queue.current=next.catch(()=>undefined);return next;
+  },[bridge,clearPending]);
+  return { drafts, recover, scan, current:project, backupError:storageError||scanError, enabled, status: enabled ? status : "ready" as const, error: enabled ? error : "", warnings, records, flush, persist, refresh, get, adoptHostRevision, remove, updateInfo, archive, deleteProject, retry: () => setAttempt(n => n + 1) };
 }

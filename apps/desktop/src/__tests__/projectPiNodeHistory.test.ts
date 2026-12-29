@@ -1,6 +1,7 @@
 // @vitest-environment node
+import { removeTestDatabase } from "./removeTestDatabase";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createEmptyVideoProject, type StudioNode } from "@jarvis/runtime/videoStudio/browser";
@@ -11,7 +12,7 @@ const node = (title = "Image"): StudioNode => ({ id: "same-node", title, capabil
 const project = (id: string) => createEmptyVideoProject({ id, title: id, prompt: "Keep", createdAt: "2026-09-15T00:00:00Z", initialRevisionId: "r" });
 function open() { const db = createProjectDatabase(path.join(root, "projects.sqlite")); stores.push(db); return db; }
 beforeEach(async () => { root = await mkdtemp(path.join(os.tmpdir(), "jarvis-project-pi-")); stores = []; });
-afterEach(async () => { for (const db of stores) await db.close(); await rm(root, { recursive: true, force: true }); });
+afterEach(async () => { for (const db of stores) await db.close(); await removeTestDatabase(root); });
 describe("project Pi identities and node history", () => {
   it("creates distinct stable identities and restores them after restart without copying context", async () => {
     const db = open(); await db.load({ projects: [project("a"), project("b")] });

@@ -1,7 +1,11 @@
+export * from './assetAgent';
+export * from './imageReferenceSafety';
+export * from './imageInputReview';
 export * from "./model";
 export * from "./director";
 export * from "./blender";
 export * from "./webModeling";
+export * from "./blenderProduction";
 export * from "./fullBlenderScene";
 export * from "./sceneReviewIdentity";
 export * from "./mediaReviewIdentity";
@@ -23,6 +27,7 @@ export * from "./dynamicTemplates";
 export * from "./productionFlow";
 export * from "./nodeAgents";
 export * from "./workflow";
+export * from "./remoteJob";
 export * from "./textAdapter";
 export * from "./shotTable";
 export * from "./continuity";
@@ -56,3 +61,4 @@ export * from './libtvBindings';
 
 export * from './scriptCast';
 export * from './portraitPlan';
+export * from './visualLocks';

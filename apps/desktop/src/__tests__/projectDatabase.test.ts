@@ -1,27 +1,42 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
-import { Session } from "node:inspector/promises";
+import { mkdtemp, readFile, stat } from "node:fs/promises";
+import { removeTestDatabase } from "./removeTestDatabase";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { createClient } from "@libsql/client/sqlite3";
 import { createEmptyVideoProject } from "@jarvis/runtime/videoStudio/browser";
-import { createProjectDatabase } from "../projectDatabase";
+import { acquireProjectDatabase,createProjectDatabase } from "../projectDatabase";
 const NOW = "2026-09-15T00:00:00Z";
+it('recovers transient Windows open errors, bounds retries and does not retry permission failures',async()=>{
+  let count=0;
+  const busy=Object.assign(Error('busy'),{code:'EBUSY'});
+  const value=await acquireProjectDatabase(async()=>{if(++count<3)throw busy;return 'ready';});
+  expect(value).toBe('ready');expect(count).toBe(3);
+  count=0;
+  await expect(acquireProjectDatabase(async()=>{count++;throw busy;})).rejects.toBe(busy);
+  expect(count).toBe(4);
+  count=0;
+  await expect(acquireProjectDatabase(async()=>{count++;throw Object.assign(Error('permission denied'),{code:'EPERM'});})).rejects.toThrow('permission denied');
+  expect(count).toBe(1);
+});
+it('allows reinitialization on the same handle after an early path failure',async()=>{
+  const parent=path.join(directory,'nested');
+  const fs=await import('node:fs/promises');
+  await fs.writeFile(parent,'collision');
+  const db=createProjectDatabase(path.join(parent,'projects.sqlite'));stores.push(db);
+  await expect(db.initialize()).rejects.toBeDefined();
+  await fs.unlink(parent);
+  await db.initialize();
+  expect((await db.save({project:project(),expectedVersion:null})).version).toBe(1);
+});
 const project = (id = "p", title = "Video") => createEmptyVideoProject({ id, title, prompt: "Product ad", createdAt: NOW, initialRevisionId: "r" });
 let directory: string;
 let stores: ReturnType<typeof createProjectDatabase>[];
 beforeEach(async () => { directory = await mkdtemp(path.join(os.tmpdir(), "jarvis-project-db-")); stores = []; });
 afterEach(async () => {
   for (const store of stores) await store.close();
-  if (process.platform === "win32") {
-    // libSQL detaches transaction connections; Windows locks their files until finalization.
-    const session = new Session();
-    session.connect();
-    try { await session.post("HeapProfiler.collectGarbage"); }
-    finally { session.disconnect(); }
-  }
-  await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+  await removeTestDatabase(directory);
 });
 function open(filename = path.join(directory, "projects.sqlite")) { const store = createProjectDatabase(filename); stores.push(store); return store; }
 describe("local SQLite project library", () => {
@@ -104,7 +119,10 @@ describe("local SQLite project library", () => {
   });
   it("archives history without deleting its snapshot and prevents legacy resurrection", async () => {
     const db = open(); await db.load({ projects: [project("current"), project("old")], currentProjectId: "current" });
+    expect(await db.hasActiveProject("old")).toBe(true);
+    expect(await db.hasActiveProject("missing")).toBe(false);
     await db.remove({ id: "old", expectedVersion: 1 });
+    expect(await db.hasActiveProject("old")).toBe(false);
     const library = await db.load({ projects: [project("old")] });
     expect(library.projects.map(p => p.project.id)).toEqual(["current"]);
     await expect(db.save({ project: project("old"), expectedVersion: 2 })).rejects.toMatchObject({ code: "PROJECT_ARCHIVED" });

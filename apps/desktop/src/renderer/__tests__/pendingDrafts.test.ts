@@ -1,0 +1,40 @@
+import {afterEach,expect,it,vi} from 'vitest';
+import {createEmptyVideoProject} from '@jarvis/runtime/videoStudio/browser';
+import {DATABASE_PENDING_KEY,DraftWriter,readDrafts,confirmed} from '../videoStudio/projects/pendingDrafts';
+import {deleteProjectBrowserData} from '../videoStudio/projects/deleteProjectBrowserData';
+vi.mock('../videoStudio/localAssetStore',()=>({deleteLocalProjectAssets:async()=>{}}));
+const entry=(id:string,title='内容')=>({project:createEmptyVideoProject({id,title,prompt:'test',createdAt:'2026-01-01T00:00:00Z',initialRevisionId:'r1'}),expectedVersion:1});
+afterEach(()=>{vi.restoreAllMocks();localStorage.clear();});
+it('isolates same-project identical snapshots, cloned tabs, new documents and exact project deletion',async()=>{
+ const a=new DraftWriter(),b=new DraftWriter();
+ const first=a.write(entry('p'))!;
+ const second=b.write(entry('p'))!;
+ a.write(entry('p2'));
+ const reopened=new DraftWriter();
+ reopened.write(entry('p'));
+ expect(readDrafts().drafts).toHaveLength(4);
+ a.acknowledge(first);
+ expect(localStorage.getItem(second.key)).toBe(second.raw);
+ await deleteProjectBrowserData('p');
+ expect(readDrafts().drafts.map(d=>d.project.id)).toEqual(['p2']);
+});
+it('preserves legacy bytes, unreadable data and A-B-A changes against late acknowledgement',()=>{
+ const writer=new DraftWriter();
+ const legacy=JSON.stringify(entry('p'));
+ localStorage.setItem(DATABASE_PENDING_KEY,legacy);
+ const first=writer.write(entry('p'))!;
+ writer.write(entry('p','B'));const third=writer.write(entry('p'))!;
+ writer.acknowledge(first);
+ expect(localStorage.getItem(third.key)).toBe(third.raw);
+ expect(localStorage.getItem(DATABASE_PENDING_KEY)).toBe(legacy);
+ localStorage.setItem(DATABASE_PENDING_KEY,'{');
+ expect(readDrafts().unreadable).toBe(true);
+ expect(localStorage.getItem(DATABASE_PENDING_KEY)).toBe('{');
+ expect(confirmed({...entry('other'),version:2,savedAt:''},first.project)).toBe(false);
+});
+it('keeps last good copy when a replacement exceeds quota',()=>{
+ const writer=new DraftWriter(),first=writer.write(entry('p'))!;
+ vi.spyOn(Storage.prototype,'setItem').mockImplementation(()=>{throw Error('quota');});
+ expect(()=>writer.write(entry('p','B'))).toThrow('quota');
+ expect(localStorage.getItem(first.key)).toBe(first.raw);
+});

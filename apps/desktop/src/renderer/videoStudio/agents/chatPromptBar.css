@@ -1,3 +1,140 @@
+/* Scope overrides to the open sidebar, above the shared filmcraft surface rules. */
+.video-studio-workspace.canvas-first.filmcraft-editor > .studio-chat-panel:not([hidden]) {
+  --mint: #bcf3d6;
+  --ink: #f6f3ec;
+  --secondary: #acafb5;
+  --surface: #101216;
+  --raised: #21252b;
+  --hairline: #30343a;
+  background: var(--surface);
+  color: var(--ink);
+  color-scheme: dark;
+  overflow-y: auto;
+  scrollbar-width: thin;
+
+  & .studio-chat-header {
+    background: transparent;
+    padding-inline: 14px 10px;
+    gap: 3px;
+    border-bottom: 1px solid var(--hairline);
+  }
+  & .studio-chat-header > div > span {
+    background: transparent;
+    border: none;
+    width: 20px;
+    color: var(--mint);
+  }
+  & .studio-chat-header strong { color: var(--ink); }
+  & .studio-chat-header .studio-icon-button { color: var(--secondary); }
+  & .studio-chat-header .studio-icon-button:enabled:hover { color: var(--ink); background: var(--raised); }
+  & .studio-chat-messages { min-height: 64px; padding: 16px; }
+  & .studio-chat-history-status:has(> .chat-saved:only-child) { padding: 0; margin: 0; border: none; }
+  & .chat-saved,
+  & .studio-project-instance,
+  &:not(:has(.studio-chat-commands, textarea:focus)) .studio-chat-prompt-bar:not(:has(button, .studio-chat-count)) {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    min-height: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  & .studio-chat-message.is-welcome:has(.studio-welcome-copy) { margin: clamp(8px, 6dvh, 60px) 4px 16px; }
+  & .studio-welcome-copy { padding: 0; border: 0; }
+  & .studio-welcome-copy > strong { font-size: 19px; line-height: 1.5; }
+  & .studio-welcome-copy p { color: var(--secondary); margin: 6px 0 18px; }
+  & .studio-welcome-actions { display: grid; gap: 0; }
+  & .studio-welcome-actions button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 11px 4px;
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--hairline);
+    border-radius: 0;
+    color: var(--ink);
+    font-size: 13px;
+  }
+  & .studio-welcome-actions svg:first-child { color: var(--mint); }
+  & .studio-welcome-actions svg:last-child { color: var(--secondary); margin-left: auto; }
+  & .studio-welcome-actions button:enabled:hover { color: var(--mint); background: var(--raised); }
+
+  & .chat-model-setup {
+    display: flex;
+    flex: none;
+    align-items: start;
+    justify-content: space-between;
+    gap: 6px;
+    margin: 4px 14px 0;
+    font-size: 12px;
+    color: var(--secondary);
+  }
+  & .chat-model-setup details { min-width: 0; flex: 1; }
+  & .chat-model-setup :is(summary, button) {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 30px;
+    cursor: pointer;
+  }
+  & .chat-model-setup details[open] svg { transform: rotate(180deg); }
+  & .chat-model-setup details > div {
+    max-height: min(140px, 18dvh);
+    overflow: auto;
+    overflow-wrap: anywhere;
+    scrollbar-width: thin;
+    line-height: 1.6;
+  }
+  & .chat-model-setup p { margin: 0 0 5px; user-select: text; }
+  & .chat-model-setup button {
+    padding: 0 4px;
+    background: none;
+    border: 0;
+    font: inherit;
+    white-space: nowrap;
+    color: var(--mint);
+  }
+  & .chat-model-setup :is(summary, button):hover { color: var(--ink); }
+
+  & .studio-chat-composer {
+    margin: 6px 12px 12px;
+    border: 1px solid #393d44;
+    background: #191c21;
+    box-shadow: none;
+    scrollbar-width: thin;
+  }
+  & .studio-chat-composer:focus-within { border-color: var(--mint); }
+  & .studio-chat-composer textarea[aria-label="Studio prompt"] { padding: 12px; min-height: 68px; }
+  & .studio-chat-composer textarea::placeholder { color: #a7a9af; }
+  & .studio-composer-tools { padding: 0 7px 5px; color: var(--secondary); }
+  & .studio-compact-engine { color: var(--secondary); }
+  & .studio-cost-note { color: var(--secondary); font-size: 11px; }
+  & .studio-agent-script-upload { font-size: 12px; color: var(--ink); }
+  & .studio-chat-composer footer { border-color: var(--hairline); padding: 7px; }
+  & .studio-chat-composer footer :is(.studio-model-trigger, .studio-pi-thinking-control) {
+    background: var(--raised);
+    color: var(--ink);
+    border: 1px solid var(--hairline);
+  }
+  & .studio-chat-composer footer :is(.studio-model-trigger:hover, .studio-pi-thinking-control:focus-within) { border-color: var(--mint); }
+  & .studio-chat-composer footer > button[type=submit] { border: 0; border-radius: 50%; }
+  & .studio-chat-composer footer > button[type=submit]:disabled { background: #30353a; color: #a9afb0; opacity: 1; }
+}
+
+@media (max-height: 600px) {
+  .video-studio-workspace.canvas-first.filmcraft-editor > .studio-chat-panel:not([hidden]) {
+    & .studio-chat-messages { padding-block: 6px; }
+    & .studio-chat-message.is-welcome:has(.studio-welcome-copy) { margin-block: 6px; }
+    & .studio-welcome-copy p { margin: 3px 0 6px; line-height: 1.5; }
+    & .studio-welcome-actions button { padding-block: 6px; }
+    & .studio-chat-composer textarea[aria-label="Studio prompt"] { min-height: 44px; padding-block: 8px; }
+    & .studio-chat-composer { margin-block: 3px 6px; }
+    & .studio-chat-commands { max-height: 23dvh; }
+  }
+}
+
 .studio-chat-panel .studio-chat-messages {
   overscroll-behavior: contain;
   scrollbar-width: thin;

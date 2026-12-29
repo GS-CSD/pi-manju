@@ -1,0 +1,8 @@
+import {z} from 'zod';
+const id=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$/);
+export const assetSearchSchema=z.object({projectId:id,keywords:z.array(z.string().trim().min(1).max(32).regex(/^[\p{L}\p{N} _-]+$/u)).min(1).max(6),online:z.boolean(),provider:z.enum(['polyhaven','ambientcg']).optional(),refresh:z.boolean().optional()}).strict();
+export const assetDownloadSchema=z.object({projectId:id,assetId:z.string().regex(/^(?:[a-z0-9_]{1,100}|acg_[A-Za-z][A-Za-z0-9]{0,79})$/),resolution:z.enum(['2k','4k']),online:z.boolean()}).strict();
+export type AssetCandidate={id:string;name:string;site:'Poly Haven'|'ambientCG';authors:string[];license:'CC0-1.0';licenseUrl:string;sourceUrl:string;preview:string;reason:string;cached:boolean;dimensions?:number[]};
+export type AssetSearchResult={keywords:string[];translated:string[];source:'cached-catalogue'|'live-catalogue';candidates:AssetCandidate[];skipped:string[]};
+export type AssetDownload={id:string;projectId:string;assetId:string;resolution:'2k'|'4k';status:'downloading'|'succeeded'|'cancelled'|'failed';progress:number;message:string;key?:string;cacheHit:boolean;candidate?:AssetCandidate};
+export type PbrCacheRecord={key:string;assetId:string;resolution:'2k'|'4k';candidate:AssetCandidate;files:Array<{channel:'color'|'roughness'|'normal';filename:string;sha256:string;providerMd5?:string;bytes:number;sourceUrl:string}>;createdAt:string;licenseProof?:{provider:'polyhaven'|'ambientcg';assetInfoUrl:string;assetInfoSha256:string;licenseUrl:string;licenseSha256:string;archiveUrl?:string;archiveSha256?:string;statement:string;verifiedAt:string}};

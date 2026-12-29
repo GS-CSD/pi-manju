@@ -1,5 +1,6 @@
+import { removeTestDatabase } from "./removeTestDatabase";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { createEmptyVideoProject, parseVideoProject } from "@jarvis/runtime/videoStudio/browser";
@@ -11,7 +12,7 @@ let directory: string;
 let db: ReturnType<typeof createProjectDatabase>;
 let host: ReturnType<typeof createImageBlasterHost>;
 beforeEach(async () => { directory = await mkdtemp(path.join(os.tmpdir(), "jarvis-blast-host-")); db = createProjectDatabase(path.join(directory, "projects.sqlite")); });
-afterEach(async () => { host?.dispose(); await db.close(); await rm(directory, { recursive: true, force: true }); });
+afterEach(async () => { host?.dispose(); await db.close(); await removeTestDatabase(directory); });
 function png() { const bytes = Buffer.alloc(33); Buffer.from("89504e470d0a1a0a", "hex").copy(bytes); bytes.write("IHDR", 12); bytes.writeUInt32BE(1, 16); bytes.writeUInt32BE(1, 20); return bytes; }
 async function fixture(hosts = ["cdn.example"]) {
   const project = createEmptyVideoProject({ id: "p", title: "Room", prompt: "Room", createdAt: new Date().toISOString(), initialRevisionId: "r1" });

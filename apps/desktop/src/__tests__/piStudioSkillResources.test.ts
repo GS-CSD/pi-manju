@@ -23,6 +23,11 @@ describe('Pi native Studio Skill resources', () => {
       expect(loadSkills).toHaveBeenCalledWith(expect.objectContaining({ includeDefaults: false, skillPaths: [filename] }));
       expect(await scoped.read(filename)).toBe('first instructions');
       expect(await scoped.read('references/scene-design.md')).toBe('design reference');
+      if (process.platform === 'win32') {
+        expect(await scoped.read('references\\scene-design.md')).toBe('design reference');
+        for (const invalid of ['references\\..\\SKILL.md', 'references\\scene-design.md:stream.md', '\\\\server\\share\\file.md'])
+          await expect(scoped.read(invalid)).rejects.toThrow(/registered Studio Skill/);
+      }
       await writeFile(filename, 'revised instructions');
       expect(await scoped.read(filename)).toBe('revised instructions');
       await expect(scoped.read('../auth.json')).rejects.toThrow(/registered Studio Skill/);

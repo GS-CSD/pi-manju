@@ -22,6 +22,11 @@ export type NodeAgentTask = {
 };
 export type NodeAgentTaskContext<I extends NodeAgentTaskStart, T extends NodeAgentTask, S> = {
   task: T; input: I; state: S; stored: StoredStudioProject; fingerprint: string; deadline: number; controller: AbortController;
+  /** Child model sessions share this task's route, budget, cancellation and scope. */
+  roleSession(spec:{
+    authorized:boolean; imageDataUrls?:string[]; onStart?(id:string):Promise<void>; role:string; request:string; project:VideoProject; tools:PiToolDescriptor[];
+    execute(name:string,args:Record<string,string>):Promise<unknown>;
+  }):Promise<PiStudioAgentReply>;
   /** Re-check cancellation, CAS version, revision and adapter fingerprint around every await. */
   current(signal?: AbortSignal): Promise<StoredStudioProject>;
   getProject(id: string): Promise<StoredStudioProject | undefined>;
@@ -31,6 +36,7 @@ export type NodeAgentTaskContext<I extends NodeAgentTaskStart, T extends NodeAge
   live(signal?: AbortSignal): void;
   event(code: string, phase?: string): Promise<void>;
   persist(): Promise<void>;
+  reserveTool(): void;
   /** Cancels native ask and adapter effects, including accepted late submissions. */
   stopEffects(): Promise<void>;
 };
@@ -43,8 +49,11 @@ export type NodeAgentTaskAdapter<I extends NodeAgentTaskStart = NodeAgentTaskSta
   taskSchema: z.ZodType<T, z.ZodTypeDef, any>;
   tools: PiToolDescriptor[];
   request: string;
+  /** Fixed local tools may run without a model request, under the same scope and cancellation. */
+  runLocal?(context:NodeAgentTaskContext<I,T,S>):Promise<boolean>;
   initialImages?(context:NodeAgentTaskContext<I,T,S>):string[]|undefined;
   fingerprint(project: VideoProject): string;
+  workUnits?(task:T):number;
   /** A terminal task.status (completed/needs_attention) finishes locally without an Agent request. */
   prepare(input: I, stored: StoredStudioProject): Promise<{ state: S; task?: Partial<T> }>;
   validateCurrent?(context: NodeAgentTaskContext<I, T, S>): void;

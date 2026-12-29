@@ -1,4 +1,5 @@
-import {mkdtemp,rm} from 'node:fs/promises';
+import {removeTestDatabase} from './removeTestDatabase';
+import {mkdtemp} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {expect,it,vi} from 'vitest';
@@ -20,7 +21,7 @@ it('restores only safe finished calls for the matching project and request after
     expect(rows[0]).toMatchObject({requestId:'pi_request_a',tool:'studio_node_get',status:'completed',durationMs:expect.any(Number),inputSummary:'节点 × 1',outputSummary:'返回结构化结果 · 1 个字段'});
     expect(JSON.stringify(rows)).not.toMatch(/private-input|private-output|execution/);
     expect(await db.loadToolHistory({projectId:'two',requestId:'pi_request_a'})).toEqual([]);
-  }finally{await db.close();await rm(dir,{recursive:true,force:true});}
+  }finally{await db.close();await removeTestDatabase(dir);}
 });
 it('preserves the original tool outcome when archiving fails',async()=>{
  const action=vi.fn(async()=>({done:true}));

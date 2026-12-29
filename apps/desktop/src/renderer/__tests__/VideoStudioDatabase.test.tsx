@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Session } from "node:inspector/promises";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -22,7 +23,21 @@ function project(id: string, title: string) {
 }
 let directory: string; let db: ReturnType<typeof createProjectDatabase>;
 beforeEach(async () => { localStorage.clear(); directory = await mkdtemp(path.join(os.tmpdir(), "jarvis-ui-db-")); db = createProjectDatabase(path.join(directory, "projects.sqlite")); });
-afterEach(async () => { cleanup(); await new Promise(resolve => setTimeout(resolve, 30)); await db.close(); await rm(directory, { recursive: true, force: true }); vi.restoreAllMocks(); localStorage.clear(); });
+afterEach(async () => {
+  cleanup();
+  await new Promise(resolve => setTimeout(resolve, 30));
+  await db.close();
+  vi.restoreAllMocks();
+  localStorage.clear();
+  // Match projectDatabase.test: libSQL's detached transactions hold Windows file locks until GC.
+  if (process.platform === 'win32') {
+    const session = new Session();
+    session.connect();
+    try { await session.post('HeapProfiler.collectGarbage'); }
+    finally { session.disconnect(); }
+  }
+  await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+});
 function bridge() {
   return { loadProjectCatalog: vi.fn(input => db.catalog(input)), loadProjectLibrary: vi.fn((input) => db.load(input)), saveStoredProject: vi.fn((input) => db.save(input)), getStoredProject: vi.fn((id) => db.get(id)), removeStoredProject: vi.fn((input) => db.remove(input)), listProviders: vi.fn().mockResolvedValue([]), listModels: vi.fn().mockResolvedValue([]), listJobs: vi.fn().mockResolvedValue([]), getJob: vi.fn().mockResolvedValue(undefined), submitNode: vi.fn(), resumeNode: vi.fn() };
 }
@@ -36,6 +51,7 @@ describe("database-backed video studio", () => {
     const service=withProjectDeletion(bridge() as unknown as VideoStudioBridge,{directory,projects:db,execution:{assertProjectDeletable:async()=>{},deleteProjectHistory:async()=>{},otherProjectReferences:async()=>[]},isAgentBusy:()=>false});
     const askAi=vi.fn();
     const view=render(<VideoStudio initialProjectCenter askAi={askAi} providerBridge={service}/>);
+    fireEvent.click(await screen.findByRole('button',{name:'更多操作：Delete current'}));
     fireEvent.click(await screen.findByRole('button',{name:'删除项目：Delete current'}));
     const dialog=screen.getByRole('dialog',{name:'确认删除项目'});
     expect(within(dialog).queryByRole('textbox')).toBeNull();
@@ -91,6 +107,7 @@ describe("database-backed video studio", () => {
   it("archives only a confirmed inactive project and does not execute its tasks", async () => {
     await db.load({ projects: [project("a", "Current"), project("b", "Archive me")], currentProjectId: "a" }); const service = bridge();
     render(<VideoStudio initialProjectCenter askAi={vi.fn()} providerBridge={service as unknown as VideoStudioBridge} />);
+    fireEvent.click(await screen.findByRole('button', { name: '更多操作：Archive me' }));
     const archiveButton = await screen.findByRole("button", { name: "归档项目：Archive me" }); fireEvent.click(archiveButton);
     expect(await db.get("b")).toBeDefined(); fireEvent.click(within(screen.getByRole("dialog", { name: "确认归档项目" })).getByRole("button", { name: "确认归档" }));
     await waitFor(() => expect(screen.queryByRole("heading", { name: "Archive me" })).toBeNull()); expect(await db.get("b")).toBeUndefined(); expect((await db.load()).activeProjectId).toBe("a"); expect(service.getJob).not.toHaveBeenCalled(); expect(service.submitNode).not.toHaveBeenCalled();
@@ -132,6 +149,7 @@ describe("database-backed video studio", () => {
     await db.load({ projects: [project("current", "Current"), project("old", "Old")], currentProjectId: "current" });
     render(<VideoStudio askAi={vi.fn()} providerBridge={bridge() as unknown as VideoStudioBridge} />);
     await screen.findByText("Current canvas"); fireEvent.click(screen.getByRole("button", { name: "项目中心" }));
+    fireEvent.click(await screen.findByRole('button', { name: '更多操作：Old' }));
     fireEvent.click(await screen.findByRole("button",{name:"归档项目：Old"})); fireEvent.click(within(screen.getByRole("dialog",{name:"确认归档项目"})).getByRole("button",{name:"确认归档"}));
     await waitFor(() => expect(screen.queryByRole("heading",{name:"Old"})).toBeNull());
     expect(await db.get("old")).toBeUndefined(); expect((await db.load({ projects: [project("old", "Old")] })).projects.some(p => p.project.id === "old")).toBe(false);

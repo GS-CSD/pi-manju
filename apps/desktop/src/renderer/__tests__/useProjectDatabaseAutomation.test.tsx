@@ -5,9 +5,21 @@ import { createEmptyVideoProject } from '@jarvis/runtime/videoStudio/browser';
 import type { VideoStudioBridge } from '../../videoStudioBridge';
 import type { FullSceneAutomationTask } from '../../canvas/scene/fullSceneAutomationTypes';
 import type { StoredStudioProject } from '../../projectDatabase';
-import { useProjectDatabase, DATABASE_PENDING_KEY } from '../videoStudio/projects/useProjectDatabase';
+import {readDrafts} from '../videoStudio/projects/pendingDrafts';
+import { useProjectDatabase } from '../videoStudio/projects/useProjectDatabase';
 const project = () => createEmptyVideoProject({ id: 'p', title: 'Original', prompt: 'test', createdAt: '2026-01-01T00:00:00Z', initialRevisionId: 'r1' });
 afterEach(() => { cleanup(); localStorage.clear(); });
+it('reports quota failure while keeping the current project available for export',async()=>{
+  const api=setup();
+  const h=renderHook(({value})=>useProjectDatabase(value,api.bridge,vi.fn()),{initialProps:{value:api.original}});
+  await waitFor(()=>expect(h.result.current.status).toBe('ready'));
+  const write=vi.spyOn(Storage.prototype,'setItem').mockImplementation(()=>{throw Error('quota');});
+  try{
+    h.rerender({value:{...api.original,title:'Unsaved'}});
+    expect(h.result.current.backupError).toContain('备份失败');
+    expect(h.result.current.current.title).toBe('Unsaved');
+  }finally{write.mockRestore();}
+});
 function runningTask(): FullSceneAutomationTask {
   return { id: 'task', projectId: 'p', nodeId: 'n', baseRevision: 'r1', currentRevision: 'r1', status: 'running', phase: 'rendering', toolCalls: 0, modelCalls: 0, repairs: 0, renderConstraints: { engine: 'BLENDER_EEVEE', samples: 64 },
     policy: { maxToolCalls: 32, maxRepairs: 3, maxDurationMs: 2400000 }, history: [], createdAt: 'now', updatedAt: 'now' };
@@ -15,7 +27,7 @@ function runningTask(): FullSceneAutomationTask {
 function setup() {
   const original = project();
   let record: StoredStudioProject = { project: original, version: 1, savedAt: original.updatedAt };
-  const get = vi.fn(async () => record), save = vi.fn(async () => { throw Error('CAS conflict'); });
+  const get = vi.fn(async () => record), save = vi.fn(async ():Promise<StoredStudioProject> => { throw Error('CAS conflict'); });
   const bridge = { loadProjectLibrary: vi.fn(async () => ({ projects: [record], activeProjectId: 'p', warnings: [] })), getStoredProject: get, saveStoredProject: save, removeStoredProject: async () => {} } as unknown as VideoStudioBridge;
   return { original, get, save, bridge, host(revision: string, version = 2) { record = { project: { ...original, headRevision: revision }, version, savedAt: original.updatedAt }; return record; } };
 }
@@ -54,7 +66,7 @@ it('dirty editor refuses adoption without advancing token; pagehide preserves ba
   expect(api.save).not.toHaveBeenCalled();
   await act(async () => { await hook.result.current.flush(); });
   expect(api.save).toHaveBeenCalledWith(expect.objectContaining({ expectedVersion: 1, project: expect.objectContaining({ title: 'Local unsaved', headRevision: 'r1' }) }));
-  expect(JSON.parse(localStorage.getItem(DATABASE_PENDING_KEY)!).project.title).toBe('Local unsaved');
+  expect(readDrafts().drafts[0].project.title).toBe('Local unsaved');
 });
 it('rejects wrong exact revision and edits made while read is in flight without poisoning the CAS token', async () => {
   const api = setup(); const update = vi.fn();
@@ -102,4 +114,59 @@ it('keeps the local project readable and preserves its revision if the optional 
   await waitFor(()=>expect(hook.result.current.status).toBe('ready'));
   expect(hydrate).toHaveBeenCalledWith(api.original,{preserveHostRevision:true});
   expect(api.save).not.toHaveBeenCalled();
+});
+
+it.each(['generic','legacy'])('keeps the library available through %s lookup failure without changing the host revision',async kind=>{
+  const api=setup(),hydrate=vi.fn(),fail=vi.fn().mockRejectedValue(Error('network disconnected'));
+  if(kind==='generic')api.bridge.getNodeAgentTask=fail;
+  else api.bridge.getFullSceneAutomation=fail;
+  const hook=renderHook(()=>useProjectDatabase(api.original,api.bridge,hydrate,{suspended:true}));
+  await waitFor(()=>expect(hook.result.current.status).toBe('ready'));
+  expect(hook.result.current.error).toBe('');
+  expect(hydrate).toHaveBeenCalledWith(api.original,{preserveHostRevision:true});
+  expect(api.save).not.toHaveBeenCalled();
+});
+
+// Scene drafts are outside the project snapshot and must veto the final CAS adoption.
+it('checks a live scene gate before reading and again before updating project or CAS',async()=>{
+ const api=setup(),update=vi.fn();let allowed=false;
+ const h=renderHook(()=>useProjectDatabase(api.original,api.bridge,vi.fn(),{suspended:true,onUpdate:update}));
+ await waitFor(()=>expect(h.result.current.status).toBe('ready'));
+ const canAdopt=()=>allowed;
+ await act(async()=>{await expect(h.result.current.adoptHostRevision('p','r1','r2',canAdopt)).rejects.toThrow('保留本地')});
+ expect(api.get).not.toHaveBeenCalled();
+ allowed=true;let finish!:(v:StoredStudioProject)=>void;
+ api.get.mockReturnValueOnce(new Promise(resolve=>{finish=resolve}));
+ let pending!:Promise<unknown>;
+ act(()=>{pending=h.result.current.adoptHostRevision('p','r1','r2',canAdopt)});
+ await waitFor(()=>expect(api.get).toHaveBeenCalledOnce());allowed=false;
+ await act(async()=>{finish(api.host('r2'));await expect(pending).rejects.toThrow('保留本地')});
+ expect(update).not.toHaveBeenCalled();expect(api.save).not.toHaveBeenCalled();
+ await act(async()=>{await expect(h.result.current.flush()).resolves.toBe(false)});
+ expect(api.save).toHaveBeenCalledWith(expect.objectContaining({expectedVersion:1,project:api.original}));
+ allowed=true;await act(async()=>{await h.result.current.adoptHostRevision('p','r1','r2',canAdopt)});
+ expect(update).toHaveBeenCalledWith(expect.objectContaining({headRevision:'r2'}));
+});
+
+it('does not resubmit an already rejected CAS version, and allows the adopted version',async()=>{
+ const api=setup();api.save.mockRejectedValue(Error('PROJECT_CONFLICT'));
+ const h=renderHook(()=>useProjectDatabase(api.original,api.bridge,vi.fn(),{suspended:true}));await waitFor(()=>expect(h.result.current.status).toBe('ready'));
+ const candidate={...api.original,title:'scene draft'};
+ for(let i=0;i<2;i++)await act(async()=>{await expect(h.result.current.persist(candidate,false,{guard:()=>true,backup:true})).rejects.toThrow('PROJECT_CONFLICT')});
+ expect(api.save).toHaveBeenCalledTimes(1);expect(readDrafts().drafts.some(d=>d.project.title==='scene draft')).toBe(true);
+ api.host('r2');await act(async()=>{await h.result.current.adoptHostRevision('p','r1','r2')});
+ await act(async()=>{await expect(h.result.current.persist(candidate)).rejects.toThrow('PROJECT_CONFLICT')});expect(api.save).toHaveBeenCalledTimes(2);
+});
+
+it('publishes an acknowledged scene before queued old flushes can reuse its new CAS',async()=>{
+ const api=setup();let release!:(r:StoredStudioProject)=>void;
+ api.save.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve}));
+ const h=renderHook(()=>{const [value,setValue]=useState(api.original);return {value,db:useProjectDatabase(value,api.bridge,vi.fn(),{suspended:true,onUpdate:setValue}),setValue}});
+ await waitFor(()=>expect(h.result.current.db.status).toBe('ready'));
+ const next={...api.original,title:'saved scene',headRevision:'r2'};let first!:Promise<unknown>,stale!:Promise<unknown>;
+ act(()=>{first=h.result.current.db.persist(next,false,{guard:()=>true,backup:true,commit:record=>h.result.current.setValue(record.project)});stale=h.result.current.db.persist(api.original)});
+ const staleResult=stale.catch(error=>error);await waitFor(()=>expect(api.save).toHaveBeenCalledOnce());
+ await act(async()=>{release({project:next,version:2,savedAt:next.updatedAt});await first;expect(await staleResult).toBeInstanceOf(Error)});
+ expect(api.save).toHaveBeenCalledTimes(1);expect(h.result.current.value).toEqual(next);
+ await act(async()=>{await h.result.current.db.flush(false)});expect(api.save).toHaveBeenCalledTimes(1);
 });

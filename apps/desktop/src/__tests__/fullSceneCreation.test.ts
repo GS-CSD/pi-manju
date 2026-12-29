@@ -1,6 +1,7 @@
+import { removeTestDatabase } from "./removeTestDatabase";
 import { afterEach, expect, it, vi } from 'vitest';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtemp, realpath, rm } from 'node:fs/promises';
+import { mkdtemp, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createEmptyVideoProject, sceneReviewContextKey, sceneReviewPlanKey, type JsonValue } from '@jarvis/runtime/videoStudio/browser';
@@ -15,7 +16,7 @@ const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 const program = { version: 2, kind: 'blender-program', title: 'Agent-created truck', script: 'import bpy\nTRUCK_SMALL', durationSeconds: 1, fps: 24, output: { aspectRatio: '16:9', resolution: '720p' } };
 async function fixture(driver: (execution: FullSceneScopedExecution) => Promise<void>) {
   const directory = await realpath(await mkdtemp(join(tmpdir(), 'blank-scene-')));
-  cleanup.push(() => rm(directory, { recursive: true, force: true }));
+  cleanup.push(() => removeTestDatabase(directory));
   const db = createProjectDatabase(join(directory, 'projects.sqlite')); cleanup.push(() => db.close());
   const project = createEmptyVideoProject({ id: 'p', title: 'Original', prompt: 'A truck driving from the frozen surface to space', initialRevisionId: 'r', createdAt: '2026-01-01T00:00:00Z' });
   project.brief.durationSeconds = 1; project.renderSettings = { width: 1280, height: 720, fps: 24, format: 'mp4' };

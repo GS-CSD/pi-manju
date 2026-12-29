@@ -88,6 +88,9 @@ export type StudioNode = {
   description?: string;
   position: StudioPosition;
   groupId?: string;
+  /** Visual width only. Never forwarded as generation parameters. */
+  canvasWidth?: number;
+  visualLocks?: Array<{cardId:string; text:string; references:string[];positions?:number[]}>;
   inputs: Record<string, StudioInputBinding[]>;
   params: JsonObject;
   providerBinding?: ProviderBinding;
@@ -106,7 +109,15 @@ export type StudioEdge = {
   targetPortId: string;
 };
 
+export type LocalRecipe = {
+  id:string; title:string; mode:'image'|'video'|'sequence'; instruction:string;
+  proposedAt:string; approvedAt?:string;
+};
+
 export type StudioGraph = {
+  recipes?: LocalRecipe[];
+  styleCards?: VisualConsistencyCard[];
+  mediaTemplates?: Array<{id:string; title:string; capabilityId:string; params:JsonObject}>;
   autoEditingHubDismissed?: boolean;
   nodes: StudioNode[];
   edges: StudioEdge[];

@@ -63,7 +63,7 @@ describe('Pi Studio request deadline budget', () => {
       await expect(service.ask(fixture())).rejects.toMatchObject({ code: 'PI_TIMEOUT' });
     } finally {
       service.dispose();
-      await rm(directory, { recursive: true, force: true });
+      await rm(directory, { recursive: true, force: true, maxRetries: 5 });
     }
   }, 5000);
 });

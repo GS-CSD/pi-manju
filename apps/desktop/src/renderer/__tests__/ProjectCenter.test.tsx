@@ -13,7 +13,26 @@ function setup(overrides: Partial<VideoStudioBridge> = {}, currentProjectId = "o
   const view = render(<ProjectCenter {...props} />); return { ...props, rerender: view.rerender };
 }
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+async function openActions() {
+  const more = await screen.findByRole("button", { name: "更多操作：我的视频" });
+  fireEvent.click(more);
+  expect(more).toHaveAttribute("aria-expanded", "true");
+  return more;
+}
+
 describe("project center UI", () => {
+  it("shows a single preview and dismisses actions with Escape", async () => {
+    setup();
+    expect(await screen.findByText("最近项目")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "进入工作区" })).toHaveTextContent("继续创作");
+    const more = await openActions();
+    const archive = screen.getByRole("button", { name: "归档项目：我的视频" });
+    archive.focus();
+    fireEvent.keyDown(archive, { key: "Escape" });
+    expect(more).toHaveFocus();
+    expect(more).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "归档项目：我的视频" })).toBeNull();
+  });
   it("separates connection loss from an empty library and disables stale actions", async () => {
     const props = setup();
     const open = await screen.findByRole("button", { name: "进入工作区" });
@@ -109,6 +128,7 @@ describe("project center UI", () => {
     const onDelete = vi.fn().mockResolvedValue(undefined);
     const props = setup({ loadProjectCatalog: vi.fn().mockResolvedValue({ projects: [card], total: 1, offset: 0, limit: 12, warnings: [] }) }, "other", onDelete);
     await screen.findByText("删除待完成");
+    await openActions();
     for (const name of ["进入工作区", "编辑项目：我的视频", "归档项目：我的视频"]) {
       const button = screen.getByRole("button", { name }); expect(button).toBeDisabled(); fireEvent.click(button);
     }
@@ -125,6 +145,7 @@ describe("project center UI", () => {
   });
   it("opens a deletion warning without acting, focuses Cancel, and cancels safely", async () => {
     const onDelete = vi.fn().mockResolvedValue(undefined); setup({}, "other", onDelete);
+    const more = await openActions();
     const trigger = await screen.findByRole("button", { name: "删除项目：我的视频" });
     trigger.focus(); fireEvent.click(trigger);
     const dialog = screen.getByRole("dialog", { name: "确认删除项目" });
@@ -136,7 +157,7 @@ describe("project center UI", () => {
     expect(dialog).toHaveTextContent("保留原始文件、已下载文件、其他项目的素材、共享素材和云端文件");
     expect(onDelete).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
-    expect(screen.queryByRole("dialog")).toBeNull(); expect(trigger).toHaveFocus();
+    expect(screen.queryByRole("dialog")).toBeNull(); expect(more).toHaveFocus();
     expect(onDelete).not.toHaveBeenCalled();
   });
   it("confirms without typing a name, prevents duplicate deletion, and refreshes page one", async () => {
@@ -147,6 +168,7 @@ describe("project center UI", () => {
     await screen.findByRole("heading", { name: "我的视频" });
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     await waitFor(() => expect(catalog).toHaveBeenLastCalledWith({ query: "", offset: 12, limit: 12 }));
+    await openActions();
     const trigger = screen.getByRole("button", { name: "删除项目：我的视频" });
     await waitFor(() => expect(trigger).toBeEnabled()); expect(trigger).toHaveTextContent("删除");
     expect(screen.getByRole("button", { name: "归档项目：我的视频" })).toBeDisabled();
@@ -167,6 +189,7 @@ describe("project center UI", () => {
   it("keeps a failed deletion visible with a safe error and never automatically retries", async () => {
     const onDelete = vi.fn().mockRejectedValue(new Error("secret /private/media/path"));
     const props = setup({}, "other", onDelete);
+    await openActions();
     fireEvent.click(await screen.findByRole("button", { name: "删除项目：我的视频" }));
     const dialog = screen.getByRole("dialog", { name: "确认删除项目" });
     fireEvent.click(within(dialog).getByRole("button", { name: "确认删除" }));
@@ -176,6 +199,7 @@ describe("project center UI", () => {
   });
   it("traps keyboard focus and Escape cancels without deletion", async () => {
     const onDelete = vi.fn(); setup({}, "other", onDelete);
+    const more = await openActions();
     const trigger = await screen.findByRole("button", { name: "删除项目：我的视频" });
     trigger.focus(); fireEvent.click(trigger);
     const dialog = screen.getByRole("dialog", { name: "确认删除项目" });
@@ -184,10 +208,11 @@ describe("project center UI", () => {
     cancel.focus(); fireEvent.keyDown(cancel, {key:"Tab",shiftKey:true}); expect(confirm).toHaveFocus();
     fireEvent.keyDown(confirm, {key:"Tab"}); expect(cancel).toHaveFocus();
     fireEvent.keyDown(confirm, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).toBeNull(); expect(trigger).toHaveFocus(); expect(onDelete).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull(); expect(more).toHaveFocus(); expect(onDelete).not.toHaveBeenCalled();
   });
   it("disables deletion without a callback and invalidates confirmation on catalog reload", async () => {
     const props = setup();
+    await openActions();
     const trigger = await screen.findByRole("button", { name: "删除项目：我的视频" });
     expect(trigger).toBeDisabled();
     const onDelete = vi.fn().mockResolvedValue(undefined);
@@ -197,6 +222,7 @@ describe("project center UI", () => {
     expect(trigger).toBeDisabled(); expect(screen.queryByRole("dialog")).toBeNull();
     props.rerender(<ProjectCenter {...props} onDelete={onDelete} />);
     await waitFor(() => expect(trigger).toBeEnabled());
+    await openActions();
     fireEvent.click(trigger);
     expect(screen.getByRole("button", { name: "确认删除" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
@@ -219,9 +245,9 @@ describe("project center UI", () => {
     await waitFor(() => expect(props.onEdit).toHaveBeenCalledWith(record, expect.objectContaining({ title: "重命名" }))); expect(props.onOpen).not.toHaveBeenCalled();
   });
   it("requires explicit archive confirmation and prevents archiving the current project", async () => {
-    const props = setup(); await screen.findByRole("heading", { name: "我的视频" }); fireEvent.click(screen.getByRole("button", { name: "归档项目：我的视频" }));
+    const props = setup(); await openActions(); fireEvent.click(screen.getByRole("button", { name: "归档项目：我的视频" }));
     expect(props.onArchive).not.toHaveBeenCalled(); fireEvent.click(within(screen.getByRole("dialog", { name: "确认归档项目" })).getByRole("button", { name: "确认归档" })); await waitFor(() => expect(props.onArchive).toHaveBeenCalledOnce());
-    cleanup(); setup({}, "p"); await screen.findByRole("heading", { name: "我的视频" }); expect(screen.getByRole("button", { name: "归档项目：我的视频" })).toBeDisabled();
+    cleanup(); setup({}, "p"); await openActions(); expect(screen.getByRole("button", { name: "归档项目：我的视频" })).toBeDisabled();
   });
   it("uses server-side search and pagination", async () => {
     const catalog = vi.fn().mockResolvedValue({ projects: [projectCard(project, 1)], total: 30, offset: 0, limit: 12, warnings: [] }); setup({ loadProjectCatalog: catalog }); await screen.findByRole("heading", { name: "我的视频" });
@@ -240,6 +266,7 @@ describe("project center UI", () => {
 it("shows the host's specific unresolved task count instead of hiding the blocker",async()=>{
   const message="项目仍有 4 条未结束或结果未知的任务，暂时无法删除。请先处理任务记录。";
   const onDelete=vi.fn().mockRejectedValue(Error(message));setup({},"other",onDelete);
+  await openActions();
   fireEvent.click(await screen.findByRole("button",{name:"删除项目：我的视频"}));
   fireEvent.click(screen.getByRole("button",{name:"确认删除"}));
   expect(await screen.findByRole("alert")).toHaveTextContent(message);
@@ -254,7 +281,7 @@ it("deletes selected projects sequentially and reports partial failures without 
     .mockRejectedValueOnce(Error("still active"))
     .mockResolvedValueOnce(undefined);
   setup({loadProjectCatalog:vi.fn().mockResolvedValue({projects:cards,total:3,offset:0,limit:12,warnings:[]})},"other",onDelete);
-  await screen.findByRole("checkbox",{name:"选择项目：A"});
+  fireEvent.click(await screen.findByRole("button", {name:"管理"}));
   fireEvent.click(screen.getByRole("checkbox",{name:"全选当前页"}));
   fireEvent.click(screen.getByRole("button",{name:"删除所选项目（3）"}));
   const dialog=screen.getByRole("dialog",{name:"确认删除项目"});
@@ -275,7 +302,7 @@ it("limits selection to the visible page and clears it after search",async()=>{
   const cards=["A","B"].map(id=>projectCard({...project,id,title:id},1));
   const onDelete=vi.fn();
   setup({loadProjectCatalog:vi.fn().mockResolvedValue({projects:cards,total:20,offset:0,limit:12,warnings:[]})},"other",onDelete);
-  await screen.findByRole("checkbox",{name:"选择项目：A"});
+  fireEvent.click(await screen.findByRole("button", {name:"管理"}));
   fireEvent.click(screen.getByRole("checkbox",{name:"选择项目：A"}));
   expect((screen.getByRole("checkbox",{name:"全选当前页"}) as HTMLInputElement).indeterminate).toBe(true);
   fireEvent.change(screen.getByRole("searchbox",{name:"搜索项目名称"}),{target:{value:"B"}});
@@ -288,6 +315,10 @@ it("keeps selection and project actions when switching library views", async () 
   const onDelete = vi.fn();
   const props = setup({}, "other", onDelete);
   try {
+    const manage = await screen.findByRole('button', { name: '管理' });
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByText('删除所选项目')).toBeNull();
+    fireEvent.click(manage);
     const select = await screen.findByRole('checkbox', {name:'选择项目：我的视频'});
     fireEvent.click(select);
     fireEvent.click(screen.getByRole('button',{name:'列表视图'}));

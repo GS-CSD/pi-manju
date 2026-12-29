@@ -1,0 +1,13 @@
+import { expect, it } from 'vitest';
+import { decodeModelGltf, modelRelativeFile } from '../canvas/scene/modelGltf';
+import { modelIntentWords } from '../canvas/scene/modelAssetService';
+import { modelAssetScene } from '../canvas/scene/modelAssetScene';
+function fixture(){
+ const bytes=Buffer.alloc(42);[0,0,0,1,0,0,0,1,0].forEach((v,i)=>bytes.writeFloatLE(v,i*4));[0,1,2].forEach((v,i)=>bytes.writeUInt16LE(v,36+i*2));
+ const data:any={asset:{version:'2.0'},scene:0,scenes:[{nodes:[0]}],nodes:[{mesh:0}],meshes:[{primitives:[{attributes:{POSITION:0},indices:1}]}],accessors:[{bufferView:0,componentType:5126,count:3,type:'VEC3'},{bufferView:1,componentType:5123,count:3,type:'SCALAR'}],bufferViews:[{buffer:0,byteOffset:0,byteLength:36},{buffer:0,byteOffset:36,byteLength:6}],buffers:[{uri:'unit.bin',byteLength:42}]};
+ return{data,bytes,parse:()=>decodeModelGltf(Buffer.from(JSON.stringify(data)),new Map([['unit.bin',bytes]]))};
+}
+it('reads actual binary positions/indices and converts glTF Y-up to Z-up without generated replacement geometry',()=>{const f=fixture(),r=f.parse();expect(r.vertices).toBe(3);expect(r.faces).toBe(1);expect(r.primitives[0].vertices[2]).toEqual([0,-0,1]);expect(r.primitives[0].faces).toEqual([[0,1,2]])});
+it.each(['https://bad.invalid/x.bin','../unit.bin','textures/../../unit.jpg','file:C:/unit.bin','data:application/octet-stream;base64,a','unit.blend','unit.py','unit%2ebin'])('rejects any non-data/escaping dependency %s',uri=>expect(()=>modelRelativeFile(uri)).toThrow());
+it.each(['uri','bounds','cycle','extension','sparse','nan','index','empty'])('fails closed for %s',kind=>{const f=fixture();if(kind==='uri')f.data.buffers[0].uri='../unit.bin';if(kind==='bounds')f.data.accessors[0].byteOffset=4;if(kind==='cycle')f.data.nodes[0].children=[0];if(kind==='extension')f.data.extensionsRequired=['evil'];if(kind==='sparse')f.data.accessors[0].sparse={};if(kind==='nan')f.bytes.writeFloatLE(NaN,0);if(kind==='index')f.bytes.writeUInt16LE(12,40);if(kind==='empty')f.data.scenes[0].nodes=[];expect(f.parse).toThrow()});
+it('extracts local words, distinguishes real camera subjects, preserves source mesh and floating placement',()=>{expect(modelIntentWords('展示一台相机，悬浮旋转')).toEqual(['camera']);const decoded=fixture().parse(),record:any={key:'phm_unit_2k',name:'Unit'};const ground=modelAssetScene('unit',{decoded,record}),floating=modelAssetScene('unit floating rotate',{decoded,record});expect(ground.physics?.groundZ).toBe(0);expect(ground.blender?.ground).toBe(true);expect(floating.blender?.ground).toBe(false);expect(floating.objects[0].mesh?.faces).toEqual(decoded.primitives[0].faces);expect(floating.objects[0].mesh!.vertices[0][2]).toBeGreaterThan(0);expect(floating.objectMotions).toHaveLength(1)});

@@ -1,5 +1,6 @@
+import { removeTestDatabase } from "./removeTestDatabase";
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -30,7 +31,7 @@ async function call(e: NodeAgentScopedExecution, name: string, args: Record<stri
   return e.execute(name, args, new AbortController().signal, { modelRound: round });
 }
 async function fixture(driver: (e: NodeAgentScopedExecution) => Promise<void> = async () => {}) {
-  const directory = await realpath(await mkdtemp(join(tmpdir(), 'node-agent-task-'))); cleanup.push(() => rm(directory, { recursive: true, force: true }));
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'node-agent-task-'))); cleanup.push(() => removeTestDatabase(directory));
   const db = createProjectDatabase(join(directory, 'project.sqlite')); cleanup.push(() => db.close());
   const project = createEmptyVideoProject({ id: 'p', title: 'one project', prompt: 'fixed original target', createdAt: NOW, initialRevisionId: 'r' });
   const node: StudioNode = { id: 'n', title: 'image', capabilityId: 'image.generate', capabilityVersion: '1', position: { x: 0, y: 0 }, inputs: {}, params: { prompt: 'original image goal', size: '1024x1024', preserve: 'yes' }, providerBinding: { connectionId: 'relay', modelId: 'image-model', operationId: 'image.generate' }, approval: 'required', status: 'draft', outputAssetIds: [] };

@@ -24,7 +24,7 @@ else if(input.prompt.includes('无效方案')) send({type:'result',text:'{"opera
 else send({type:'result',text:JSON.stringify({kind:'clarification',message:'当前画布节点已读取\\u2028没有执行生成'}),model:{provider:'test',id:'test'},toolCalls:1});`);
   service = createPiStudioAgentService({ directory, workerPath, sdkPath: path.join(directory, "fake-sdk.js"), nodeExecutable: process.execPath, timeoutMs: 3000 });
 });
-afterEach(async () => { service.dispose(); await rm(directory, { recursive: true, force: true }); });
+afterEach(async () => { service.dispose(); await rm(directory, { recursive: true, force: true, maxRetries: 5 }); });
 describe("Pi Studio process boundary (fake worker, no live inference)", () => {
   it.each(['pi', 'codex', 'dsh'] as const)('passes the explicit %s engine and verifies the returned route', async engine => {
     const workerPath = path.join(directory, 'engine-worker.mjs');

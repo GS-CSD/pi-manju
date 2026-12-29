@@ -9,7 +9,7 @@ import { loadLocalEnvFiles } from "./load-local-env.mjs";
 import { readBody, sendJson } from "./server/http.mjs";
 import { createProgressChannels } from "./server/progress.mjs";
 import { handleModelDiscoveryRequest } from "./model-discovery-api.mjs";
-import { createPreviewStudioBridge, handleStudioPreviewRequest, storeBrowserPlayback, serveStudioLocalMedia, createReferenceMediaGateway } from "../src/videoStudioPreview.ts";
+import { createPreviewStudioBridge, handleStudioPreviewRequest, handleBlenderProductionArtifact, storeBrowserPlayback, serveStudioLocalMedia, createReferenceMediaGateway } from "../src/videoStudioPreview.ts";
 import { createProjectDatabase, projectDatabaseInitMessage } from "../src/projectDatabase.ts";
 import { createSkillRegistryFromSnapshot } from "@jarvis/runtime/skills";
 import { createSkillChainLedgerFromSnapshot } from "@jarvis/runtime/skillChain";
@@ -3964,6 +3964,14 @@ function handleRequest(request, response, expectedHost) {
   const modelDiscoveryPath = "/api/jarvis/discover-models";
   if (request.url === "/api/jarvis/studio-timeline/export") {
     void handleTimelineExport(request,response,expectedHost);
+    return;
+  }
+  if ((request.url ?? "").startsWith("/api/jarvis/blender-production/")) {
+    void handleBlenderProductionArtifact(request, response, expectedHost, path.join(dataDirectory, 'outputs', 'production'), async ref => {
+      if (projectDatabaseInitError) throw Error('Project database unavailable');
+      previewStudioBridge ??= createPreviewStudioBridge(dataDirectory, sendStudioWorkflowEvent, previewProjects);
+      return previewStudioBridge.getBlenderProduction(ref);
+    });
     return;
   }
   if ((request.url ?? "").startsWith("/api/jarvis/studio-media/")) {
