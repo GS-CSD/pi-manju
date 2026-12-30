@@ -20,7 +20,7 @@ it.each(['flush','read']as const)('invalidates in-flight approval at %s for vers
   await act(async()=>release());if(mode==='disabled')await screen.findByRole('alert');else await waitFor(()=>expect(screen.getByRole('button',{name:'保存需求并开始创作任务'})).toBeEnabled());
   console.log('ISOLATED APPROVAL SCOPE',phase,mode,'requests',start.mock.calls.length);
   expect(start).toHaveBeenCalledTimes(mode==='normal'?1:0);
-  if(mode==='normal')expect(start.mock.calls[0][0]).toMatchObject({baseRevision:'saved-now',authorizedModel:true,approvedPreview:true,approvedVisualReview:true});
+  if(mode==='normal')expect(start.mock.calls[0][0]).toMatchObject({baseRevision:'saved-now',authorizedModel:true,approvedPreview:true,approvedVisualReview:true,policy:{maxModelCalls:null,noProgressLimit:3}});
   else{
    expect(screen.getByLabelText(/批准本机 Blender 小样，不含正式出片/)).not.toBeChecked();expect(screen.getByLabelText(/仅本次：批准将/)).not.toBeChecked();
    // A later explicit submission with fresh checks is allowed on the new version.
@@ -34,4 +34,16 @@ it.each(['flush','read']as const)('invalidates in-flight approval at %s for vers
 it('does not submit when normal flush reports a failed save',async()=>{
  const start=vi.fn(),get=vi.fn(async()=>({project:{id:'p',headRevision:'r'}}));const bridge={getCreativeTask:vi.fn(),getStoredProject:get,startCreativeTask:start}as unknown as VideoStudioBridge;
  render(<CreativeTaskPanel bridge={bridge} projectId="p" nodeId="n" baseRevision="r" route={route} disabled={false} request="test" flush={async()=>false}/>);fireEvent.click(screen.getByText('创作 Agent · 分支制作与小样审阅'));fireEvent.click(screen.getByRole('button',{name:'保存需求并开始创作任务'}));await screen.findByRole('alert');expect(start).not.toHaveBeenCalled();expect(get).not.toHaveBeenCalled();
+});
+
+it('submits an independent model limit and revokes approvals on a budget edit without changing route',async()=>{
+ const start=vi.fn(async()=>undefined),bridge={getCreativeTask:vi.fn(async()=>undefined),getStoredProject:vi.fn(async()=>({project:{id:'p',headRevision:'r'}})),startCreativeTask:start}as unknown as VideoStudioBridge;
+ render(<CreativeTaskPanel bridge={bridge} projectId="p" nodeId="n" baseRevision="r" route={route} disabled={false} request="fixture" flush={async()=>true}/>);
+ fireEvent.click(screen.getByText('创作 Agent · 分支制作与小样审阅'));
+ fireEvent.click(screen.getByLabelText(/批准所选模型规划/));fireEvent.click(screen.getByLabelText(/批准本机 Blender 小样，不含正式出片/));
+ fireEvent.click(screen.getByLabelText('限制模型轮次'));
+ fireEvent.change(screen.getByLabelText('模型轮次上限'),{target:{value:'7'}});
+ expect(screen.getByLabelText(/批准所选模型规划/)).not.toBeChecked();expect(screen.getByLabelText(/批准本机 Blender 小样，不含正式出片/)).not.toBeChecked();
+ fireEvent.click(screen.getByRole('button',{name:'保存需求并开始创作任务'}));await waitFor(()=>expect(start).toHaveBeenCalledTimes(1));
+ expect(start).toHaveBeenCalledWith(expect.objectContaining({engine:'pi',model:route.model,authorizedModel:false,approvedPreview:false,policy:{maxModelCalls:7,maxToolCalls:24,noProgressLimit:3,maxRepairs:2,maxDurationMs:600000}}));
 });

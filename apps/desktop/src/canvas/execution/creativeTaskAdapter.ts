@@ -9,7 +9,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { z } from 'zod';
 import { applyProjectPatch, createEmptyVideoProject, createVideoStudioCapabilityRegistry, sceneReviewCanonical, sceneReviewPlanKey, assertProductionNodeAllowed, webModelingPlanSchema, type VideoProject, type BlenderProductionTask, productionPreviewFrameSchema } from '@jarvis/runtime/videoStudio/browser';
 import { nodeAgentTaskSchema, nodeAgentTaskStartSchema } from './nodeAgentTaskRuntime';
-import type { NodeAgentTaskAdapter } from './nodeAgentTaskTypes';
+import type { NodeAgentTaskAdapter, NodeAgentTaskStart } from './nodeAgentTaskTypes';
 import type { PiToolDescriptor } from '../../agent/tools/systemTools';
 import type { createBlenderProductionService } from '../scene/blenderProductionService';
 
@@ -54,7 +54,7 @@ const dossier = z.object({
 }).strict();
 export const creativeTaskSchema = nodeAgentTaskSchema.extend({kind:z.literal('creative'),dossier}).strict();
 export type CreativeTask = z.infer<typeof creativeTaskSchema>;
-export type CreativeStart = z.infer<typeof start>;
+export type CreativeStart = Omit<z.infer<typeof start>,'policy'> & {policy:NodeAgentTaskStart['policy']};
 const schemas = {
   studio_creative_produce:z.object({branches:z.array(productionBranch).min(1).max(5)}).strict(),
   studio_creative_inspect:z.object({}).strict(),
@@ -118,7 +118,7 @@ export function createCreativeTaskAdapter(options:{
 }):NodeAgentTaskAdapter<CreativeStart,CreativeTask,{sample?:BlenderProductionTask;starting?:Promise<BlenderProductionTask>;assembled?:string;basePlanKey?:string;baseEditKey?:string}> {
  const adapter:NodeAgentTaskAdapter<CreativeStart,CreativeTask,{sample?:BlenderProductionTask;starting?:Promise<BlenderProductionTask>;assembled?:string;basePlanKey?:string;baseEditKey?:string}>= {
   kind:'creative',tools,taskSchema:creativeTaskSchema,parseStart:raw=>start.parse(raw),fingerprint,workUnits:task=>task.dossier.workUnits,
-  request:'Use studio_creative_inspect first. Preserve the exact user brief, references and locked objects. Never select a subject template by keywords. Use direct to declare intent, shared z-up meter coordinates, camera, light and quality goals. Use branch separately for each required role. Data is JSON. Branch plans are validated declarative meshes and primitives only, never Python or external executable code. Inspect existing geometry contracts and state capability gaps honestly. Keep untouched branches byte-identical during targeted rework. Assemble only when all declared branches exist. Preview is an explicitly approved local Blender still, never final delivery or aesthetic approval. Return for human image review. Do not call external tools, silently replace missing assets with primitives, claim autonomous multi-agent parallelism or claim quality passed.',
+  request:'Use studio_creative_inspect first. Preserve the exact user brief, references and locked objects. Never select a scene or story template by keywords. Explicit per-object needs may use typed host modeling tools with declared procedural provenance. Use direct to declare intent, shared z-up meter coordinates, camera, light and quality goals. Use branch separately for each required role. Data is JSON. Branch plans are validated declarative meshes and primitives only, never Python or external executable code. Inspect existing geometry contracts and state capability gaps honestly. Keep untouched branches byte-identical during targeted rework. Assemble only when all declared branches exist. Preview is an explicitly approved local Blender still, never final delivery or aesthetic approval. Return for human image review. Do not call external tools, silently replace missing assets with primitives, claim autonomous multi-agent parallelism or claim quality passed.',
   async prepare(input,stored){
    const node=stored.project.graph.nodes.find(n=>n.id===input.nodeId);
    if(node?.capabilityId!=='model.generate')fail('INVALID_TARGET');
@@ -245,7 +245,9 @@ export function createCreativeTaskAdapter(options:{
         }catch(error){if(signal.aborted||ctx.controller.signal.aborted)throw error;await ctx.current(signal);await event('fallback','素材获取失败或站点受限，保留原材质，不自动绕过/重试');}
       }
     }
-    d.branches=d.branches.some(x=>x.role===b.role)?d.branches.map(x=>x.role===b.role?b:x):[...d.branches,b];d.failedRoles=d.failedRoles.filter(r=>r!==b.role);delete d.roleErrors[b.role];d.sample=undefined;ctx.state.assembled=undefined;
+    const updatedBranches=d.branches.some(x=>x.role===b.role)?d.branches.map(x=>x.role===b.role?b:x):[...d.branches,b];
+    if(Buffer.byteLength(JSON.stringify({...ctx.task,dossier:{...d,branches:updatedBranches}}))>1_900_000)fail('LOCAL_MODEL_SIZE_BUDGET');
+    d.branches=updatedBranches;d.failedRoles=d.failedRoles.filter(r=>r!==b.role);delete d.roleErrors[b.role];d.sample=undefined;ctx.state.assembled=undefined;
    }else if(name==='studio_creative_assemble'){
     if(d.failedRoles.length||!d.direction||d.direction.roles.some(r=>!d.branches.some(b=>b.role===r)))fail('DEPENDENCY_MISSING');
     d.branches.sort((a,b)=>d.direction!.roles.indexOf(a.role)-d.direction!.roles.indexOf(b.role));
@@ -269,7 +271,7 @@ export function createCreativeTaskAdapter(options:{
     const {creativeReview,...retained}=node.params;
     const history=Array.isArray(node.params.creativeReviewHistory)?node.params.creativeReviewHistory:[];
     const project=applyProjectPatch(stored.project,{baseRevision:stored.project.headRevision,summary:'创作分支组装，待小样审阅',
-      operations:[{type:'setNodeParams',nodeId:node.id,params:{...retained,...(creativeReview?{creativeReviewHistory:[...history,creativeReview].slice(-32)}:{}),sourceRequest:d.request,creativeRigSpecs:d.branches.filter(b=>b.rig).map(b=>({role:b.role,rig:b.rig!})),modelingPlan:plan}}]},
+      operations:[{type:'setNodeParams',nodeId:node.id,params:{...retained,...(creativeReview?{creativeReviewHistory:[...history,creativeReview].slice(-32)}:{}),sourceRequest:d.request,creativeRigSpecs:ctx.input.offlineModels&&!ctx.input.previousTaskId?(node.params.creativeRigSpecs??[]):d.branches.filter(b=>b.rig).map(b=>({role:b.role,rig:b.rig!})),modelingPlan:plan}}]},
       createVideoStudioCapabilityRegistry().asValidationMap(),{revisionId:randomUUID(),now:new Date().toISOString()}).project;
     const saved=await ctx.saveProject({project,expectedVersion:stored.version});
     ctx.updateStored(saved);d.assemblyEditKey=editBinding(saved.project.graph.nodes.find(n=>n.id===ctx.task.nodeId)!);ctx.state.baseEditKey=d.assemblyEditKey;d.assemblyPlanKey=planBinding(plan);ctx.state.basePlanKey=d.assemblyPlanKey;ctx.state.assembled=sceneReviewPlanKey(plan);await ctx.event('NODE_AGENT_TASK_CREATIVE_ASSEMBLED');
@@ -366,27 +368,23 @@ export function createCreativeTaskAdapter(options:{
     if(ctx.input.authorizedModel||ctx.input.localPlan||ctx.input.previousTaskId||!options.models||!ctx.input.assetPolicy?.enabled)fail('MODEL_ASSET_MODE_INVALID');
     const node=ctx.stored.project.graph.nodes.find(n=>n.id===ctx.task.nodeId)!;
     const existing=webModelingPlanSchema.safeParse(node.params.modelingPlan);
-    if(existing.success&&existing.data.objects.length)fail('MODEL_ASSET_REQUIRES_EMPTY_TARGET');
+    if(!existing.success)fail('MODEL_ASSET_INVALID_BASE');
+    const base=webModelingPlanSchema.parse(node.params.modelingPlan);
     const signal=ctx.controller.signal,d=ctx.task.dossier;
-    const event=async(phase:string,message:string,key?:string)=>{d.assetEvents.push({objectName:'requested-model',phase,message,at:new Date().toISOString(),...(key?{key}:{})});await ctx.persist();};
+    const event=async(objectName:string,phase:string,message:string,key?:string)=>{d.assetEvents=[...d.assetEvents,{objectName,phase,message,at:new Date().toISOString(),...(key?{key}:{})}].slice(-64);await ctx.persist();};
     await ctx.current(signal);const {modelMotionIntent}=await import('../scene/modelMotionIntent');try{modelMotionIntent(ctx.input.request);}catch{fail('MODEL_MOTION_INTENT_AMBIGUOUS');}
-    await event('interpretation','本地词法识别与通用素材摆场；非大模型自由规划，不进行模型审美判断。');
-    let found:Awaited<ReturnType<NonNullable<typeof options.models>['search']>>;
-    try{found=await options.models!.search(ctx.input.request,ctx.input.assetPolicy!.online,signal);}catch(error){await ctx.current(signal);if(error instanceof Error&&error.message==='MODEL_INTENT_UNSUPPORTED')fail('MODEL_ASSET_NO_MATCH');throw error;}await ctx.current(signal);
-    await event('search','通用模型词：'+found!.words.join(', '));
-    const selected=found!.candidates[0];if(!selected)fail('MODEL_ASSET_NO_MATCH');
-    await event('selected',selected.name+' / '+selected.sourceUrl+'；官方目录标签匹配，待单项CC0核验');
-    let asset:Awaited<ReturnType<NonNullable<typeof options.models>['acquire']>>;
-    try{asset=await options.models!.acquire(selected.id,ctx.input.assetPolicy!.online,signal);}catch(error){signal.throwIfAborted();await ctx.current(signal);await event('blocked',error instanceof Error&&/^MODEL_[A-Z_]+$/.test(error.message)?error.message:'MODEL_FORMAT_UNSUPPORTED');throw error;}
-    await ctx.current(signal);
-    await event('imported',asset.record.authors.join(', ')+' / CC0-1.0 / '+asset.decoded.vertices+'真实顶点 / '+asset.decoded.faces+'面 / '+(asset.cacheHit?'校验缓存':'真实下载')+'；只读取glTF数据与JPEG，不执行外部脚本',asset.record.key);
-    const {modelAssetScene}=await import('../scene/modelAssetScene');const plan=modelAssetScene(ctx.input.request,asset);
+    await event('scene','interpretation','逐对象本地词法与类别匹配；未调用大模型。保留已有对象与锁定材质，无适配缓存时只使用已支持的可信程序建模工具，不能补齐则停止。');
+    const {assembleLocalObjects}=await import('../scene/localObjectAssembly');
+    const plan=await assembleLocalObjects(ctx.input.request,base,{models:options.models!,online:ctx.input.assetPolicy!.online,signal,current:()=>ctx.current(signal),event,
+      reserveWork:async()=>{if(ctx.task.toolCalls+d.workUnits+1>ctx.task.policy.maxToolCalls)fail('TOOL_BUDGET');d.workUnits++;await ctx.persist();}});
+    if(!ctx.input.hdriRequest&&!base.blender?.hdri&&/(?:摄影棚|工作室|\bstudio\b)/i.test(ctx.input.request))ctx.input.hdriRequest='studio';
     const call=async(name:string,data:unknown)=>{ctx.reserveTool();return adapter.execute(ctx,name,{data:JSON.stringify(data)},signal,{modelRound:0});};
-    await call('studio_creative_direct',{intent:ctx.input.request,style:'保留下载模型真实网格、UV与原材质',coordinateSystem:'z-up-meters',camera:'按真实包围盒取景',lightDirection:'通用本地素材检查灯光',qualityGoals:['真实资产可编辑与来源可核验'],roles:['props']});
-    await call('studio_creative_branch',{role:'props',source:'asset',rationale:'本地词法检索和包围盒摆场，不是模型生成几何或任意自然语言规划',assetNeeds:[],plan});
+    await call('studio_creative_direct',{intent:ctx.input.request,style:'逐对象保留真实资产；缺项明确标注原创本机程序建模',coordinateSystem:'z-up-meters',camera:'按真实包围盒取景',lightDirection:'通用本地素材检查灯光',qualityGoals:['真实资产可编辑与来源可核验'],roles:['props']});
+    if(Buffer.byteLength(JSON.stringify({...ctx.task,dossier:{...d,branches:[{role:'props',source:'asset',rationale:'bounded local assembly',assetNeeds:[],plan}]}}))>1_900_000)fail('LOCAL_MODEL_SIZE_BUDGET');
+    await call('studio_creative_branch',{role:'props',source:'asset',rationale:'逐对象类别核验、CC0缓存与可信曲线补建，保留已有场景；不是模型推理或任意自然语言规划',assetNeeds:[],plan});
     await call('studio_creative_assemble',{});
     if(ctx.input.approvedPreview)await call('studio_creative_preview',{});
-    ctx.task.status='needs_attention';ctx.task.message='真实CC0模型已导入并保存；'+(d.sample?.status==='succeeded'?'本机小样待人工审阅。':'尚无成功小样。')+'本地词法摆场，不代表自由规划/视觉模型已验。';return true;
+    ctx.task.status='needs_attention';ctx.task.message='逐对象制作已保存；来源见素材事件（真实CC0资产 / 原创本机程序建模）。'+(d.sample?.status==='succeeded'?'本机小样待人工审阅。':'尚无成功小样。')+'本地词法摆场，不代表自由规划/视觉模型已验。';return true;
    }
    if(!ctx.input.localPlan&&ctx.input.parallelRoles&&ctx.input.authorizedModel){
     const d=ctx.task.dossier,signal=ctx.controller.signal;
@@ -416,7 +414,7 @@ export function createCreativeTaskAdapter(options:{
      await ctx.roleSession({authorized:ctx.input.authorizedModel,role:name,project,tools,
       onStart:async id=>sessionEvent(name,'running',id),
       request:(director?'Plan the exact user brief. Emit JSON with intent, style, coordinateSystem=z-up-meters, camera, lightDirection, qualityGoals and roles chosen from character/environment/props/lighting/motion. Optional dependencies map roles to prerequisites. Never choose templates by keywords or force realistic physics. Never claim a render or visual review.':
-       'Produce only the requested role using the brief and shared contract in creativeContext. Emit JSON {role,rationale,source:"model",plan}. plan is a validated version:1 web modeling scene with objects (max32), shapes sphere/cube/cylinder/cone/torus/apple or explicit mesh vertices/faces, location/rotation XYZ and scale. Optional camera, blender lights, objectMotions. Optional modelNeeds:[{objectName:"unique-prefix",keywords:["generic english object words only"],location:[x,y,z],rotation?:[x,y,z],scale?:0.05..3}] requests real CC0 mesh import through the host, max3. Leave these subjects out of plan.objects; never supply asset IDs/URLs, fake downloaded geometry, or render placeholders. Host retains your plan camera/lights/motions and imports measured mesh/UV/material only; no matching/supported asset fails this role. Optional assetNeeds:[{objectName,material:"generic material description only",locked?:true}] requests the host Asset Agent to search/cache/bind CC0 textures when explicitly enabled. Never provide download URLs or asset IDs. Optional geometry:[{objectName,mode?:"replace"|"append",kind:"lathe"|"tube"|"loft",points:[[x,y,z],...],segments:8..64,radius:0.005..1,radii?:[[u,v],...],smoothSteps?:1..8 (tube transports varying elliptical sections along centerline; loft uses z-increasing horizontal elliptical sections, mandatory radii; radius is tube fallback; optional relief:[{center:[x,y,z],spread:[sx,sy,sz],offset:[dx,dy,dz]}] adds bounded smooth local displacement, max24; preserve detail within 12000 vertices/object)}] requests trusted local curve construction (max8, 2..128 points); lathe points use [radius,0,z]. Geometry references an object in this role. Optional rig:{joints:[{id,parent?,pivot:[x,y,z],rotation:[x,y,z]?,keys:[{at:0..1,rotation:[x,y,z]}]}],bindings:[{objectName,jointId}]} defines max16 acyclic rigid joints and max16 bindings; children inherit parent poses. Pivot and rotation components must be finite within -4..4; keys must have ordered at values covering 0 and 1. This is rigid-part animation, not skinning or a Blender armature. Keep locked objects and non-target branches unchanged. Use schema-valid declarative data, no scripts. During color-only rework preserve baked tracks and editable rig; omitting the rig retains it. Declare quality/asset gaps in rationale. Do not claim to have rendered or seen images. Do not modify other branches.')+'\n<creative_task_context>\n'+JSON.stringify(context)+'\n</creative_task_context>',
+       'Produce only the requested role using the brief and shared contract in creativeContext. Emit JSON {role,rationale,source:"model",plan}. plan is a validated version:1 web modeling scene with objects (max32), shapes sphere/cube/cylinder/cone/torus/apple or explicit mesh vertices/faces, location/rotation XYZ and scale. Optional camera, blender lights, objectMotions. Optional modelNeeds:[{objectName:"unique-prefix",keywords:["generic english object words only"],location:[x,y,z],rotation?:[x,y,z],scale?:0.05..3}] requests real CC0 mesh import through the host, max3. Leave these subjects out of plan.objects; never supply asset IDs/URLs, fake downloaded geometry, or render placeholders. Host retains your plan camera/lights/motions and imports measured mesh/UV/material only; if no suitable available asset exists the host can construct supported original editable person/bowl/vase/lamp surfaces using its trusted bounded curve tool (explicit procedural provenance, never a downloaded model); unsupported subjects or permission/network failures fail this role. Optional assetNeeds:[{objectName,material:"generic material description only",locked?:true}] requests the host Asset Agent to search/cache/bind CC0 textures when explicitly enabled. Never provide download URLs or asset IDs. Optional geometry:[{objectName,mode?:"replace"|"append",kind:"lathe"|"tube"|"loft",points:[[x,y,z],...],segments:8..64,radius:0.005..1,radii?:[[u,v],...],smoothSteps?:1..8 (tube transports varying elliptical sections along centerline; loft uses z-increasing horizontal elliptical sections, mandatory radii; radius is tube fallback; optional relief:[{center:[x,y,z],spread:[sx,sy,sz],offset:[dx,dy,dz]}] adds bounded smooth local displacement, max24; preserve detail within 12000 vertices/object)}] requests trusted local curve construction (max8, 2..128 points); lathe points use [radius,0,z]. Geometry references an object in this role. Optional rig:{joints:[{id,parent?,pivot:[x,y,z],rotation:[x,y,z]?,keys:[{at:0..1,rotation:[x,y,z]}]}],bindings:[{objectName,jointId}]} defines max16 acyclic rigid joints and max16 bindings; children inherit parent poses. Pivot and rotation components must be finite within -4..4; keys must have ordered at values covering 0 and 1. This is rigid-part animation, not skinning or a Blender armature. Keep locked objects and non-target branches unchanged. Use schema-valid declarative data, no scripts. During color-only rework preserve baked tracks and editable rig; omitting the rig retains it. Declare quality/asset gaps in rationale. Do not claim to have rendered or seen images. Do not modify other branches.')+'\n<creative_task_context>\n'+JSON.stringify(context)+'\n</creative_task_context>',
       execute:async(name,args)=>{
        if(name!=='studio_creative_role_emit'||emitted)fail('ROLE_SCOPE');
        const raw=JSON.parse(args.data);
@@ -430,7 +428,7 @@ export function createCreativeTaskAdapter(options:{
       const {geometry,modelNeeds,...b}=roleBranch.parse(output);
       if(modelNeeds?.length){
        if(!ctx.input.assetPolicy?.enabled||!options.models||d.feedback?.mode==='color')fail('MODEL_ASSET_APPROVAL_REQUIRED');
-       b.plan=await bindCreativeModels(b.plan,modelNeeds,{models:options.models!,online:ctx.input.assetPolicy!.online,signal,current:()=>ctx.current(signal),event:async(phase,message,key)=>{d.assetEvents=[...d.assetEvents,{objectName:name,phase,message,key,at:new Date().toISOString()}].slice(-64);await ctx.persist();}});
+       b.plan=await bindCreativeModels(b.plan,modelNeeds,{models:options.models!,online:ctx.input.assetPolicy!.online,signal,current:()=>ctx.current(signal),reserveWork:async()=>{if(ctx.task.toolCalls+d.workUnits+1>ctx.task.policy.maxToolCalls)fail('TOOL_BUDGET');d.workUnits++;await ctx.persist();},event:async(phase,message,key)=>{d.assetEvents=[...d.assetEvents,{objectName:name,phase,message,key,at:new Date().toISOString()}].slice(-64);await ctx.persist();}});
       }
       if(geometry?.length){
        const produced=await adapter.execute(ctx,'studio_creative_produce',{data:JSON.stringify({branches:[{...b,geometry}]})},signal,{modelRound:0}) as {failedRoles:string[]};

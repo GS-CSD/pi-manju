@@ -178,7 +178,7 @@ it('selects a failed role, submits it, and resets selection for a new task with 
  bridge.startCreativeTask=vi.fn(async(input:any)=>{expect(input.feedback.role).toBe('environment');value={...value,id:'all-failed',dossier:{...value.dossier,failedRoles:['props','lighting'],branches:[]}};return value as never});
  render(<CreativeTaskPanel {...props()}/>);fireEvent.click(screen.getByText('创作 Agent · 分支制作与小样审阅'));
  const select=await screen.findByLabelText('需返工的分支');await waitFor(()=>expect(select).toHaveValue('environment'));
- expect(screen.getByRole('option',{name:'lighting'})).toBeTruthy();fireEvent.change(select,{target:{value:'environment'}});
+ expect(screen.getByRole('option',{name:'灯光'})).toBeTruthy();fireEvent.change(select,{target:{value:'environment'}});
  fireEvent.change(screen.getByLabelText('画面不合格，具体问题'),{target:{value:'repair environment'}});
  fireEvent.click(screen.getByRole('button',{name:'保留本版并局部返工'}));
  await waitFor(()=>expect(select).toHaveValue('props'));

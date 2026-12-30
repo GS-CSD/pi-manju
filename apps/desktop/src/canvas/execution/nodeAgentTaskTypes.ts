@@ -5,7 +5,7 @@ import type { PiStudioAgentInput, PiStudioAgentReply, PiStudioScopedExecution } 
 import type { PiToolDescriptor } from '../../agent/tools/systemTools';
 
 export type NodeAgentScopedExecution = PiStudioScopedExecution & { beforeModelRequest(round: number, signal: AbortSignal): Promise<void> };
-export type NodeAgentTaskPolicy = { maxToolCalls: number; maxRepairs: number; maxDurationMs: number };
+export type NodeAgentTaskPolicy = { maxToolCalls: number; maxModelCalls?:number|null; noProgressLimit?:number|null; maxRepairs: number; maxDurationMs: number };
 export type NodeAgentTaskStart = {
   projectId: string; nodeId: string; baseRevision: string;
   engine: PiStudioAgentInput['engine']; model: { provider: string; id: string }; thinkingLevel?: PiStudioAgentInput['thinkingLevel'];
@@ -16,6 +16,7 @@ export type NodeAgentTask = {
   kind: string; id: string; projectId: string; nodeId: string; baseRevision: string; currentRevision: string;
   status: 'running' | 'completed' | 'needs_attention' | 'cancelled'; settling?: boolean;
   phase: string; toolCalls: number; modelCalls: number; repairs: number; policy: NodeAgentTaskPolicy;
+  requestLimit?: 3;
   route?: { engine: NodeAgentTaskStart['engine']; provider: string; modelId: string; thinkingLevel?: NodeAgentTaskStart['thinkingLevel'] };
   history: { at: string; phase: string; code: string }[];
   message?: string; error?: string; createdAt: string; updatedAt: string;
@@ -70,6 +71,8 @@ export type NodeAgentTaskAdapter<I extends NodeAgentTaskStart = NodeAgentTaskSta
 };
 export type NodeAgentTaskRuntimeOptions = {
   directory: string;
+  /** Opt-in for a new isolated test host only; unsupported transports fail closed. */
+  requestLimit?: 3;
   getProject(id: string): Promise<StoredStudioProject | undefined>;
   saveProject(input: SaveStoredProjectInput): Promise<StoredStudioProject>;
   isAgentBusy(): boolean;

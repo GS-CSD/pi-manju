@@ -41,6 +41,20 @@ async function settled(f:Awaited<ReturnType<typeof fixture>>,id:string){
  await vi.waitFor(()=>expect(f.runtime.isBusy()).toBe(false),{timeout:5000});
  return await f.runtime.get({projectId:'p',nodeId:'n',taskId:id}) as CreativeTask;
 }
+it('rejects an oversized branch before mutating its journal and releases the task without a partial project save',async()=>{
+ round=0;
+ const f=await fixture(async e=>{
+  await call(e,'direct',{...direction,roles:['character']});
+  const objects=Array.from({length:3},(_,part)=>({name:'large-'+part,shape:'sphere',mesh:{
+   vertices:Array.from({length:12000},(_,i)=>[Math.sin(i+.1),Math.cos(i+.2),Math.sin(i+.3)]),faces:[[0,1,2]]
+  }}));
+  await call(e,'branch',{role:'character',source:'model',rationale:'Size-boundary fixture, not an artwork',plan:{version:1,objects}});
+ });
+ const task=await settled(f,(await f.runtime.start('creative',{...f.input,authorizedModel:true})).id);
+ expect(task.error).toBe('NODE_AGENT_TASK_LOCAL_MODEL_SIZE_BUDGET');expect(task.settling).toBe(false);
+ expect(task.dossier.branches).toEqual([]);expect(f.production.start).not.toHaveBeenCalled();
+ expect((await f.db.get('p'))?.project.headRevision).toBe('r');
+});
 it.each([brief,'失重花园中的透明鲸鱼绕着倒置钟楼飞行，不需要地面'])('preserves an unfamiliar request without model authorization: %s',async request=>{
  const f=await fixture();
  const task=await f.runtime.start('creative',{...f.input,request});

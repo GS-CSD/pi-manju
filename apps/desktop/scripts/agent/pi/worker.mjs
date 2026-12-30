@@ -78,6 +78,10 @@ try {
   let model = useDsh ? dshModels.find(item => item.id === desired.id) : desired.provider ? available.find(m => m.provider === desired.provider && m.id === desired.id) : available[0];
   const enginesOf = m => supportedEngines(m, {connections, subscriptionModels, dshModels});
   if (input.type !== 'status') assertEngineSelection(input, model, model ? enginesOf(model) : []);
+  if(input.strictRequestBudget){
+    if(!input.scopedTask||input.engine!=='codex'||!gptConnection||selectedAccount||!process.connected)throw Error('AGENT_ENGINE_UNSUPPORTED');
+    process.send({type:'scoped_transport_ready',mode:'codex-wire-v1'});
+  }
   if (input.type !== 'status' && input.engine === 'pi' && studioRoute) model = await registerNativeRoute(modelRuntime, model, gptConnection, selectedAccount);
   let thinkingLevel = requestedThinkingLevel;
   if (model && useDsh) thinkingLevel = dshRuntime.dshThinkingLevel(requestedThinkingLevel);
@@ -259,7 +263,7 @@ try {
       } else if (!connection || (!connection.apiKey && !['localhost','127.0.0.1','[::1]'].includes(new URL(connection.baseUrl).hostname))) throw Error('CODEX_PROVIDER_ERROR');
       const skills = studioSkillResources.resources.skills.map(skill=>({name:skill.name,location:skill.filePath}));
       if (input.scopedTask && officialAccount) throw Error('AGENT_ENGINE_UNSUPPORTED');
-      const text = await runStudioCodex({connection,officialAccount,model:desired.id,tools:boundedTools,effort:thinkingLevel,
+      const text = await runStudioCodex({strictRequestBudget:input.strictRequestBudget===true,connection,officialAccount,model:desired.id,tools:boundedTools,effort:thinkingLevel,
         recoveryOptions:{
           isEnabled:()=>{
             try{return JSON.parse(readFileSync(path.join(input.cwd,'interrupted-turn-auto-resume-settings.json'),'utf8')).enabled!==false;}
@@ -297,7 +301,7 @@ try {
     }
     let turns = 0;
     session.subscribe(event => {
-        if (event.type === 'turn_start' && ++turns > (input.scopedTask ? input.maxToolCalls + 1 : 24)) void session.abort();
+        if (event.type === 'turn_start' && ++turns > (input.scopedTask ? (input.maxModelCalls==null?Infinity:input.maxModelCalls) : 24)) void session.abort();
       if (event.type === 'tool_execution_start') { if (!allowed.has(event.toolName)) void session.abort(); else send({ type: 'tool', name: event.toolName }); }
     });
     await session.prompt(input.prompt, { expandPromptTemplates: false, images: promptImages(input.imageDataUrls) });

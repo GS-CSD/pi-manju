@@ -16,5 +16,5 @@ export function CreativeFrameComparison({bridge,projectId,nodeId,parentId,frame}
  useEffect(()=>{let gone=false;setParent(undefined);setError(false);void bridge.getCreativeTask?.({projectId,nodeId,taskId:parentId}).then(value=>{if(!gone){if(value?.id!==parentId||value.projectId!==projectId||value.nodeId!==nodeId)setError(true);else setParent(value)}}).catch(()=>{if(!gone)setError(true)});return()=>{gone=true}},[bridge,projectId,nodeId,parentId]);
  const blend=blenderProductionArtifactUrl(parent?.dossier.sample?.blend);
  const previous=parent?.dossier.sample?.frames?.find(f=>f.frame===frame.frame);
- return <details><summary>上一版同帧对照 · 第 {frame.frame} 帧</summary>{blend&&<a href={blend}>下载上一版可编辑工程</a>}{previous?<><p>{previous.cameraKey===frame.cameraKey?'同机位证明一致':'机位不同，不能视为固定机位对照'}。上一版只供比较，不计作当前帧认可。</p><CompareImage key={previous.png+previous.pngDigest} frame={previous}/></>:<p>{error?'上一版读取失败':'上一版无此帧的产物证明，不能做逐帧对照；旧工程仍保留。'}</p>}</details>;
+ return <details className="creative-comparison"><summary>上一版同帧对照 · 第 {frame.frame} 帧</summary>{blend&&<a className="creative-download" download href={blend}>下载上一版可编辑工程</a>}{previous?<><p>{previous.cameraKey===frame.cameraKey?'同机位证明一致':'机位不同，不能视为固定机位对照'}。上一版只供比较，不计作当前帧认可。</p><CompareImage key={previous.png+previous.pngDigest} frame={previous}/></>:<p>{error?'上一版读取失败':'上一版无此帧的产物证明，不能做逐帧对照；旧工程仍保留。'}</p>}</details>;
 }

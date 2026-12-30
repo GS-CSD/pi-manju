@@ -35,16 +35,17 @@ const failure = () => Error('CODEX_PROVIDER_ERROR');
 
 // The loopback route belongs to one invocation. Codex receives only the short-lived
 // loopback credential. The provider key never enters its environment or config.
-export async function runStudioCodex({model, connection, officialAccount, imageOnly=false, tools, instructions, prompt, images, effort, onTool, onModelRequest, outputSchema, onReconnect=()=>{}, signal, recoveryOptions, startClient = startCodex, fetchImpl = createPinnedProviderFetch({connectTimeoutMs:8000})}) {
+export async function runStudioCodex({model, connection, officialAccount, imageOnly=false, tools, instructions, prompt, images, effort, onTool, onModelRequest, outputSchema, onReconnect=()=>{}, signal, recoveryOptions, startClient = startCodex, fetchImpl = createPinnedProviderFetch({connectTimeoutMs:8000}), strictRequestBudget=false}) {
   if (imageOnly && (!officialAccount?.getGrant || officialAccount.officialHome || connection || tools.length ||
       images.length>1 || images.some(url=>typeof url!=='string'||url.length>12_000_000||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(url)))) throw failure();
+  if(strictRequestBudget&&(!onModelRequest||officialAccount))throw Error('AGENT_ENGINE_UNSUPPORTED');
   if (officialAccount && onModelRequest) throw Error('AGENT_ENGINE_UNSUPPORTED');
   const allowed = new Map(tools.map(tool => [tool.name, tool]));
   const lifecycle=new AbortController();
   const recovery=createTurnRecovery({...recoveryOptions,onReconnect,enabled:!imageOnly && !onModelRequest,
     signal:signal?AbortSignal.any([lifecycle.signal,signal]):lifecycle.signal});
   const toolReceipts=new Map();
-  const relay = officialAccount ? undefined : createRelay(model, connection, allowed, fetchImpl, onModelRequest, recovery.reportForRequest, Boolean(outputSchema));
+  const relay = officialAccount ? undefined : createRelay(model, connection, allowed, fetchImpl, onModelRequest, recovery.reportForRequest, Boolean(outputSchema),strictRequestBudget);
   const server = relay?.server;
   const directory = await mkdtemp(path.join(tmpdir(),'studio-codex-'));
   let client;
@@ -155,7 +156,7 @@ function upstreamCode(status){
   if(status>=500)return 'CODEX_UPSTREAM_UNAVAILABLE';
   return 'CODEX_PROTOCOL_ERROR';
 }
-function createRelay(model, connection, allowed, fetchImpl, onModelRequest, reportForRequest, structured){
+function createRelay(model, connection, allowed, fetchImpl, onModelRequest, reportForRequest, structured,strictRequestBudget){
   const token = randomBytes(32).toString('hex');
   const headers = () => ({...connection.apiKey ? {Authorization: 'Bearer ' + connection.apiKey} : {}, ...connection.headers});
   const server = createServer(async (req, res) => {
@@ -163,6 +164,7 @@ function createRelay(model, connection, allowed, fetchImpl, onModelRequest, repo
     const report=reportForRequest();
     let backoff,networkCode;
     const upstreamFetch=async(url,init)=>{
+      if(strictRequestBudget)await onModelRequest();
       try{
         const response=await fetchImpl(url,{...init,redirect:'error'});
         backoff=retryAfter(response);
@@ -199,7 +201,7 @@ function createRelay(model, connection, allowed, fetchImpl, onModelRequest, repo
       if (Array.isArray(body.input)) body.input = body.input.filter(item => item?.type !== 'additional_tools');
       const output = studioResponseStream(res,allowed,report,code=>networkCode==='CODEX_TLS_FAILED'?400:code);
       // Trusted model-generation boundary, never inferred from tool-call order.
-      try { await onModelRequest?.(); }
+      try { if(!strictRequestBudget)await onModelRequest?.(); }
       catch {
         // The local budget or host channel refused the request. No upstream
         // was contacted and Codex must not retry a failed reservation.

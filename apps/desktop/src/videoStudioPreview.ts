@@ -66,7 +66,7 @@ function gatewayConfig() {
   return { endpoint, gatewayId, hostId, dshSessionId, agentId, sessionId, instanceId };
 }
 
-export function createPreviewStudioBridge(directory: string, onWorkflowChanged?: (event: CanvasWorkflowEvent) => void, initializedProjects?: ReturnType<typeof createProjectDatabase>): VideoStudioBridge {
+export function createPreviewStudioBridge(directory: string, onWorkflowChanged?: (event: CanvasWorkflowEvent) => void, initializedProjects?: ReturnType<typeof createProjectDatabase>, isolatedTest?: {requestLimit:3; getGptConnections?:(selected?:string)=>Promise<import('./videoStudioService').StudioGptConnection[]>}): VideoStudioBridge {
   // Containers use an explicit external master key; Windows continues to use DPAPI.
   const secretKeyFile = process.env.JARVIS_SECRET_KEY_FILE?.trim() || path.join(directory, "secret.key");
   if (process.platform !== "win32" && !process.env.JARVIS_SECRET_KEY_FILE) ensureFileSecretKey(secretKeyFile);
@@ -120,12 +120,12 @@ export function createPreviewStudioBridge(directory: string, onWorkflowChanged?:
   const localCodexLogin = createLocalCodexLoginProbe();
   const copilot = createCopilotAccount(secrets);
   const subscriptions = createSubscriptionAccounts(path.join(directory, "pi-agent", "chatgpt-account"));
-  const pi = createStudioAgentService({ testThree, tools, persistSessions: true, directory: path.join(directory, "pi-agent"), workerPath: path.join(desktopRoot, "dist/agents/pi/worker.mjs"), getModels: async () => (await Promise.all((await service.listProviderConnections()).map(provider => service.listModels(provider.id)))).flat(), getSubscriptions: subscriptions.routes, getGptConnections: async selected => {
+  const pi = createStudioAgentService({ testThree, tools, persistSessions: true, directory: path.join(directory, "pi-agent"), workerPath: path.join(desktopRoot, "dist/agents/pi/worker.mjs"), getModels: async () => (await Promise.all((await service.listProviderConnections()).map(provider => service.listModels(provider.id)))).flat(), getSubscriptions: isolatedTest?async()=>[]:subscriptions.routes, getGptConnections: isolatedTest?.getGptConnections ?? (async selected => {
     const [connections,configured,copilotConnection]=await Promise.all([service.getGptAgentConnections(selected),readConfiguredGpt(directory,desktopRoot,selected),copilot.connection(selected).catch(()=>undefined)]);
     return [...connections, ...(configured ? [configured] : []), ...(copilotConnection?.models.length ? [copilotConnection] : [])];
-  }, getDshApiKey: () => service.getDeepSeekApiKey() });
+  }), getDshApiKey: isolatedTest?async()=>undefined:() => service.getDeepSeekApiKey() });
   const taskOptions = {
-    directory: path.join(directory, 'outputs'), getProject: (id: string) => projects.get(id), saveProject: projects.save,
+    ...(isolatedTest?{requestLimit:isolatedTest.requestLimit}:{}),directory: path.join(directory, 'outputs'), getProject: (id: string) => projects.get(id), saveProject: projects.save,
     isAgentBusy: () => pi.isBusyForTask() || fullScenes.isBusy() || production.isBusy(),
     assertProjectIdle: (id: string) => execution.assertProjectDeletable(id),
     runAgent: (input: import('./agent/pi/agentService').PiStudioAgentInput, scoped: import('./canvas/execution/nodeAgentTaskTypes').NodeAgentScopedExecution) => pi.ask(input, scoped),
@@ -293,7 +293,12 @@ export function createPreviewStudioBridge(directory: string, onWorkflowChanged?:
     }),
     getJob: id => execution.getJob(id)
   };
-  return withProjectDeletion(bridge, {directory, projects, execution, isAgentBusy: () => pi.isBusyForDeletion() || fullScenes.isBusy() || nodeTasks.isBusy() || motionRenders.isBusy() || modelingRenders > 0 || production.isBusy()});
+  const result=withProjectDeletion(bridge, {directory, projects, execution, isAgentBusy: () => pi.isBusyForDeletion() || fullScenes.isBusy() || nodeTasks.isBusy() || motionRenders.isBusy() || modelingRenders > 0 || production.isBusy()});
+  if(!isolatedTest)return result;
+  // Fail closed at the bridge, so direct calls and the original same-origin RPC share the boundary.
+  const allowed=new Set(['startCreativeTask','getCreativeTask','cancelCreativeTask','reviewCreativeTask','getStoredProject','saveStoredProject','loadProjectCatalog','loadProjectLibrary']);
+  const denied=()=>{throw Object.assign(Error('隔离测试仅允许创作任务入口；其他模型及执行入口已禁用。'),{code:'ISOLATED_TEST_ENTRY_DISABLED'});};
+  return Object.freeze(Object.fromEntries(Object.entries(result).map(([key,value])=>[key,typeof value==='function'&&!allowed.has(key)?denied:value]))) as VideoStudioBridge;
 }
 
 export function studioPreviewRequestAllowed(request: Pick<IncomingMessage, "headers" | "method">, expectedHost: string): boolean {
@@ -385,6 +390,7 @@ export async function handleStudioPreviewRequest(request: IncomingMessage, respo
     if (error instanceof ProjectDeletionError) { send(409, {error:error.message}); return; }
     if (!method && size > 2 * 1024 * 1024) { send(413, { error: "Studio 请求过大。" }); return; }
     if (method && ['getMediaStorageStatus', 'uploadReferenceVideo', 'uploadReferenceImage'].includes(method)) { send(400, { error: error instanceof MediaStorageError ? error.message : '素材处理失败，请检查文件大小和上传授权。' }); return; }
+    if(error&&typeof error==='object'&&'code' in error&&error.code==='ISOLATED_TEST_ENTRY_DISABLED'){send(403,{error:'隔离测试仅开放创作任务；此入口已禁用，未发送模型请求。',code:'ISOLATED_TEST_ENTRY_DISABLED'});return;}
     if (['askPiStudioAgent', 'recordMediaEvidence', 'reviewMediaEvidence'].includes(method ?? '') && error && typeof error === 'object' && 'code' in error && error.code === 'SCENE_REVIEW_CAPACITY') { send(400, { error: '本地截图复核存储已达容量上限，本轮未调用模型；请备份并管理本地记录后重试。' }); return; }
     if (method === 'askPiStudioAgent' && error && typeof error === 'object' && 'code' in error && error.code === 'PI_CANCELLED' && !(error instanceof PiStudioAgentError)) { send(400, { error: '截图复核已取消，本轮结果未应用。', code: 'PI_CANCELLED' }); return; }
     if (error instanceof PiStudioAgentError) { send(error.code === "PI_BUSY" ? 429 : 400, { error: error.message, code: error.code }); return; }

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { z } from 'zod';
 import { assetBytes, allowedAssetUrl, safeAssetDirectory } from './assetAgentService';
 import { assetJpeg } from './assetJpeg';
+import {subjectMentions,subjectMatches} from './modelSubjects';
 import { decodeModelGltf, modelRelativeFile, parseModelGltf } from './modelGltf';
 
 const idSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_]{0,99}$/);
@@ -20,6 +21,7 @@ const ignored = new Set('a an the make create render model realistic cc0 please 
 /** Local lexical intent, not a language/vision model. Does not manufacture geometry. */
 export function modelIntentWords(request: string) {
   const words: string[] = request.toLowerCase().match(/[a-z][a-z0-9-]{2,40}/g) ?? [];
+  for(const kind of subjectMentions(request)) words.push(kind);
   for (const [term, word] of Object.entries(aliases)) if (request.includes(term)) words.push(...word.split(' '));
   return [...new Set(words.filter(w => !ignored.has(w)))].slice(0, 16);
 }
@@ -76,7 +78,11 @@ export function createModelAssetService(directory: string, fetchBytes = assetByt
     const candidates = Object.entries(catalogue ?? {}).flatMap(([id, a]) => {
       if (!idSchema.safeParse(id).success || a.type !== 2 || typeof a.name !== 'string') return [];
       const text = [a.name, id.replace(/_/g, ' '), ...(Array.isArray(a.tags) ? a.tags : []), ...(Array.isArray(a.categories) ? a.categories : [])].join(' ').toLowerCase();
-      const score = words.reduce((n, word) => n + (text.includes(word) ? a.name.toLowerCase().includes(word) ? 6 : 2 : 0), 0);
+      const subjects=subjectMentions(request);
+      if(subjects.length&&!subjects.some(kind=>subjectMatches(kind,text)))return [];
+      if(subjects.includes('person')&&!subjectMatches('person',a.name+' '+id.replace(/_/g,' ')))return [];
+      const tokens=new Set(text.match(/[a-z0-9]+/g)??[]),nameTokens=new Set(a.name.toLowerCase().match(/[a-z0-9]+/g)??[]);
+      const score = words.reduce((n, word) => n + (tokens.has(word) ? nameTokens.has(word) ? 6 : 2 : 0), 0);
       return score ? [{ id, name: a.name as string, score, sourceUrl: `https://polyhaven.com/a/${id}` }] : [];
     }).sort((a, b) => b.score - a.score || a.id.localeCompare(b.id)).slice(0, 8);
     return { words, candidates, source: online ? 'public-model-catalogue' : 'offline-catalogue', interpretation: 'local-lexical-matching-not-language-model' };
@@ -85,7 +91,7 @@ export function createModelAssetService(directory: string, fetchBytes = assetByt
     idSchema.parse(assetId); const key = `phm_${assetId}_2k`;
     const run = async () => {
       signal?.throwIfAborted();
-      try { const hit = await resolve(key); signal?.throwIfAborted(); return { ...hit, cacheHit: true }; } catch (error) { if (signal?.aborted) throw error; }
+      try { const hit = await resolve(key); signal?.throwIfAborted(); return { ...hit, cacheHit: true }; } catch (error) { if (signal?.aborted || (error as NodeJS.ErrnoException).code!=='ENOENT') throw error; }
       if (!online) throw Error('MODEL_OFFLINE_CACHE_MISS');
       const infoRaw = await fetch(`https://api.polyhaven.com/info/${assetId}`, 128000, signal), licenseRaw = await fetch('https://polyhaven.com/license', 256000, signal), info = license(infoRaw, licenseRaw);
       const metadata = JSON.parse((await fetch(`https://api.polyhaven.com/files/${assetId}`, 2 * MiB, signal)).toString('utf8'));
