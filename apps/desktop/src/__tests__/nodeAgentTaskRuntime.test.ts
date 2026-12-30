@@ -208,13 +208,13 @@ describe('shared node Agent task runtime', () => {
     raw.history[0].code = 'provider secret https://unsafe'; await writeFile(f.journal(task.id), JSON.stringify(raw));
     await expect(load()).rejects.toThrow();
   });
-  it('requires a trusted reserved model round and bounds requests to maxTools + 1', async () => {
+  it('requires a trusted reserved model round and enforces an explicit independent model budget', async () => {
     const f = await fixture(async e => {
       expect(await e.execute('complete', {}, signal(), { modelRound: 1 })).toMatchObject({ error: 'NODE_AGENT_TASK_MODEL_ROUND_UNRESERVED' });
       await e.beforeModelRequest(1, signal()); await e.beforeModelRequest(2, signal());
       await expect(e.beforeModelRequest(3, signal())).rejects.toThrow('NODE_AGENT_TASK_MODEL_BUDGET'); return reply;
     });
-    const task = await f.runtime.start('node', { ...input, policy: { ...input.policy, maxToolCalls: 1 } });
+    const task = await f.runtime.start('node', { ...input, policy: { ...input.policy, maxToolCalls: 1, maxModelCalls: 2 } });
     expect(await f.settled(task.id)).toMatchObject({ status: 'needs_attention', modelCalls: 2, error: 'NODE_AGENT_TASK_MODEL_BUDGET' });
     expect(f.adapter.execute).not.toHaveBeenCalled();
   });

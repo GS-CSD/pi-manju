@@ -6,7 +6,7 @@ import type { PiStudioAgentInput, PiStudioAgentReply, PiStudioScopedExecution } 
 export type FullSceneScopedExecution = PiStudioScopedExecution & { beforeModelRequest(round: number, signal: AbortSignal): Promise<void> };
 
 export type FullSceneRenderConstraints = { engine: 'BLENDER_EEVEE' | 'BLENDER_EEVEE_NEXT' | 'CYCLES'; samples: number; device?: 'CPU' | 'GPU' };
-export type FullSceneAutomationPolicy = { maxToolCalls: number; maxRepairs: number; maxDurationMs: number };
+export type FullSceneAutomationPolicy = { maxModelCalls?: number | null; noProgressLimit?: number | null; maxToolCalls: number; maxRepairs: number; maxDurationMs: number };
 export type FullSceneAutomationStart = {
   projectId: string; nodeId: string; baseRevision: string;
   engine: FullSceneReviewInput['engine']; model: { provider: string; id: string }; thinkingLevel?: FullSceneReviewInput['thinkingLevel'];

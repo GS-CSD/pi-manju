@@ -4,15 +4,14 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { blenderSceneRenderScriptForTest, createBlenderSceneRenderService, detectBlender } from "../blenderSceneRenderService";
 
-// The fixture is a local Node subprocess. Windows cannot execute shebang files.
+// Use the exact test Node on every platform. The probe deliberately removes
+// PATH, so /usr/bin/env node cannot represent Blender in a clean Linux runner.
 // Refuse fallback to any installed Blender if a fixture probe fails.
 vi.mock("node:child_process", async importOriginal => {
   const native = await importOriginal<typeof import("node:child_process")>();
   return { ...native, spawn(command:string, args:string[], options:import("node:child_process").SpawnOptions) {
     if (!directories.some(dir => command === path.join(dir, "blender.cjs"))) throw Error("Unexpected executable");
-    return process.platform === "win32"
-      ? native.spawn(process.execPath, [command,...args], options)
-      : native.spawn(command, args, options);
+    return native.spawn(process.execPath, [command,...args], options);
   }};
 });
 

@@ -224,10 +224,10 @@ describe('full scene single-session automation (real SQLite, fake Blender/Agent 
   it('rejects capture+accept from one model batch, accepts only a later trusted round, and rejects missing context',async()=>{
     const f=await fixture(async e=>{
       await edit(e,'BROKEN','FIXED');await render(e);
-      await call(e,'studio_scene_capture',{},10);
-      expect((await call(e,'studio_scene_accept',{note:'same batch cannot have seen image'},10)).error).toContain('REVIEW_ROUND_REQUIRED');
+      await call(e,'studio_scene_capture',{},5);
+      expect((await call(e,'studio_scene_accept',{note:'same batch cannot have seen image'},5)).error).toContain('REVIEW_ROUND_REQUIRED');
       const unknown=await e.execute('studio_scene_accept',{note:'no context'},signal(),undefined as unknown as {modelRound:number}) as {error:string};expect(unknown.error).toContain('MODEL_ROUND_REQUIRED');
-      expect((await call(e,'studio_scene_accept',{note:'next provider response has seen the image'},11)).accepted).toBe(true);
+      expect((await call(e,'studio_scene_accept',{note:'next provider response has seen the image'},6)).accepted).toBe(true);
       await call(e,'studio_scene_export');await call(e,'studio_scene_wait');await call(e,'studio_scene_complete');
     });const t=await f.service.start(f.input);expect((await settled(f,t.id)).status).toBe('completed');
   });
@@ -305,7 +305,7 @@ describe('full scene single-session automation (real SQLite, fake Blender/Agent 
     const restarted=createFullSceneAutomation(f.options);const recovered=await restarted.get({projectId:'p'});expect(recovered?.status).toBe('needs_attention');expect(recovered?.error).toContain('INTERRUPTED');expect(recovered?.toolCalls).toBe(7);expect(recovered?.modelCalls).toBe(0);expect(recovered?.settling).toBe(false);expect(recovered?.message).toContain('未自动重放');expect(f.options.runAgent).toHaveBeenCalledTimes(1);
   });
   it('reserves every real model round durably and blocks excess requests without a tool-error continuation',async()=>{
-    let permits=1;const f=await fixture(async e=>{await e.beforeModelRequest(2,signal());permits++;const task=(await f.service.get({projectId:'p'}))!;const journal=JSON.parse(await readFile(join(f.directory,'outputs','p','.automation',`${task.id}.json`),'utf8'));expect(journal.modelCalls).toBe(2);await e.beforeModelRequest(3,signal());permits++;});f.input.policy.maxToolCalls=1;
+    let permits=1;const f=await fixture(async e=>{await e.beforeModelRequest(2,signal());permits++;const task=(await f.service.get({projectId:'p'}))!;const journal=JSON.parse(await readFile(join(f.directory,'outputs','p','.automation',`${task.id}.json`),'utf8'));expect(journal.modelCalls).toBe(2);await e.beforeModelRequest(3,signal());permits++;});f.input.policy.maxToolCalls=1;f.input.policy.maxModelCalls=2;
     const t=await f.service.start(f.input),done=await settled(f,t.id);expect(done.error).toContain('MODEL_BUDGET');expect(done.modelCalls).toBe(2);expect(done.toolCalls).toBe(0);expect(permits).toBe(2);expect(f.options.cancelAsk).toHaveBeenCalledWith(t.id);
   });
   it('serializes concurrent model reservations and never allows a duplicate round to replay',async()=>{
