@@ -26,7 +26,8 @@ async function setup(){
 it('keeps credentials private, restricts hosts, and never discovers with a bearer token',async()=>{
   const {service,input,saved,deps}=await setup();
   expect(saved.credentialType).toBe('access-key');
-  const catalog=await service.discoverModels('lib');
+  await expect(service.discoverModels('lib')).rejects.toThrow(/手动/);
+  const catalog=await service.listModels('lib');
   expect(catalog).toHaveLength(Object.keys(LIBLIB_IMAGES).length+Object.keys(LIBLIB_VIDEOS).length);
   expect(catalog.every(m=>m.capabilities.length===1&&!m.capabilities[0].verified)).toBe(true);
   expect(deps.fetchImpl).not.toHaveBeenCalled();

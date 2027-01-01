@@ -5,7 +5,9 @@ import {isVideoQuery,publicVideoState} from './originalVideoCheck';
 import {publicProbe, validProbeId} from './providerProbe';
 import {createVideoTailPreview} from './media/videoTailPreview';
 import {ShotTailError} from './media/shotTail';
-import {createLibTVClient,withLibTV} from './libtv/client';
+import {createLibTVClient,withLibTV,invokeFile} from './libtv/client';
+import {mkdir} from 'node:fs/promises';
+import {createLibTVInstaller,localLibTVInstallRequest} from './libtv/install';
 import {createLibTVGenerator,createLibTVRecovery,inspectLibTVJob} from './libtv/generate';
 import {LibTVError} from '@jarvis/runtime/videoStudio/browser';
 import {createThreeSmokeTest} from './canvas/scene/threeSmoke';
@@ -77,6 +79,14 @@ export function createPreviewStudioBridge(directory: string, onWorkflowChanged?:
   const providerLayout=createProviderLayoutStore(directory);
   const providerStore = createJsonVideoStudioProviderStore(path.join(directory, "providers.json"));
   const libtv=createLibTVClient(directory);
+  const libtvInstaller=createLibTVInstaller(directory,{
+    probe:(file,cwd)=>invokeFile(file,['--version'],cwd,true),
+    installed:async()=>{
+      await mkdir(libtv.root,{recursive:true,mode:0o700});
+      try{return /\d+\.\d+\.\d+/.test(await libtv.call(['--version'],libtv.root));}catch{return false;}
+    },
+    recheck:async()=>{await libtv.state('refresh');}
+  });
   const {service,executionStore}=withLibTV(libtv,createVideoStudioService({ secrets, providerStore, fetchImpl: fetch }),providerStore);
   const mediaStorage = createMediaStorageService({ directory: path.join(directory, 'media-storage'), publicBaseUrl: process.env.JARVIS_PUBLIC_MEDIA_BASE_URL });
   const freeHdris=createHdriAssetService(path.join(directory,'hdri-assets'));
@@ -123,7 +133,7 @@ export function createPreviewStudioBridge(directory: string, onWorkflowChanged?:
   const pi = createStudioAgentService({ testThree, tools, persistSessions: true, directory: path.join(directory, "pi-agent"), workerPath: path.join(desktopRoot, "dist/agents/pi/worker.mjs"), getModels: async () => (await Promise.all((await service.listProviderConnections()).map(provider => service.listModels(provider.id)))).flat(), getSubscriptions: isolatedTest?async()=>[]:subscriptions.routes, getGptConnections: isolatedTest?.getGptConnections ?? (async selected => {
     const [connections,configured,copilotConnection]=await Promise.all([service.getGptAgentConnections(selected),readConfiguredGpt(directory,desktopRoot,selected),copilot.connection(selected).catch(()=>undefined)]);
     return [...connections, ...(configured ? [configured] : []), ...(copilotConnection?.models.length ? [copilotConnection] : [])];
-  }), getDshApiKey: isolatedTest?async()=>undefined:() => service.getDeepSeekApiKey() });
+  }), getDshConnection: isolatedTest?async()=>undefined:() => service.getDeepSeekConnection() });
   const taskOptions = {
     ...(isolatedTest?{requestLimit:isolatedTest.requestLimit}:{}),directory: path.join(directory, 'outputs'), getProject: (id: string) => projects.get(id), saveProject: projects.save,
     isAgentBusy: () => pi.isBusyForTask() || fullScenes.isBusy() || production.isBusy(),
@@ -196,6 +206,7 @@ export function createPreviewStudioBridge(directory: string, onWorkflowChanged?:
     getLocalCodexLogin:localCodexLogin,
     prepareLocalCodexLink:async()=>{if(await localCodexLogin()!=="chatgpt")throw Error("Codex 未使用 ChatGPT 登录");return subscriptions.prepareLocal();},
     linkLocalCodexAccount:async ticket=>{if(await localCodexLogin()!=="chatgpt")throw Error("本机登录已变化");return subscriptions.linkLocal(ticket);},
+    libtvInstall:async action=>libtvInstaller.action(action),
     libtvAccount:action=>{
       if(!['status','login','refresh'].includes(action))throw new LibTVError('未知的 LibTV CLI 操作。');
       return libtv.state(action);
@@ -316,7 +327,7 @@ const methods = new Set<keyof VideoStudioBridge>(['reviewCreativeTask','startCre
   'getSceneStartState','startFullSceneAutomation','getFullSceneAutomation','cancelFullSceneAutomation',
   'verifyProjectImages', 'getVideoTail', 'getMediaStorageStatus', 'uploadReferenceVideo', 'uploadReferenceImage',
   'getBlenderGatewayStatus', 'captureBlenderEvidence', 'reviewBlenderEvidence',
-  "libtvAccount", "libtvModel", "copilotAccount", "prepareLocalCodexLink", "linkLocalCodexAccount", "getLocalCodexLogin", "listChatGptAccounts", "addChatGptAccount", "updateChatGptAccount", "removeChatGptAccount", "getChatGptAccount", "startChatGptLogin", "cancelChatGptLogin", "disconnectChatGptAccount", "getScriptPlanningProgress", "getPiSystemTools", "getPiWorkspaceStatus", "getPiToolAudit", "getCodexReconnect", "loadToolHistory", "getPiToolApprovals", "resolvePiToolApproval", "getPiStudioAgentStatus", "askPiStudioAgent", "cancelPiStudioAgent",
+  "libtvInstall", "libtvAccount", "libtvModel", "copilotAccount", "prepareLocalCodexLink", "linkLocalCodexAccount", "getLocalCodexLogin", "listChatGptAccounts", "addChatGptAccount", "updateChatGptAccount", "removeChatGptAccount", "getChatGptAccount", "startChatGptLogin", "cancelChatGptLogin", "disconnectChatGptAccount", "getScriptPlanningProgress", "getPiSystemTools", "getPiWorkspaceStatus", "getPiToolAudit", "getCodexReconnect", "loadToolHistory", "getPiToolApprovals", "resolvePiToolApproval", "getPiStudioAgentStatus", "askPiStudioAgent", "cancelPiStudioAgent",
   "getProjectPiInstance", "listModelingVersions", "loadNodeHistory", "getNodeHistoryDetail", "loadStudioChat", "appendStudioChat", "loadProjectCatalog", "loadProjectLibrary", "saveStoredProject", "getStoredProject", "removeStoredProject", "recordMediaEvidence", "reviewMediaEvidence", "listSceneReviewEvidence", "getSceneReviewEvidence", "searchFreeAssets", "downloadFreeAsset", "getFreeAsset", "cancelFreeAsset", "getModelingEngineCapabilities", "renderModelingScene", "startFullScene", "getFullScene", "cancelFullScene", "reviewFullScene",
   "listJobs",
   "startAutonomousNode", "getAutonomousNode", "listAutonomousNodes", "stopAutonomousNode",
@@ -347,6 +358,10 @@ export async function handleStudioPreviewRequest(request: IncomingMessage, respo
     if (size > limit * 1024 * 1024) { send(413, { error: "Studio 请求过大。" }); return; }
     if (!body || !body.method || !methods.has(body.method)) { send(400, { error: "未知的 Studio 操作。" }); return; }
     method = body.method;
+    if(method==='libtvInstall'){
+      if(!localLibTVInstallRequest(request,expectedHost)){send(403,{error:'安装仅限本机直接打开的 Studio 页面；远程或代理访问请使用官方安装入口。'});return;}
+      if(!['status','start'].includes(body.input as string) || Object.keys(body).some(key=>!['method','input'].includes(key))){send(400,{error:'无效的 LibTV 安装操作。'});return;}
+    }
     if(method==='checkOriginalVideo'){
       if(!isVideoQuery(body.input)){send(400,{error:'无效的原任务参数。'});return;}
       try{

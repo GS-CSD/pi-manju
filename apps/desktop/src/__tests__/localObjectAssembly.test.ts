@@ -7,9 +7,39 @@ import {createModelAssetService} from '../canvas/scene/modelAssetService';
 import {subjectMentions} from '../canvas/scene/modelSubjects';
 import {assembleLocalObjects,objectBounds} from '../canvas/scene/localObjectAssembly';
 import {bindCreativeModels} from '../canvas/scene/creativeModelAssets';
+import {checkCreativeFrames} from '../canvas/scene/creativeFrameChecks';
 
 const dirs:string[]=[];afterEach(async()=>{for(const d of dirs.splice(0))await rm(d,{recursive:true,force:true});});
 const empty=()=>webModelingPlanSchema.parse({version:1,objects:[]});
+it.each([['16:9',null],['9:16','outside_camera'],['1:1','partially_outside_camera']]as const)('uses the actual aspect and active camera for %s diagnostics',async(aspect,code)=>{
+ const base=await assembleLocalObjects('花瓶',empty(),fixture());base.objects[0].locked=true;
+ base.camera={position:[0,-2,.25],target:[0,0,.25],fov:40};base.cameras=[{id:'overview',name:'Overview',...base.camera}];base.activeCameraId='overview';base.output={aspectRatio:aspect,resolution:'720p'};
+ const f=fixture(),p=await assembleLocalObjects('追加碗',base,f),checks=checkCreativeFrames(p);
+ expect(p.camera).toEqual(base.camera);expect(p.cameras).toEqual(base.cameras);
+ expect(checks.issues.filter(i=>i.objectName.startsWith('subject-bowl')&&i.frame===1).map(i=>i.code)).toEqual(code?[code]:[]);
+ const text=f.event.mock.calls.filter(c=>c[1]==='geometry-check').map(c=>c[2]).join(' ');expect(text).toContain(code==='outside_camera'?'镜头外':code?'可能裁切':'完整入画');
+});
+it('rejects an ambiguous multi-object action before any asset lookup',async()=>{const f=fixture();await expect(assembleLocalObjects('花瓶和碗旋转',empty(),f)).rejects.toThrow('CLARIFY');expect(f.search).not.toHaveBeenCalled();});
+it.each(['不要把碗放在花瓶左边','花瓶左边或右边放一个碗'])('refuses negated or conflicting placement before lookup: %s',async request=>{const f=fixture();await expect(assembleLocalObjects(request,empty(),f)).rejects.toThrow('CLARIFY');expect(f.search).not.toHaveBeenCalled();});
+it.each(['成年人站在旁边，仅让花瓶旋转','成年人站在旁边，只有花瓶旋转'])('scopes exclusive motion to the named object: %s',async request=>{
+ const p=await assembleLocalObjects(request,empty(),fixture());expect(p.objectMotions?.map(m=>m.bodyGroup)).toEqual(['subject-vase-1']);expect(p.objects.filter(o=>o.bodyGroup==='subject-person-1').every(o=>o.bodyType==='fixed')).toBe(true);
+});
+it('separates per-object floating/rotation and shares only an explicit all instruction',async()=>{
+ const p=await assembleLocalObjects('花瓶悬浮，碗接地旋转',empty(),fixture());expect(p.objectMotions?.map(m=>m.bodyGroup)).toEqual(['subject-bowl-1']);expect(objectBounds(p.objects.filter(o=>o.bodyGroup==='subject-vase-1')).min.z).toBeCloseTo(.5);expect(objectBounds(p.objects.filter(o=>o.bodyGroup==='subject-bowl-1')).min.z).toBeCloseTo(0);
+ const all=await assembleLocalObjects('花瓶和碗都悬浮并旋转',empty(),fixture());expect(all.objectMotions).toHaveLength(2);
+});
+it.each(['保留花瓶并添加碗','保留花瓶，添加碗'])('retains references without searching or duplicating them: %s',async request=>{
+ const base=await assembleLocalObjects('花瓶',empty(),fixture());base.objects[0].locked=true;const f=fixture(),p=await assembleLocalObjects(request,base,f);expect(f.search.mock.calls.map(c=>c[0])).toEqual(['bowl']);expect(p.objects.find(o=>o.name===base.objects[0].name)).toEqual(base.objects[0]);expect(new Set(p.objects.map(o=>o.bodyGroup)).size).toBe(2);
+});
+it('edits an existing unlocked unique object and rejects locked motion before I/O',async()=>{
+ const base=await assembleLocalObjects('花瓶',empty(),fixture()),f=fixture(),p=await assembleLocalObjects('让花瓶旋转',base,f);expect(p.objects).toHaveLength(1);expect(p.objectMotions).toHaveLength(1);expect(f.search).not.toHaveBeenCalled();base.objects[0].locked=true;await expect(assembleLocalObjects('让花瓶旋转',base,f)).rejects.toThrow('CLARIFY');expect(f.search).not.toHaveBeenCalled();
+});
+it.each(['花瓶左边放一个碗','把碗放在花瓶左边','保留花瓶，碗放在花瓶左边'])('places relative to an anchor with references and reverse mention order: %s',async request=>{
+ const base=await assembleLocalObjects('花瓶',empty(),fixture());base.objects[0].locked=true;const p=await assembleLocalObjects(request,base,fixture());expect(p.objects[0]).toEqual(base.objects[0]);expect(objectBounds(p.objects.filter(o=>o.bodyGroup==='subject-bowl-1')).max.x).toBeLessThan(objectBounds(base.objects).min.x);
+});
+it('honors opposite directions in new scenes',async()=>{
+ for(const [word,sign]of [['左',-1],['右',1]]as const){const p=await assembleLocalObjects('花瓶'+word+'边放一个碗',empty(),fixture());expect(Math.sign(p.objects.find(o=>o.bodyGroup==='subject-bowl-1')!.location[0])).toBe(sign);}
+});
 function fixture(){
  const search=vi.fn(async(request:string)=>({words:[request],candidates:request==='armchair'||request==='vase'?[{id:request,name:request,score:6,sourceUrl:'https://polyhaven.com/a/'+request}]:[],source:'offline-catalogue',interpretation:'local-lexical-matching-not-language-model'}));
  const acquire=vi.fn(async(id:string)=>({cacheHit:true,directory:'fixture',record:{key:`phm_${id}_2k`,name:id,authors:['Fixture'],sourceUrl:`https://polyhaven.com/a/${id}`},decoded:{bounds:{min:[-.25,-.2,0],max:[.25,.2,id==='vase'?.44:1.58]},vertices:3,faces:1,primitives:[{name:id,vertices:[[-.25,-.2,0],[.25,-.2,0],[0,.2,id==='vase'?.44:1.58]],faces:[[0,1,2]],uv:[[0,0],[1,0],[.5,1]],material:{color:[.5,.4,.3,1],roughness:.7,metallic:0}}]}}));
@@ -45,8 +75,10 @@ it('preserves all existing and locked objects, material bindings, motions, camer
  original.objects[0].locked=true;original.blender!.hdri={key:'phh_art_studio_1k'};
  const before=structuredClone(original);const next=await assembleLocalObjects('保留花瓶，追加一位成人',original,f);
  expect(next.objects.slice(0,before.objects.length)).toEqual(before.objects);
- const {objects:ignored,...settings}=next;const {objects:alsoIgnored,...oldSettings}=before;
+ const {objects:ignored,objectBindings:bindings,...settings}=next;const {objects:alsoIgnored,objectBindings:oldBindings,...oldSettings}=before;
  expect(settings).toEqual(oldSettings);expect(original).toEqual(before);
+ expect(bindings?.find(b=>b.id===oldBindings![0].id)?.memberNames).toEqual(oldBindings![0].memberNames);
+ expect(bindings?.find(b=>b.kind==='person')?.memberNames).toHaveLength(next.objects.length-before.objects.length);
  expect(f.event.mock.calls.some(c=>c[1]==='retained')).toBe(true);
 });
 it('supports a different missing subject using actual curve geometry and explicit placement',async()=>{

@@ -81,23 +81,14 @@ describe("pi-漫剧 workspace launcher", () => {
     expect(window.jarvis!.onState).not.toHaveBeenCalled();
   });
 
-  it("switches local stills without opening a workspace or playing media", () => {
+  it("removes the example reel without a replacement section or stale anchor", () => {
     installJarvisBridge();
     const { container } = render(<App />);
-    const poster = container.querySelector(".launch-art img");
-    const first = screen.getByRole("radio", { name: "镜头 01：舱门开启" });
-    const last = screen.getByRole("radio", { name: "镜头 04：机甲着陆" });
-    expect(screen.getByRole("link", { name: "示例镜头" })).toHaveAttribute("href", "#creative-tools");
-    expect(first).toBeChecked();
-    expect(poster).toHaveAttribute("src", expect.stringContaining("ramp.webp"));
-
-    fireEvent.click(last);
-    expect(last).toBeChecked();
-    expect(first).not.toBeChecked();
-    expect(document.getElementById("creative-tools")).toBe(last);
-    expect(poster).toHaveAttribute("src", expect.stringContaining("landing.webp"));
-    expect(container.querySelector("video, audio")).toBeNull();
-    expect(screen.getByRole("button", { name: "进入项目中心" })).toBeInTheDocument();
+    expect(screen.queryByText("\u793a\u4f8b\u955c\u5934")).not.toBeInTheDocument();
+    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+    expect(container.querySelector(".launch-reel, .launch-art, .launch-strip, .launch-shot, #creative-tools, a[href='#creative-tools']")).toBeNull();
+    expect(container.querySelectorAll(".launch-stage > section")).toHaveLength(1);
+    expect(screen.getByRole("button", {name:"\u5168\u90e8\u9879\u76ee"})).toBeInTheDocument();
   });
 
   it.each([["新建空白画布", ""], ["用想法新建", "雨中的列车"]])("passes the creation brief for %s", (name, expected) => {

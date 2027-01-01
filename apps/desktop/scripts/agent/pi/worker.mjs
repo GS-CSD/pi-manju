@@ -7,7 +7,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { loadSubscriptions, subscriptionCatalog, selectSubscription } from './subscriptions.mjs';
 import { createStudioSkillResources } from '../shared/studio-skills.mjs';
 
-import { supportedEngines, assertEngineSelection, registerNativeRoute, pinNativeTransport, promptImages } from './native-routing.mjs';
+import { supportedDshCatalog, supportedEngines, assertEngineSelection, registerNativeRoute, pinNativeTransport, promptImages } from './native-routing.mjs';
 
 const send = value => process.stdout.write(JSON.stringify(value) + '\n');
 let session;
@@ -36,7 +36,7 @@ try {
   let dshModels = [];
   if (input.engineMode === 'auto' && dshApiKey) {
     const adapter = await import('@deepseek-ai/dsh-llm-deepseek-api-key');
-    dshModels = adapter.resolveAdapterOptions({}).models.map(item => ({
+    dshModels = supportedDshCatalog(adapter.resolveAdapterOptions({}).models, input.dshModelIds).map(item => ({
       provider: 'deepseek', id: item.id, name: item.name, baseUrl: 'https://api.deepseek.com',
       input: item.inputModalities, reasoning: true, contextWindow: item.contextWindow
     }));
@@ -62,7 +62,7 @@ try {
     getAppendSystemPrompt: () => [], getAppendSystemPromptSources: () => [], extendResources: () => {}, reload: async () => {}
   };
   const settingsManager = SettingsManager.inMemory({ ...(defaults.provider ? { defaultProvider: defaults.provider } : {}), ...(defaults.id ? { defaultModel: defaults.id } : {}), defaultThinkingLevel: defaults.thinkingLevel, cacheWarming: 'off', enableInstallTelemetry: false, enableAnalytics: false, transport: 'sse', retry: { enabled: false, maxRetries: 0 }, compaction: { enabled: false } });
-  const desired = input.model ?? (dshModels.length ? defaults : studioModels[0] ?? subscriptionModels[0] ?? defaults);
+  const desired = input.model ?? (dshModels.length ? {...defaults, id: dshModels.some(item => item.id === defaults.id) ? defaults.id : dshModels[0].id} : studioModels[0] ?? subscriptionModels[0] ?? defaults);
   const gptConnection = connections.find(c=>c.provider===desired.provider);
   const selectedAccount = selectSubscription(subscriptionAccounts, desired, input.project?.id);
   const subscription = Boolean(selectedAccount);

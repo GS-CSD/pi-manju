@@ -1,0 +1,173 @@
+/* Provider settings only: keep the existing theme and give each control one focus owner. */
+.studio-provider-dialog.cy-settings {
+  --studio-control-height:36px;
+  --studio-control-radius:8px;
+  --provider-danger:#ffb8ae;
+}
+.cy-settings .cy-provider-modal {
+  width:min(600px,calc(100vw - 24px));
+  max-height:min(720px,calc(100dvh - 32px));
+  border-radius:14px;
+}
+.cy-settings .cy-modal-inner {
+  max-height:calc(min(720px,100dvh - 32px) - 2px);
+}
+.cy-settings .cy-modal-inner > header {
+  gap:10px;
+  padding:16px 18px;
+  border-bottom:1px solid var(--hairline);
+}
+.cy-settings .cy-modal-inner > header h3 { font-weight:600; line-height:1.5; }
+.cy-settings .cy-modal-inner > header .cy-icon { width:32px; min-height:32px; }
+.cy-settings .cy-modal-inner > header .cy-custom { max-width:45%; white-space:normal; text-align:right; }
+.cy-settings .cy-form-body { padding:18px; gap:18px; }
+.cy-settings .cy-form-body > label { gap:8px; line-height:1.5; }
+.cy-settings .cy-form-body label > span { flex-wrap:wrap; align-items:baseline; gap:4px 12px; }
+.cy-settings .cy-form-body label > span small { font-size:12px; line-height:1.5; color:var(--secondary); }
+.cy-settings .cy-provider-kind { gap:8px; line-height:1.5; }
+.cy-settings .cy-provider-kind > svg { flex:none; }
+.cy-settings .cy-provider-kind > span { flex:1 1 160px; }
+.cy-settings .cy-form-body :is(input:not([type=search]),select) {
+  height:var(--studio-control-height);
+  padding-inline:12px;
+  border-radius:var(--studio-control-radius);
+  background:var(--raised);
+  font-size:13px;
+}
+/* The key wrapper owns border and focus; its child must never draw another ring.
+   The legacy form has !important border/box-shadow resets, so match those here. */
+.cy-settings .cy-form-body .studio-provider-key-input {
+  min-width:0;
+  height:var(--studio-control-height);
+  padding:0 12px;
+  gap:9px;
+  border:1px solid var(--hairline);
+  background:var(--raised);
+  box-shadow:none;
+  color:var(--secondary);
+}
+.cy-settings .cy-form-body .studio-provider-key-input > svg { position:static; flex:none; }
+.cy-settings .cy-form-body .studio-provider-key-input input,
+.cy-settings .cy-form-body .studio-provider-key-input input:focus-visible {
+  flex:1;
+  width:0;
+  min-width:0;
+  height:100%;
+  padding:0;
+  border:0 !important;
+  border-radius:0;
+  background:transparent;
+  box-shadow:none !important;
+  outline:none;
+}
+.cy-settings .cy-form-body :is(input,select):focus-visible,
+.cy-settings .studio-credential-form input:focus-visible {
+  border-color:var(--mint);
+  box-shadow:none;
+  outline:1px solid var(--mint);
+  outline-offset:0;
+}
+.cy-settings .cy-form-body .studio-provider-key-input:focus-within {
+  border-color:var(--mint);
+  box-shadow:none;
+  outline:1px solid var(--mint);
+  outline-offset:0;
+  color:var(--mint);
+}
+.cy-settings .cy-search:focus-within { border-color:var(--mint); outline:1px solid var(--mint); outline-offset:0; }
+.cy-settings .cy-search input[type=search]:focus-visible { outline:none; border:0; box-shadow:none; }
+.cy-settings .studio-provider-runtime-note {
+  grid-template-columns:30px minmax(0,1fr) auto;
+  gap:10px;
+  padding:12px;
+  border-color:#bcf3d630;
+  background:var(--mint-wash);
+  border-radius:10px;
+}
+.cy-settings .studio-provider-runtime-note strong { font-size:12px; }
+.cy-settings .studio-provider-runtime-note span { font-size:12px; line-height:1.6; color:#b0c7bd; }
+.cy-settings .studio-provider-runtime-note em { font-size:11px; padding:3px 8px; }
+.cy-settings .cy-connection-form .studio-provider-actions {
+  position:static;
+  padding:14px 18px;
+  gap:8px;
+  background:var(--surface);
+}
+.cy-settings .cy-connection-form .studio-provider-actions button {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:7px;
+  min-height:var(--studio-control-height);
+  flex:0 1 auto;
+  padding-inline:16px;
+}
+.cy-settings .cy-connection-form .studio-provider-endpoint { margin:0; line-height:1.65; }
+.cy-settings .cy-preview {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:start;
+  gap:10px 12px;
+  padding:14px;
+  background:#ffffff03;
+  border:1px solid var(--hairline);
+  border-radius:10px;
+}
+.cy-settings .cy-preview-heading { display:grid; gap:4px; min-width:0; }
+.cy-settings .cy-preview-heading strong { font-size:13px; font-weight:500; }
+.cy-settings .cy-preview-heading small { font-size:12px; line-height:1.6; color:var(--secondary); }
+.cy-settings .cy-preview > :is(p,details) { grid-column:1/-1; margin:0; font-size:12px; font-weight:400; line-height:1.6; }
+.cy-settings .cy-preview > p:not([role=alert]) { color:var(--secondary); }
+.cy-settings .cy-preview summary { padding:4px 0; color:var(--mint); }
+.cy-settings .cy-preview li { align-items:baseline; gap:4px 12px; }
+.cy-settings .cy-preview li > span { min-width:0; overflow-wrap:anywhere; }
+.cy-settings .cy-preview li > small { min-width:0; overflow-wrap:anywhere; }
+.cy-settings .cy-preview .cy-button { white-space:normal; }
+.cy-settings .cy-preview svg { flex:none; }
+.cy-settings .cy-preview .is-spinning { animation:provider-refresh-spin 1s linear infinite; }
+@keyframes provider-refresh-spin { to { transform:rotate(360deg); } }
+@media(prefers-reduced-motion:reduce) { .cy-settings .cy-preview .is-spinning { animation:none; } }
+.cy-settings :is(.cy-error,.studio-inline-error) { color:var(--provider-danger); font-size:12px; line-height:1.65; overflow-wrap:anywhere; }
+.cy-settings .cy-form-body > .studio-inline-error { margin:0; padding:10px 12px; border:1px solid #ffb8ae40; border-radius:8px; background:#ffb8ae09; }
+.cy-settings button:disabled { opacity:.6; cursor:not-allowed; }
+.cy-settings :is(input,select):disabled { opacity:1; color:#9da3ad; -webkit-text-fill-color:#9da3ad; background:#ffffff05; cursor:not-allowed; }
+.cy-settings .studio-provider-key-input:has(input:disabled) { background:#ffffff05; color:#8e949e; }
+.cy-settings .studio-provider-key-input input:disabled { background:transparent; }
+.cy-settings .cy-modal-inner footer { border-top:1px solid var(--hairline); }
+.cy-settings .cy-directory .cy-search { margin-top:16px; }
+.cy-settings .cy-detail [data-testid=provider-detail-metadata] .text-14 { line-height:1.5; overflow-wrap:anywhere; white-space:normal; }
+.cy-settings .cy-detail [data-testid=provider-detail-identity] { flex-basis:200px; }
+.cy-settings .cy-detail [data-testid=provider-detail-actions] { row-gap:8px; }
+.cy-settings .cy-detail [data-testid=provider-detail-actions] .cy-status { white-space:normal; }
+.cy-settings .provider-picks button { flex-wrap:nowrap; align-items:flex-start; text-align:left; line-height:1.5; }
+.cy-settings .provider-picks button > span { flex:none; margin-top:2px; }
+.cy-settings .cy-catalog > .cy-catalog-source { margin:0; padding:12px 20px 0; color:var(--secondary); font:400 12px/1.65 system-ui; overflow-wrap:anywhere; }
+.cy-settings .cy-catalog-notice { margin:12px 20px 0; padding:10px 12px; color:#ead0a7; background:#ead0a709; border:1px solid #ead0a72b; border-radius:8px; font:400 12px/1.65 system-ui; overflow-wrap:anywhere; }
+.cy-settings .provider-models > .cy-catalog-notice { margin:0; }
+.cy-settings .cy-model-details > div { min-width:0; }
+.cy-settings .cy-model-details .provider-route { flex-wrap:wrap; gap:6px 8px; }
+.cy-settings .cy-model-details .provider-route > span { overflow-wrap:anywhere; }
+.cy-settings .cy-model-details .provider-route button { min-height:30px; }
+.cy-settings .studio-credential-pool summary { flex-wrap:wrap; min-height:40px; }
+.cy-settings .studio-credential-pool summary > svg { flex:none; }
+.cy-settings .studio-credential-form { display:grid; gap:12px; margin-top:12px; }
+.cy-settings .studio-credential-form input { padding-inline:12px; font:13px system-ui; }
+.cy-settings .studio-credential-form > button { justify-self:start; min-height:36px; }
+.cy-settings .studio-credential-row > span { flex:1; min-width:0; }
+.cy-settings .studio-credential-row > button { flex:none; }
+@media(max-width:420px) {
+  .cy-settings .cy-modal-inner > header { padding:12px; gap:6px; }
+  .cy-settings .cy-form-body { padding:14px 12px; gap:16px; }
+  .cy-settings .cy-preview { grid-template-columns:minmax(0,1fr); padding:12px; }
+  .cy-settings .cy-preview > .cy-button { justify-self:start; }
+  .cy-settings .studio-provider-runtime-note { grid-template-columns:28px minmax(0,1fr); }
+  .cy-settings .studio-provider-runtime-note em { grid-column:2; justify-self:start; }
+  .cy-settings .cy-connection-form .studio-provider-actions { padding:12px; }
+  .cy-settings .cy-modal-inner > header .cy-custom { font-size:11px; max-width:40%; }
+}
+@media(max-height:540px) {
+  .cy-settings .cy-provider-modal { max-height:calc(100dvh - 16px); }
+  .cy-settings .cy-modal-inner { max-height:calc(100dvh - 18px); }
+  .cy-settings .cy-modal-inner > header { padding-block:10px; }
+  .cy-settings .cy-connection-form .studio-provider-actions { padding-block:10px; }
+}

@@ -181,6 +181,7 @@ export type VideoStudioBridge = {
   prepareLocalCodexLink?():Promise<{confirmationId:string;accountHint:string}>;
   linkLocalCodexAccount?(ticket:string):Promise<import("./agent/pi/subscriptionAccounts").SubscriptionAccount>;
   getLocalCodexLogin?():Promise<import("./agent/pi/localCodexLogin").LocalCodexLogin>;
+  libtvInstall?(action:'status'|'start'):Promise<import('./libtvInstallTypes').LibTVInstallation>;
   libtvAccount?(action:'status'|'login'|'refresh'):Promise<import('@jarvis/runtime/videoStudio/browser').LibTVStatus>;
   libtvModel?(input:{connectionId:string;modelId:string}):Promise<import('@jarvis/runtime/videoStudio/browser').LibTVSpec>;
   copilotAccount?(action:"status"|"start"|"cancel"|"disconnect"):Promise<import("./agent/pi/chatGptAccount").ChatGptAccountState & {catalogNotice?:string}>;

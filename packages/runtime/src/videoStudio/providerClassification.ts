@@ -82,6 +82,17 @@ export function classifyModelCapabilities(
       }
     }
   }
+  // A catalog may describe chat eligibility, but is never an approval to execute.
+  // Offer a reviewable candidate only when this manifest has one unambiguous
+  // chat submission operation; media/name hints alone must not create routes.
+  if (manifest.status === 'approved' && model.rawMetadata.chatSelectable === true) {
+    const chatOperations = Object.values(manifest.operations).filter(operation =>
+      operation.method === 'POST' && ['chat.completions', 'responses'].includes(operation.capability));
+    if (chatOperations.length === 1) {
+      const operation = chatOperations[0];
+      addCapability(capabilities, {id: operation.capability, verified: false, status: 'suggested', source: 'manifest', operationId: operation.id});
+    }
+  }
   const searchable = `${model.remoteId} ${model.displayName}`.toLowerCase();
   for (const hint of NAME_HINTS) {
     if (!hint.includes.some(value => searchable.includes(value))) continue;

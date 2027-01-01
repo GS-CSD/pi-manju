@@ -1,4 +1,4 @@
-import {subjectOccurrences, type ModelSubject} from './modelSubjects';
+import {subjectOccurrences as occurrencesOf, type ModelSubject} from './modelSubjects';
 
 // Fold width only for separator matching. Do not normalize the request or its
 // nouns: occurrence offsets and clarification text must refer to the original.
@@ -9,7 +9,8 @@ const objectSeparators=new RegExp('(?:以及|还有|和|与|及|站在|旁边|�
 /** Inventory validation happens before catalogue or geometry work. This finite
  * local path supports one explicit instance per category in a request. It must
  * reject unknown/count-ambiguous clauses rather than save a partial scene. */
-export function localObjectRequests(request:string){
+export function localObjectRequests(request:string,references:ReadonlySet<number>=new Set(),bindings:readonly {id:string;kind:string}[] = []){
+ const subjectOccurrences=(text:string)=>occurrencesOf(text,bindings);
  const occurrences=subjectOccurrences(request),instances:typeof occurrences=[];
  for(const item of occurrences){
   const previous=instances.at(-1);
@@ -27,6 +28,8 @@ export function localObjectRequests(request:string){
    ||/^(?:(?:请勿|不要|禁止|不|避免|do not|don't|no)\s*)?(?:悬浮|漂浮|旋转|接地|落地|放在地面|floating|rotate|rotation|on the ground)[\s。.!]*$/i.test(part);
  const markers=[...request.matchAll(/(?:另(?:外)?一?|[一二两三四五六七八九十百几数\d]+)(?:个|位|名|只|把|张|盏|棵|台|件|座|尊|条)|\b(?:a|an|one|another|two|three|four|five|six|seven|eight|nine|ten|several|multiple|\d+)\s+/gi)];
  for(const [i,marker]of markers.entries()){
+  if(occurrences.some(o=>o.instanceId&&marker.index!>=o.start&&marker.index!<o.start+o.instanceId.length))continue;
+  if(request[marker.index!-1]==='\u7b2c')continue;
   const chunk=request.slice(marker.index!+marker[0].length,markers[i+1]?.index).split(objectSeparators)[0].trim();
   if(!subjectOccurrences(chunk).length){
    if(!metadata(chunk))missing(chunk||'unresolved','未识别或不能补建的对象：'+(chunk||marker[0]).slice(0,100)+'。未开始素材获取、场景提交或渲染。');
@@ -40,7 +43,7 @@ export function localObjectRequests(request:string){
   if(!subjectOccurrences(part).length&&!metadata(part))missing(part,'未识别的列举项：'+part.slice(0,100)+'；请明确该对象，未忽略此项或提交部分场景。');
  }
  for(const kind of new Set(instances.map(i=>i.kind))){
-  const matches=instances.filter(i=>i.kind===kind);
+  const matches=instances.filter(i=>i.kind===kind&&!references.has(i.start));
   if(matches.length>1)missing(kind,'明确列举了 '+matches.length+' 个 '+kind+' 实例；本地入口尚不支持同类多实例合并请求，请分别创建。未按类别吞并或保存部分结果。');
  }
  for(const instance of instances){

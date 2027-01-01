@@ -1,3 +1,4 @@
+import {useProviderCatalogActions} from './providers/useProviderCatalogActions';
 import type {WebModelingPlan} from '@jarvis/runtime/videoStudio/browser';
 import {CanvasHistory,assignGroup,variation,localVersions} from './canvas/canvasEdits';
 import {alignSelection,type Alignment} from './canvas/canvasViews';
@@ -898,30 +899,9 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
     return () => window.removeEventListener("keydown", handleKey);
   }, [projectCenterOpen, selectedNodeId, groupSelection, deletionLocked, canUndoCanvas, canvasUndo, pendingPatch, project, hidden, toolsOpen]);
 
-  const providerCatalogVersion = useRef(0);
-  const refreshProviderCatalog = useCallback(async (): Promise<void> => {
-    const version = ++providerCatalogVersion.current;
-    if (!providerBridge) return;
-    setProviderError("");
-    try {
-      const nextProviders = await providerBridge.listProviders();
-      if (providerCatalogVersion.current !== version) return;
-      const modelGroups = await Promise.allSettled(nextProviders.map(provider => providerBridge.listModels(provider.id)));
-      if (providerCatalogVersion.current !== version) return;
-      setProviders(nextProviders);
-      setModels(modelGroups.flatMap(result => result.status === "fulfilled" ? result.value : []));
-      const failures = modelGroups.flatMap((result, index) => result.status === "rejected" ? [nextProviders[index].name] : []);
-      if (failures.length) setProviderError(`部分模型目录加载失败：${failures.join("、")}。其他服务商仍可使用。`);
-    } catch (error) {
-      if (providerCatalogVersion.current !== version) return;
-      setProviderError(error instanceof Error ? error.message : String(error));
-    }
-  }, [providerBridge]);
-
-  useEffect(() => {
-    void refreshProviderCatalog();
-    return () => { ++providerCatalogVersion.current; };
-  }, [refreshProviderCatalog]);
+  const providerActions = useProviderCatalogActions({bridge: providerBridge, open: settingsOpen,
+    setProviders, setModels, setBusy: setProviderBusy, setError: setProviderError});
+  const refreshProviderCatalog = useCallback(() => providerActions.refresh(), [providerActions.refresh]);
 
   useEffect(() => {
     mounted.current = true;
@@ -2933,98 +2913,11 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
     } finally { if (mounted.current) setLocalAssetsBusy(false); }
   }
 
-  async function saveProvider(input: Parameters<VideoStudioBridge["saveProvider"]>[0]): Promise<ProviderConnectionSummary> {
-    if (!providerBridge) throw new Error("桌面安全存储不可用。");
-    setProviderBusy(true);
-    setProviderError("");
-    try {
-      const connection = await providerBridge.saveProvider(input);
-      await refreshProviderCatalog();
-      return connection;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      setProviderError(message);
-      throw error;
-    } finally {
-      setProviderBusy(false);
-    }
-  }
-
-  async function deleteProvider(connectionId: string): Promise<boolean> {
-    if (!providerBridge) return false;
-    setProviderBusy(true);
-    setProviderError("");
-    try {
-      await providerBridge.deleteProvider(connectionId);
-      await refreshProviderCatalog();
-      return true;
-    } catch (error) {
-      setProviderError(error instanceof Error ? error.message : String(error));
-      return false;
-    } finally {
-      setProviderBusy(false);
-    }
-  }
-
-  async function mutateCredential(
-    operation: "add" | "toggle" | "delete",
-    input: Parameters<VideoStudioBridge["addProviderCredential"]>[0] |
-      Parameters<VideoStudioBridge["setProviderCredentialEnabled"]>[0] |
-      Parameters<VideoStudioBridge["deleteProviderCredential"]>[0]
-  ): Promise<void> {
-    if (!providerBridge) return;
-    setProviderBusy(true);
-    setProviderError("");
-    try {
-      if (operation === "add") {
-        await providerBridge.addProviderCredential(input as Parameters<VideoStudioBridge["addProviderCredential"]>[0]);
-      } else if (operation === "toggle") {
-        await providerBridge.setProviderCredentialEnabled(input as Parameters<VideoStudioBridge["setProviderCredentialEnabled"]>[0]);
-      } else {
-        await providerBridge.deleteProviderCredential(input as Parameters<VideoStudioBridge["deleteProviderCredential"]>[0]);
-      }
-      await refreshProviderCatalog();
-    } catch (error) {
-      setProviderError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setProviderBusy(false);
-    }
-  }
-
-  async function setCapabilityStatus(
-    input: Parameters<VideoStudioBridge["setModelCapabilityStatus"]>[0]
-  ): Promise<void> {
-    if (!providerBridge) return;
-    setProviderBusy(true);
-    setProviderError("");
-    try {
-      const updated = await providerBridge.setModelCapabilityStatus(input);
-      setModels(current => current.map(model =>
-        model.connectionId === updated.connectionId && model.remoteId === updated.remoteId ? updated : model
-      ));
-    } catch (error) {
-      setProviderError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setProviderBusy(false);
-    }
-  }
-
-  async function discoverModels(connectionId: string): Promise<void> {
-    if (!providerBridge) return;
-    setProviderBusy(true);
-    setProviderError("");
-    try {
-      const discovered = await providerBridge.discoverModels(connectionId);
-      setModels(current => [
-        ...current.filter(model => model.connectionId !== connectionId),
-        ...discovered
-      ]);
-    } catch (error) {
-      setProviderError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setProviderBusy(false);
-    }
-  }
+  const saveProvider = providerActions.save;
+  const deleteProvider = providerActions.remove;
+  const mutateCredential = providerActions.credential;
+  const setCapabilityStatus = providerActions.confirm;
+  const discoverModels = providerActions.discover;
 
   async function executeSelectedNode(): Promise<void> {
     if (workflowBusy || localAssetsBusy) return;
@@ -4390,7 +4283,7 @@ export function VideoStudio({ askAi, initialConfig, onExit, discoverCatalog, pro
             const applied = applyJobToProject(next, node.id, job); applied.headRevision = revisionId(); return applied;
           }); setAutonomousNodeId("");
         }} /> : null}
-      <ProviderConfigDialog onCatalogChanged={refreshProviderCatalog} layout={providerLayout} discoverCatalog={discoverCatalog} onAgentChanged={refreshPiStatus} storageBridge={providerBridge}
+      <ProviderConfigDialog {...{onContextChange: providerActions.contextChanged}} onCatalogChanged={refreshProviderCatalog} layout={providerLayout} discoverCatalog={discoverCatalog} onAgentChanged={refreshPiStatus} storageBridge={providerBridge}
         routes={{deepSeekConnection,engine:chatEngine,choice:piChoice,choices:piSelection.choices,disabled:planning||workflowBusy,
           refresh:piEnabled?refreshPiStatus:undefined,available:piStatus?.available,select:(engine,key)=>{
           changeAgentEngine(engine); setPiSelection(current=>selectEngineModel(current,engine,key,piStatus));

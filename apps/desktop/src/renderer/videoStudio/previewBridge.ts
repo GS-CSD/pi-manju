@@ -107,6 +107,7 @@ export function createStudioPreviewBridge(): VideoStudioBridge | undefined {
     resolvePiToolApproval: input => call("resolvePiToolApproval", input),
     prepareLocalCodexLink:()=>call('prepareLocalCodexLink'), linkLocalCodexAccount:ticket=>call('linkLocalCodexAccount',ticket),
     getLocalCodexLogin:()=>call('getLocalCodexLogin'),
+    libtvInstall:action=>call('libtvInstall',action),
     libtvAccount:action=>call('libtvAccount',action),
     libtvModel:input=>call('libtvModel',input),
     copilotAccount: action=>call('copilotAccount',action),

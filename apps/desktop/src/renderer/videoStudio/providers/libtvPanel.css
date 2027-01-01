@@ -1,0 +1,9 @@
+.libtv-install{display:grid;gap:10px;margin:16px 0;padding:16px;border:1px solid var(--cy-border,#303b38);border-radius:12px;min-width:0}
+.libtv-install p{margin:0;font-size:12px;line-height:1.7;overflow-wrap:anywhere;color:var(--cy-muted,#9aa9a4)}
+.libtv-install-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.libtv-install-actions .cy-button{text-decoration:none;min-height:36px;white-space:normal;text-align:center}
+.libtv-install :is(button,a):focus-visible,.libtv-recheck button:focus-visible{outline:2px solid #81dfbd;outline-offset:3px}
+.libtv-install [role=status],.libtv-install [role=alert]{display:grid;gap:8px;font-size:12px;line-height:1.6}
+.libtv-install progress{width:100%;height:6px;accent-color:#81dfbd}
+.libtv-recheck{display:flex;flex-wrap:wrap;margin:12px 0}
+@media(max-width:480px){.libtv-install{padding:12px}.libtv-install-actions{align-items:stretch}.libtv-install-actions .cy-button{flex:1 1 130px}}

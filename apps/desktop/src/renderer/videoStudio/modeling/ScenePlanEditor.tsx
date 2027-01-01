@@ -28,7 +28,7 @@ import { addSceneCamera, readSceneCameraRig, removeSceneCamera, sceneCameraField
 import './scenePlanEditor.css';
 import{loadPhysicsRuntime}from'./physicsRuntime';
 import{recordSceneMp4,sceneMp4Mime}from'./recordSceneMp4';
-import{useEffect,useLayoutEffect,useId,useRef,useState,type ReactNode}from'react';import{sampleWebSceneObjectMotion,sceneReviewPlanKey,webModelingPlanSchema,WEB_SCENE_MAX_SCALE,type WebModelingPlan,type StudioNode,type VisualConsistencyCard}from'@jarvis/runtime/videoStudio/browser';
+import{useEffect,useLayoutEffect,useId,useRef,useState,type ReactNode}from'react';import{sampleWebSceneObjectMotion,sceneReviewPlanKey,webModelingPlanSchema,retainSceneObjectBindings,WEB_SCENE_MAX_SCALE,type WebModelingPlan,type StudioNode,type VisualConsistencyCard}from'@jarvis/runtime/videoStudio/browser';
 type SceneViewport = { getCamera(): SceneCamera; getPlanKey(): string; getScreenshot(): string; applyCamera(view: SceneCamera): void; startPlayback(): void; stopPlayback(): void; finishPlayback(): void; resize(): void };
 type ObjectPlan=WebModelingPlan['objects'][number];
 const labels={sphere:'球体',cube:'方块',cylinder:'圆柱',cone:'圆锥',torus:'圆环',apple:'苹果'};
@@ -113,7 +113,7 @@ export function ScenePlanEditor({persistScene,savedSceneRevision,savedScenePlanK
   {objects,selected,background,events,duration,output,cameraRig,cameraEndpoint,dirty,draftBase},
   draft=>{
    ++draftGeneration.current;
-   const restored={...draft.draftBase,...sceneCameraFields(draft.cameraRig),objects:draft.objects,background:draft.background,events:draft.events,durationSeconds:draft.duration,output:draft.output};
+   const restored={...draft.draftBase,...retainSceneObjectBindings(draft.draftBase,draft.objects),...sceneCameraFields(draft.cameraRig),objects:draft.objects,background:draft.background,events:draft.events,durationSeconds:draft.duration,output:draft.output};
    const key=editorPlanKey(restored),confirmed=confirmedEditor.current;
    // This exact editor state produced a confirmed save. Reconcile only an
    // explicit history return to it, never the later live draft or nearby numbers.
@@ -167,7 +167,7 @@ export function ScenePlanEditor({persistScene,savedSceneRevision,savedScenePlanK
   const rig=readSceneCameraRig(initial);cameraRigRef.current=rig;setCameraRig(rig);endpointRef.current='start';setCameraEndpoint('start');sceneRef.current?.applyCamera(rig.camera);setDuration(initial.durationSeconds??4);setPreviewProgress(0);setPreviewNotice('');
   setOutput(parsed.success?initial.output:defaultSceneOutput);setSimulating(false);setObjects(initial.objects);setEvents(initial.events);setSelected(0);setBackground(initial.background??'#20232b');setDirty(false);setError('');
  }
- function update(next:ObjectPlan[]){if(disabled||simRef.current||recorderAbort.current)return;setObjects(next);markEdited()}
+ function update(next:ObjectPlan[]){if(disabled||simRef.current||recorderAbort.current)return;markEdited();setDraftBase(base=>({...base,...retainSceneObjectBindings(base,next)}));setObjects(next)}
  function toggleObject(index:number,key:'hidden'|'locked'){
   const item=objects[index];if(!item||disabled||simRef.current||recorderAbort.current||(key==='hidden'&&item.locked))return;
   if(key==='hidden'&&!item.hidden){const rig=removeCameraFollowSubject(currentViewRig(),index,false);cameraRigRef.current=rig;setCameraRig(rig)}
@@ -232,11 +232,13 @@ export function ScenePlanEditor({persistScene,savedSceneRevision,savedScenePlanK
    (key==='bodyType'&&value!==(object.bodyType??'dynamic')&&groupHasAction(object.bodyGroup))){
    setError('组合已有运动轨迹或冲量，不能更改源组、加入动作组或改变物理类型，以免改变动作成员；请先处理原动作。');return;
   }
-  update(objects.map((o,i)=>i===selected?{...o,[key]:value}:o));setError('');
+  const next=objects.map((o,i)=>i===selected?{...o,[key]:value}:o);
+  if(key==='name')setDraftBase(base=>({...base,...retainSceneObjectBindings(base,next,{from:object.name,to:value})}));
+  update(next);setError('');
  }
  function currentPlan(nextObjects=objects) {
   const groups = new Set(nextObjects.filter(item => (item.bodyType ?? 'dynamic') === 'dynamic').map(item => item.bodyGroup).filter(Boolean));
-  return {...draftBase,...sceneCameraFields(currentViewRig()),version:1 as const,objects:nextObjects,background,durationSeconds:duration,output,...(events ? {events:events.filter(event => groups.has(event.objectGroup))} : {})};
+  return {...draftBase,...retainSceneObjectBindings(draftBase,nextObjects),...sceneCameraFields(currentViewRig()),version:1 as const,objects:nextObjects,background,durationSeconds:duration,output,...(events ? {events:events.filter(event => groups.has(event.objectGroup))} : {})};
  }
  function loadDraft(plan:WebModelingPlan){
   if(disabled||simulating||recording||reviewing||reviewActive||groupPending)return;

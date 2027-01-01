@@ -141,10 +141,25 @@ function normalizeModels(
   manifest: ProviderManifest,
   now: string
 ): DiscoveredModel[] {
+  // Preserve the distinction between a real [] and a missing result path.
+  let containers: unknown[] = [payload];
+  for (const segment of discovery.resultPath.split('.')) {
+    const next: unknown[] = [];
+    for (const container of containers) {
+      if (segment === '*' && Array.isArray(container)) {
+        for (const value of container) next.push(value);
+      } else if (container && typeof container === 'object' && !Array.isArray(container) && Object.hasOwn(container, segment)) {
+        next.push((container as Record<string, unknown>)[segment]);
+      } else throw Error('Provider discovery response is missing its model catalog.');
+      if (next.length > DEFAULT_MAX_MODELS) throw Error('Provider discovery response has too many model entries.');
+    }
+    containers = next;
+  }
+  if (containers.some(value => value === null || typeof value !== 'object')) throw Error('Provider discovery response has a malformed model catalog.');
   return getJsonPathValues(payload, discovery.resultPath).map(entry => {
     const rawMetadata = objectMetadata(entry);
     const rawId = getFirstJsonPathValue(rawMetadata, discovery.idPath);
-    if (typeof rawId !== "string" || !rawId.trim()) {
+    if (typeof rawId !== "string" || !rawId.trim() || rawId.length > 500 || /[\u0000-\u001f\u007f]/.test(rawId)) {
       throw new Error("Provider discovery model entry is missing a string id.");
     }
     const rawName = discovery.namePath
@@ -280,7 +295,7 @@ export async function discoverProviderModels(
         const rows = parseModelsListResponse(payload,page.url.href);
         if (!rows) throw Error("Provider discovery response must contain a model catalog.");
         payload = {data: rows.map(row => ({
-          id:row.id, name:row.name, ...row.discoveredMetadata,
+          ...row.discoveredMetadata, id: row.id, name: row.name,
           chatSelectable:isModelSelectableForNewRoute({id:row.id,...row.discoveredMetadata},{userProvider:true})
         }))};
       }

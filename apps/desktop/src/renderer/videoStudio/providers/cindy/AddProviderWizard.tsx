@@ -29,9 +29,10 @@ export function ProviderModal({title,back,close,children,action,busy}:{
   const dialog=useRef<HTMLDialogElement>(null);
   useEffect(()=>{
     const el=dialog.current!;
+    const previous=document.activeElement instanceof HTMLElement?document.activeElement:undefined;
     if(el.showModal)el.showModal();else el.open=true;
-    el.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled)')?.focus();
-    return ()=>el.close?.();
+    (el.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled)') ?? el.querySelector<HTMLElement>('button:not(:disabled)'))?.focus();
+    return ()=>{el.close?.();if(previous?.isConnected)previous.focus();};
   },[]);
   return <dialog aria-label={title} className="cy-provider-modal" ref={dialog}
     onCancel={e=>{e.preventDefault();if(!busy)close();}}
@@ -40,7 +41,8 @@ export function ProviderModal({title,back,close,children,action,busy}:{
     <div className="cy-modal-inner">
       <header>{back&&<button type="button" className="cy-icon" disabled={busy} aria-label="返回供应商列表" onClick={back}><ArrowLeft size={17}/></button>}
         <h3>{title}</h3>
-        {action??<button type="button" className="cy-icon" disabled={busy} onClick={close} aria-label="关闭连接配置"><X size={17}/></button>}
+        {action}
+        <button type="button" className="cy-icon" disabled={busy} onClick={close} aria-label="关闭连接配置"><X size={17}/></button>
       </header>
       {children}
     </div>
@@ -60,13 +62,13 @@ export function AddProviderWizard({choose,cancel,busy,search,setSearch}:{
     setActive(index);
     list.current?.querySelectorAll('button')[index]?.scrollIntoView?.({block:'nearest'});
   }
-  const custom=<button className="cy-custom" type="button" onClick={()=>choose('openai-text')}>没找到？添加自定义</button>;
+  const custom=<button className="cy-custom" disabled={busy} type="button" onClick={()=>choose('openai-text')}>没找到？添加自定义</button>;
   return <ProviderModal title="添加供应商" close={cancel} action={custom} busy={busy}>
     <section aria-label="选择供应商" className="cy-directory">
-      <label className="cy-search"><Search size={17}/><input type="search" placeholder="搜索供应商…" aria-label="搜索供应商" value={search}
+      <label className="cy-search"><Search size={17}/><input disabled={busy} type="search" placeholder="搜索供应商…" aria-label="搜索供应商" value={search}
         onChange={e=>{setSearch(e.target.value);setActive(-1);if(list.current)list.current.scrollTop=0;}}
         onKeyDown={e=>{
-          if(e.nativeEvent.isComposing||!hits.length)return;
+          if(busy||e.nativeEvent.isComposing||!hits.length)return;
           if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();step(e.key==='ArrowDown'?1:-1);}
           if(e.key==='Enter'&&hits[active]){e.preventDefault();choose(hits[active].id);}
         }}/></label>
@@ -78,16 +80,16 @@ export function AddProviderWizard({choose,cancel,busy,search,setSearch}:{
         {!hits.length&&<p>未找到匹配的供应商</p>}
       </div>
     </section>
-    <footer><button className="cy-button" type="button" onClick={cancel}>取消</button></footer>
+    <footer><button className="cy-button" disabled={busy} type="button" onClick={cancel}>取消</button></footer>
   </ProviderModal>;
 }
 
 export function OpenAiAccess({choose,back,cancel,busy}:{choose(id:string):void;back():void;cancel():void;busy:boolean}){
   return <ProviderModal title="添加 · OpenAI" back={back} close={cancel} busy={busy}>
     <div className="cy-choices cy-access">
-      <ProviderRow name="ChatGPT 订阅" icon={<UserRound size={16}/>} meta="Codex 登录或连接本机账号" onClick={()=>choose('chatgpt-subscription')}/>
-      <ProviderRow name="OpenAI API" icon={<KeyRound size={16}/>} meta="API key" onClick={()=>choose('openai-gpt')}/>
+      <ProviderRow busy={busy} name="ChatGPT 订阅" icon={<UserRound size={16}/>} meta="Codex 登录或连接本机账号" onClick={()=>choose('chatgpt-subscription')}/>
+      <ProviderRow busy={busy} name="OpenAI API" icon={<KeyRound size={16}/>} meta="API key" onClick={()=>choose('openai-gpt')}/>
     </div>
-    <footer><button className="cy-button" type="button" onClick={cancel}>取消</button></footer>
+    <footer><button className="cy-button" disabled={busy} type="button" onClick={cancel}>取消</button></footer>
   </ProviderModal>;
 }

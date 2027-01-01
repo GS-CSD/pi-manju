@@ -13,6 +13,29 @@ const anim = webModelingPlanSchema.parse({version:1, objects:[
 ]}]});
 const impulse = webModelingPlanSchema.parse({...anim,objectMotions:undefined,events:[{time:1,type:'impulse',objectGroup:'sky',vector:[1,0,0]}]});
 afterEach(cleanup);
+it.each([false,true])('does not resurrect ownership on name reuse; intermediate save=%s',intermediate=>{
+ const plan=webModelingPlanSchema.parse({...anim,objectMotions:undefined,objectBindings:[{id:'original-flight',kind:'custom',memberNames:['机身','导翼'],prompts:[]}]});
+ const {save}=open(plan);change('物体名称','piece_A');
+ fireEvent.click(screen.getByText('删除选中物体'));
+ fireEvent.click(screen.getByText('撤销场景'));fireEvent.click(screen.getByText('重做场景'));
+ if(intermediate)fireEvent.click(screen.getByText('保存场景计划（不执行）'));
+ change('添加场景物体','cube');change('物体名称','piece_A');
+ fireEvent.click(screen.getByText('保存场景计划（不执行）'));
+ expect(save).toHaveBeenCalled();const result=save.mock.calls.at(-1)![0];expect(result.objects).toHaveLength(2);
+ expect(result.objectBindings[0].memberNames).toEqual(['机身']);expect(webModelingPlanSchema.safeParse(result).success).toBe(true);
+});
+it('preserves stable parent identity through rename, undo, redo and removing an unanimated member',()=>{
+ const plan=webModelingPlanSchema.parse({...anim,objectMotions:undefined,objectBindings:[{id:'original-flight',kind:'custom',memberNames:['机身','导翼'],prompts:[]}]});
+ const {save}=open(plan);
+ change('物体名称','自定义翼');
+ fireEvent.click(screen.getByText('撤销场景'));expect(screen.getByLabelText('物体名称')).toHaveProperty('value','导翼');
+ fireEvent.click(screen.getByText('重做场景'));expect(screen.getByLabelText('物体名称')).toHaveProperty('value','自定义翼');
+ fireEvent.click(screen.getByText('保存场景计划（不执行）'));
+ expect(save).toHaveBeenCalledOnce();expect(save.mock.calls[0][0].objectBindings).toEqual([{id:'original-flight',kind:'custom',memberNames:['机身','自定义翼'],prompts:[]}]);
+ fireEvent.click(screen.getByText('删除选中物体'));
+ fireEvent.click(screen.getByText('保存场景计划（不执行）'));
+ expect(save.mock.calls.at(-1)![0].objectBindings).toEqual([{id:'original-flight',kind:'custom',memberNames:['机身'],prompts:[]}]);
+});
 function open(plan:WebModelingPlan) {
   const save=vi.fn();
   const view=render(<ScenePlanEditor node={{id:'groups',params:{modelingPlan:plan}} as any} disabled={false} onSave={save}/>);

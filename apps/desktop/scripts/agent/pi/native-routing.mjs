@@ -1,6 +1,12 @@
 import {createPinnedProviderFetch} from '../../pinned-provider-fetch.mjs';
 
 const protocols = new Set(['openai-responses', 'openai-completions', 'anthropic-messages']);
+// Account discovery is the source of membership; the adapter only constrains
+// which of those approved IDs this installed DSH version can actually run.
+export function supportedDshCatalog(adapterModels, approvedIds) {
+  const ids = new Set(Array.isArray(approvedIds) ? approvedIds.filter(id => typeof id === 'string') : []);
+  return adapterModels.filter(model => ids.has(model.id));
+}
 export function apiRoute(connection, id, requireCredential = true) {
   const matches = (connection.routes ?? []).filter(route => route.models.includes(id));
   if (matches.length > 1 || !connection.models.includes(id)) throw Error('PI_MODEL_UNAVAILABLE');

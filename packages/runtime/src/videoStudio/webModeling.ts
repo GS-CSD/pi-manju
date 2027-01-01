@@ -40,6 +40,12 @@ export const webModelingPlanSchema = z.object({
   output: z.object({ aspectRatio: z.enum(['16:9', '9:16', '1:1']), resolution: z.enum(['720p', '1080p']) }).strict().optional(),
   events: z.array(z.object({time:z.number().min(0).max(8),type:z.literal('impulse'),objectGroup:z.string().regex(/^[\w-]{1,60}$/),vector:vector}).strict()).max(64).optional(),
   objectMotions: z.array(objectMotion).max(16).optional(),
+  objectBindings:z.array(z.object({
+    id:z.string().regex(/^[\w-]{1,80}$/),kind:z.string().min(1).max(40),
+    memberNames:z.array(z.string().min(1).max(100)).min(1).max(32),
+    prompts:z.array(z.object({request:z.string().max(20000),start:z.number().int().min(0),end:z.number().int().min(1),mentionStart:z.number().int().min(0),mentionEnd:z.number().int().min(1),role:z.enum(['new','reference','edit'])}).strict()).max(16),
+  }).strict()).max(32).optional(),
+  objectRelations:z.array(z.object({subjectId:z.string().max(80),relation:z.enum(['leftOf','rightOf']),referenceId:z.string().max(80)}).strict()).max(32).optional(),
   objects: z.array(z.object({
     hidden: z.boolean().optional(), locked: z.boolean().optional(),
     surface: z.object({ metallic: z.number().finite().min(0).max(1), bevel: z.number().finite().min(0).max(1), smooth: z.boolean(), emission: z.number().finite().min(0).max(5).optional(),
@@ -69,6 +75,13 @@ export const webModelingPlanSchema = z.object({
     rotation: vector.default([0, 0, 0]), color: z.string().regex(/^#[a-fA-F0-9]{6}$/).default("#cc3333"), roughness: z.number().min(0).max(1).default(.4)
   }).strict()).max(32)
 }).strict().superRefine((plan, ctx) => {
+  const bindings=plan.objectBindings??[],ids=new Set(bindings.map(b=>b.id)),members=new Set<string>();
+  if(ids.size!==bindings.length)ctx.addIssue({code:z.ZodIssueCode.custom,path:['objectBindings'],message:'Duplicate object instance ID'});
+  for(const b of bindings){
+    for(const name of b.memberNames){if(members.has(name)||!plan.objects.some(o=>o.name===name))ctx.addIssue({code:z.ZodIssueCode.custom,path:['objectBindings'],message:'Invalid instance membership'});members.add(name);}
+    for(const p of b.prompts)if(p.start>p.mentionStart||p.mentionStart>=p.mentionEnd||p.mentionEnd>p.end||p.end>p.request.length)ctx.addIssue({code:z.ZodIssueCode.custom,path:['objectBindings'],message:'Invalid original prompt span'});
+  }
+  for(const r of plan.objectRelations??[])if(!ids.has(r.subjectId)||!ids.has(r.referenceId)||r.subjectId===r.referenceId)ctx.addIssue({code:z.ZodIssueCode.custom,path:['objectRelations'],message:'Unknown relation instance'});
   if (plan.objects.reduce((sum, item) => sum + (item.mesh?.vertices.length ?? 0), 0) > 50000)
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['objects'], message: '场景自造网格总顶点不能超过50000' });
   if (plan.objects.reduce((sum, item) => sum + (item.mesh?.faces.length ?? 0), 0) > 50000)
@@ -148,6 +161,15 @@ export const webModelingPlanSchema = z.object({
   }
 });
 export type WebModelingPlan = z.infer<typeof webModelingPlanSchema>;
+/** Preserve stable ownership through an explicit editor rename or deletion.
+ * New unbound manual shapes remain legacy-compatible; never infer their owner. */
+export function retainSceneObjectBindings(plan:WebModelingPlan,objects:WebModelingPlan['objects'],rename?:{from:string;to:string}){
+ if(!plan.objectBindings)return {};
+ const names=new Set(objects.map(o=>o.name));
+ const objectBindings=plan.objectBindings.map(b=>({...b,memberNames:b.memberNames.map(name=>rename&&name===rename.from?rename.to:name).filter(name=>names.has(name))})).filter(b=>b.memberNames.length);
+ const ids=new Set(objectBindings.map(b=>b.id));
+ return{objectBindings,...(plan.objectRelations?{objectRelations:plan.objectRelations.filter(r=>ids.has(r.subjectId)&&ids.has(r.referenceId))}:{})};
+}
 export type { WebSceneObjectMotion } from './webSceneObjectMotion';
 // Compatibility aliases are read-only migration names for old project snapshots.
 export const blenderModelingPlanSchema = webModelingPlanSchema;

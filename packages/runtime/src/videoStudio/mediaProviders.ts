@@ -79,6 +79,23 @@ export type MediaProviderTemplate = {
   hint: string;
 };
 
+export type MediaProviderCatalogPolicy = {
+  source: 'remote' | 'preset';
+  refreshable: boolean;
+  accountAccessVerified: false;
+  manualSupplement: 'manual-mode' | 'adapter-limited';
+  notice: string;
+};
+
+/** Discovery policy, not a declaration of models enabled for an account. */
+export function mediaProviderCatalogPolicy(template: MediaProviderTemplate): MediaProviderCatalogPolicy {
+  const remote = template.defaultDiscoveryMode === 'remote';
+  return {source: remote ? 'remote' : 'preset', refreshable: remote, accountAccessVerified: false,
+    manualSupplement: ['liblibai', 'vidu', 'kling', 'jimeng', 'jimeng-image', 'jimeng-video'].includes(template.id) ? 'adapter-limited' : 'manual-mode',
+    notice: remote ? '从当前连接读取目录；返回型号不代表已验证能力或获准执行。'
+      : '手动/预设目录，不是账号已开通清单。请按平台权限核对；新增型号仍受当前适配器限制。'};
+}
+
 // Add channels here; the renderer and local provider catalog consume this same registry.
 export const MEDIA_PROVIDER_PRESETS: MediaProviderTemplate[] = [
   { id: "deepseek-text", label: "DeepSeek 官方 · 文本", category: "官方渠道", official: true, baseUrl: "https://api.deepseek.com", authMode: "api-key", defaultDiscoveryMode: "remote", createManifest: createDeepSeekTextManifest, hint: "此连接同时供 DSH Agent 使用。仅用于文本，不生成图片或视频。" },
@@ -98,8 +115,8 @@ export const MEDIA_PROVIDER_PRESETS: MediaProviderTemplate[] = [
   { id: "minimax-image", label: "MiniMax 官方 · 图片", category: "官方渠道", official: true, baseUrl: "https://api.minimax.cn", authMode: "api-key", defaultDiscoveryMode: "manual", defaultModelIds: ["image-01", "image-01-live"], createManifest: createMiniMaxImageProviderManifest, hint: "支持文生图或单张人物参考图。" },
   { id: "minimax-h3", label: "MiniMax 官方 · 视频", category: "官方渠道", official: true, baseUrl: "https://api.minimax.cn", authMode: "api-key", defaultDiscoveryMode: "manual", defaultModelIds: ["MiniMax-H3", "MiniMax-H3-Max"], createManifest: createMiniMaxH3ProviderManifest, hint: "支持文生视频和首帧图生视频。" },
   { id: "minimax-tts", label: "MiniMax 官方 · 配音", category: "官方渠道", official: true, baseUrl: "https://api.minimaxi.com", authMode: "api-key", defaultDiscoveryMode: "manual", defaultModelIds: ["speech-2.8-hd", "speech-2.8-turbo"], createManifest: createMiniMaxTtsProviderManifest, hint: "在配音节点选择音色。" },
-  { id: "seedance", label: "火山方舟 · Seedance 视频", category: "官方渠道", official: true, baseUrl: SEEDANCE_BASE_URL, authMode: "api-key", defaultDiscoveryMode: "remote", createManifest: createSeedanceProviderManifest, hint: "使用方舟 API Key，读取账号的模型目录。" },
-  { id: "seedream", label: "火山方舟 · Seedream 图片", category: "官方渠道", official: true, baseUrl: SEEDANCE_BASE_URL, authMode: "api-key", defaultDiscoveryMode: "remote", createManifest: createSeedreamProviderManifest, hint: "使用方舟 API Key，读取账号的图片模型。" },
+  { id: "seedance", label: "火山方舟 · Seedance 视频", category: "官方渠道", official: true, baseUrl: SEEDANCE_BASE_URL, authMode: "api-key", defaultDiscoveryMode: "remote", createManifest: createSeedanceProviderManifest, hint: "使用方舟 API Key 读取当前连接目录；目录不代表已开通或已验证的视频能力。" },
+  { id: "seedream", label: "火山方舟 · Seedream 图片", category: "官方渠道", official: true, baseUrl: SEEDANCE_BASE_URL, authMode: "api-key", defaultDiscoveryMode: "remote", createManifest: createSeedreamProviderManifest, hint: "使用方舟 API Key 读取当前连接目录；目录不代表已开通或已验证的图片能力。" },
   { id: 'jimeng', label: '即梦 Jimeng AI', category: '官方渠道', official: true, baseUrl: JIMENG_BASE_URL,
     authMode: 'volcengine-ak-sk', defaultDiscoveryMode: 'manual', defaultModelIds: Object.keys(JIMENG_MODELS),
     createManifest: createJimengManifest,

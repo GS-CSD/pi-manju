@@ -21,10 +21,10 @@ export const loadSkills=()=>({skills:[],diagnostics:[]});
 export const createAgentSession=async options=>({session:{model:fixture.restoredModel??options.model,thinkingLevel:options.thinkingLevel,dispose:()=>{}}});`);
 });
 afterEach(async () => { await rm(directory, { recursive: true, force: true }); });
-async function status(models: ReturnType<typeof model>[], options: { selected?: { provider: string; id: string }; gateway?: boolean; dshApiKey?: string; restoredModel?: ReturnType<typeof model>; engineMode?: 'auto' | 'pi' } = {}) {
+async function status(models: ReturnType<typeof model>[], options: { selected?: { provider: string; id: string }; gateway?: boolean; dshApiKey?: string; dshModelIds?: string[]; restoredModel?: ReturnType<typeof model>; engineMode?: 'auto' | 'pi' } = {}) {
   await writeFile(path.join(directory, "fixture.json"), JSON.stringify({ models, restoredModel: options.restoredModel }));
   const result = spawnSync(process.execPath, [worker], {
-    input: JSON.stringify({ type: "status", agentDir: directory, cwd: directory, sdkPath: path.join(directory, "sdk.mjs"), model: options.selected, engineMode: options.engineMode, ...(options.dshApiKey ? { dshApiKey: options.dshApiKey } : {}) }),
+    input: JSON.stringify({ type: "status", agentDir: directory, cwd: directory, sdkPath: path.join(directory, "sdk.mjs"), model: options.selected, engineMode: options.engineMode, ...(options.dshApiKey ? { dshApiKey: options.dshApiKey, dshModelIds: options.dshModelIds ?? [] } : {}) }),
     encoding: "utf8", timeout: 5000,
     env: { PATH: process.env.PATH, HOME: directory, ...(options.gateway ? { JARVIS_AGENT_API_KEY: "test-gateway-key", JARVIS_AGENT_PROVIDER: "ai778", JARVIS_AGENT_BASE_URL: "https://api.lk888.ai/v1", JARVIS_AGENT_MODEL: "tt-6.1-sol" } : {}) }
   });
@@ -76,11 +76,11 @@ describe("removed provider in the real Pi worker (local SDK fixture, no inferenc
   });
   it('selects the embedded DSH engine for DeepSeek and keeps other models on Pi', async () => {
     const catalog = [model('deepseek', 'deepseek-flash', 'https://api.deepseek.com'), model('openai-codex')];
-    const result = await status(catalog, { engineMode: 'auto', dshApiKey: 'dsh-test-key' });
+    const result = await status(catalog, { engineMode: 'auto', dshApiKey: 'dsh-test-key', dshModelIds: ['deepseek-flash', 'deepseek-v4-pro'] });
     expect(result).toMatchObject({ engine: 'dsh', configured: true, model: { provider: 'deepseek', id: 'deepseek-flash', engine: 'dsh' } });
     expect(JSON.stringify(result)).not.toContain('dsh-test-key');
     expect(result.models.find((item: { provider: string }) => item.provider === 'openai-codex')).toMatchObject({ engine: 'pi' });
-    const pro = await status(catalog, { engineMode: 'auto', dshApiKey: 'test-key', selected: { provider: 'deepseek', id: 'deepseek-v4-pro' } });
+    const pro = await status(catalog, { engineMode: 'auto', dshApiKey: 'test-key', dshModelIds: ['deepseek-flash', 'deepseek-v4-pro'], selected: { provider: 'deepseek', id: 'deepseek-v4-pro' } });
     expect(pro.model).toMatchObject({ engine: 'dsh', id: 'deepseek-v4-pro' });
     expect(result.models).toContainEqual(expect.objectContaining({ engine: 'dsh', id: 'deepseek-v4-pro' }));
     const unknown = await status(catalog, { engineMode: 'auto', dshApiKey: 'test-key', selected: { provider: 'deepseek', id: 'missing' } });

@@ -1,3 +1,4 @@
+import {modelCameraReworkProblem} from '../../../canvas/scene/modelCameraRework';
 import {sceneReviewCanonical}from '@jarvis/runtime/videoStudio/browser';
 import './creativeTaskPanel.css';
 import {Maximize2,Download,Clapperboard} from 'lucide-react';
@@ -154,6 +155,7 @@ export function CreativeTaskPanel({bridge,projectId,nodeId,baseRevision,route,di
   if(rework&&!role){setError('请选择本任务的返工分支。');return;}
   const assetRework=Boolean(rework&&task?.dossier.branches.length===1&&task.dossier.branches[0].source==='asset');
   if((offlineModels||assetRework)&&(local||approvedModel)){setError('本地现成模型模式不同时调用模型或人工计划。');return;}
+  if(assetRework){const plan=task?.dossier.branches[0].plan;if(plan){const problem=modelCameraReworkProblem(plan);if(problem){setError(problem);return;}}}
   if(assetRework&&(colorOnly||role!=='props'||!imageReady)){setError('现成模型目前仅支持已看图后的道具分支静态镜头返工。');return;}
   if(offlineModels&&!assetEnabled){setError('请明确启用素材 Agent。');return;}
   if(!route&&approvedModel&&!local){setError('请先在原 Agent 入口选择模型。');return;}

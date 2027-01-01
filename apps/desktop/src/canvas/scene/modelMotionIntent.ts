@@ -2,7 +2,7 @@
  * Negation covers coordinated actions, never silently reverses prohibitions.
  * Opposite requirements need an explicit correction/contrast; unsupported
  * temporal or conditional instructions require clarification before any I/O. */
-export function modelMotionIntent(request:string){
+export function modelMotionIntent(request:string,controlOnly=false){
  const ambiguous=():never=>{throw Error('MODEL_MOTION_INTENT_AMBIGUOUS');};
  const negator="请勿|切勿|勿|避免|不要|不许|不能|不得|无需|禁止|别|并非|不是|不|无|\\b(?:do not|don't|must not|without|never|not|no|avoid)\\b";
  const actions='悬浮|漂浮|浮空|旋转|转一圈|转台|放在地面|放到地面|置于地面|接地|落地|贴地|在地面|\\b(?:floating|float|levitating|levitate|rotation|rotating|rotate|turntable|grounded|on (?:the )?ground)\\b';
@@ -10,10 +10,11 @@ export function modelMotionIntent(request:string){
  // Inspect the entire request before dropping action-free clauses or consuming
  // negators. A condition/sequence can start in a different clause and remains
  // unsupported by this static staging contract regardless of punctuation.
- const unsupportedControl=/如果|假如|倘若|一旦|只要|只有|除非|若|当.+?(?:时|后)|等.+?(?:时|后)|然后|随后|接着|继而|再|\b(?:if|when|unless|until|before|after|first|then|subsequently|once|maybe|whether|either)\b/;
+ const unsupportedControl=/如果|假如|倘若|一旦|只要|只有[^]*?才|除非|若|当.+?(?:时|后)|等.+?(?:时|后)|然后|随后|接着|继而|再(?!添|加|放)|\b(?:if|when|unless|until|before|after|first|then|subsequently|once|maybe|whether|either)\b/;
  const firstMarker=normalized.indexOf('先'),replacement=normalized.search(/改为|改成|改口|纠正为|而是/);
  const unresolvedFirst=firstMarker>=0&&(replacement<firstMarker||normalized.indexOf('先',replacement)>=0);
  if(new RegExp(actions).test(normalized)&&(unsupportedControl.test(normalized)||unresolvedFirst))ambiguous();
+ if(controlOnly)return{floating:false,rotate:false};
  const positive=/(?:保持|允许|需要|请|继续|明确要|只|\b(?:please|allow|keep|continue|only)\b)/;
  const correction=/^(?:但是|不过|但|然而|而是|改为|改成|改口|纠正为|but|however|instead)$/;
  const controls:Partial<Record<'floating'|'rotate',boolean>>={};

@@ -5,10 +5,6 @@ import { ProjectCover } from "./videoStudio/projects/ProjectCover";
 import type { ProjectCard } from "../studioProjectInfo";
 import type { VideoStudioBridge } from "../videoStudioBridge";
 import { isFrontendDev } from "./videoStudio/previewBridge";
-import ramp from "./launcher/ramp.webp";
-import pilot from "./launcher/pilot.webp";
-import dive from "./launcher/dive.webp";
-import landing from "./launcher/landing.webp";
 import "./workspaceLauncher.css";
 
 export type StudioEntry = {
@@ -21,14 +17,6 @@ type Props = {
   bridge?: VideoStudioBridge;
   onSelect(workspace: "video_studio", entry?: StudioEntry): void;
 };
-
-// Still frames from doc/showcase/mecha.mp4, in story order.
-const shots = [
-  { src: ramp, title: "舱门开启", scale: "远景" },
-  { src: pilot, title: "装甲启动", scale: "中近景" },
-  { src: dive, title: "跃入云层", scale: "跟拍" },
-  { src: landing, title: "机甲着陆", scale: "全景" }
-];
 
 function RecentProjects({ bridge, onSelect }: Props): JSX.Element {
   const [projects, setProjects] = useState<ProjectCard[] | null>();
@@ -72,9 +60,7 @@ function RecentProjects({ bridge, onSelect }: Props): JSX.Element {
 }
 
 export function WorkspaceLauncher({ bridge, onSelect }: Props): JSX.Element {
-  const [selected, setSelected] = useState(0);
   const [idea, setIdea] = useState("");
-  const shot = shots[selected];
   const frontendOnly = !bridge?.loadProjectLibrary && isFrontendDev();
   const openCenter = () => onSelect("video_studio", { projectCenter: true });
   const create = (initialCreationBrief: string) => onSelect("video_studio", { projectCenter: true, initialCreationBrief });
@@ -109,24 +95,6 @@ export function WorkspaceLauncher({ bridge, onSelect }: Props): JSX.Element {
         <section aria-label="最近作品">
           <header><h2>最近作品</h2><button type="button" onClick={openCenter}>全部项目 <ChevronRight size={16} aria-hidden="true" /></button></header>
           <RecentProjects bridge={bridge} onSelect={onSelect} />
-        </section>
-        <section>
-          <h2><a href="#creative-tools">示例镜头</a></h2>
-          <div className="launch-reel">
-            <div className="launch-art"><img src={shot.src} alt="" /></div>
-            <div className="launch-sequence">
-              <div className="launch-caption"><span>SHOT 0{selected + 1}</span>{shot.title}<small>{shot.scale}</small></div>
-              <div className="launch-strip" role="radiogroup" aria-label="示例镜头">
-                {shots.map(({ src, title }, index) => (
-                  <label key={src} className="launch-shot">
-                    <input id={selected === index ? "creative-tools" : undefined} type="radio" name="launch-shot"
-                      checked={selected === index} onChange={() => setSelected(index)} aria-label={`镜头 0${index + 1}：${title}`} />
-                    <img src={src} alt="" />
-                  </label>
-                ))}
-              </div>
-            </div>
-          </div>
         </section>
       </div>
     </main>

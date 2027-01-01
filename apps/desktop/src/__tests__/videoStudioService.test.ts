@@ -95,6 +95,7 @@ describe("video studio desktop service", () => {
     for (const [id,templateId,baseUrl] of [["a","openai-gpt","https://api.openai.com/v1"],["b","openai-text","https://relay.example/v1"]]) {
       await service.saveProviderConnection({id,templateId,name:id,baseUrl,apiKey:"dummy-"+id,discoveryMode:"manual",
         manifest:findMediaProviderTemplate(templateId)!.createManifest(),manualModelIds:["gpt-demo"]});
+      await service.setModelCapabilityStatus(id, 'gpt-demo', 'chat.completions', 'confirmed');
     }
     const catalog=await service.getGptAgentConnections();
     expect(catalog.map(c=>[c.provider,c.api])).toEqual([["studio-api-a","openai-responses"],["studio-api-b","openai-completions"]]);
@@ -112,6 +113,8 @@ describe("video studio desktop service", () => {
     await service.saveProviderConnection({id:"local",name:preset.label,templateId:preset.id,baseUrl:preset.baseUrl,
       allowPrivateNetwork:true,agentProtocol:preset.agentProtocol,discoveryMode:"remote",manifest:preset.createManifest()});
     expect(await service.discoverModels("local")).toHaveLength(2);
+    expect(await service.getGptAgentConnections()).toEqual([]);
+    await service.setModelCapabilityStatus('local', 'local-chat', 'chat.completions', 'confirmed');
     expect(await service.getGptAgentConnections("studio-api-local")).toMatchObject([{models:["local-chat"],api:"openai-completions",modelMetadata:{'local-chat':{input:['text','image'],reasoning:true,contextWindow:200000,maxTokens:4096}}}]);
     expect(new Headers(fixture.mock.calls[0][1]?.headers).has("authorization")).toBe(false);
   });
@@ -126,6 +129,7 @@ describe("video studio desktop service", () => {
     expect(endpoint).toBe("https://api.anthropic.com/v1/models");
     expect(new Headers(init?.headers).get("x-api-key")).toBe("test-credential");
     expect(new Headers(init?.headers).has("authorization")).toBe(false);
+    await service.setModelCapabilityStatus('claude', 'claude-test', 'chat.completions', 'confirmed');
     expect(await service.getGptAgentConnections()).toMatchObject([{models:["claude-test"],api:"anthropic-messages"}]);
   });
   it("persists provider template identity with the local account configuration", async () => {
@@ -379,7 +383,7 @@ describe("video studio desktop service", () => {
       name: "Relay",
       baseUrl: "https://relay.example/v1",
       apiKey: "test-chat-key",
-      manifest: createOpenAiCompatibleProviderManifest()
+      manifest: findMediaProviderTemplate('deepseek-text')!.createManifest()
     });
     await service.discoverModels("relay");
     await service.setModelCapabilityStatus("relay", "chat-flex", "chat.completions", "confirmed");

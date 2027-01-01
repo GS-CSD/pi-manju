@@ -35,11 +35,18 @@ import {
 } from "@jarvis/runtime/videoStudio/providerHub";
 import type { SecretStore } from "./videoStudioSecrets";
 
+export type ProviderCatalogRefresh = {
+  state: "success" | "empty" | "error";
+  attemptedAt: string;
+  lastSuccessAt?: string;
+};
+
 export type VideoStudioProviderCatalog = {
   version: 1;
   connections: ProviderConnectionProfile[];
   manifests: ProviderManifest[];
   models: DiscoveredModel[];
+  refresh?: Record<string, ProviderCatalogRefresh>;
 };
 
 export type LegacyVideoStudioProviderCatalog = Omit<VideoStudioProviderCatalog, "connections"> & {
@@ -80,6 +87,7 @@ export type ProviderCredentialMetadata = {
 export type ProviderConnectionSummary = Omit<ProviderConnectionProfile, "credentials"> & {
   credentials: ProviderCredentialMetadata[];
   credentialType?: "access-key";
+  catalogRefresh?: ProviderCatalogRefresh;
 };
 
 export type AddProviderCredentialInput = {
@@ -131,6 +139,7 @@ export type VideoStudioService = {
   resolveModelRoute(input: ResolveModelRouteInput): Promise<ResolvedModelRoute>;
   getGptAgentConnections(selectedProvider?: string): Promise<StudioGptConnection[]>;
   getDeepSeekApiKey(): Promise<string | undefined>;
+  getDeepSeekConnection(): Promise<{apiKey: string; models: string[]} | undefined>;
   deleteProviderConnection(connectionId: string): Promise<void>;
   probeProvider(connectionId: string): Promise<ProviderProbe>;
   discoverModels(connectionId: string): Promise<DiscoveredModel[]>;
@@ -234,6 +243,19 @@ function normalizeDiscoveredModel(value: unknown): DiscoveredModel {
   };
 }
 
+function normalizeRefresh(value: unknown): Record<string, ProviderCatalogRefresh> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('Provider refresh cache is malformed.');
+  return Object.fromEntries(Object.entries(value).map(([id, raw]) => {
+    const entry = raw as ProviderCatalogRefresh;
+    if (!SAFE_MODEL_ID.test(id) || !entry || !['success','empty','error'].includes(entry.state) ||
+        typeof entry.attemptedAt !== 'string' || Number.isNaN(Date.parse(entry.attemptedAt)) ||
+        (entry.lastSuccessAt !== undefined && (typeof entry.lastSuccessAt !== 'string' || Number.isNaN(Date.parse(entry.lastSuccessAt))))) {
+      throw Error('Provider refresh cache is malformed.');
+    }
+    return [id, {state: entry.state, attemptedAt: entry.attemptedAt, ...(entry.lastSuccessAt ? {lastSuccessAt: entry.lastSuccessAt} : {})}];
+  }));
+}
+
 function normalizeCatalog(value: unknown): VideoStudioProviderCatalog {
   if (!value || typeof value !== "object") throw new Error("Video Studio provider catalog is malformed.");
   const source = value as Partial<VideoStudioProviderCatalog>;
@@ -245,7 +267,8 @@ function normalizeCatalog(value: unknown): VideoStudioProviderCatalog {
     version: 1,
     connections: source.connections.map(parseProviderConnectionProfile),
     manifests: source.manifests.map(parseProviderManifest),
-    models: source.models.map(normalizeDiscoveredModel)
+    models: source.models.map(normalizeDiscoveredModel),
+    ...(source.refresh ? {refresh: normalizeRefresh(source.refresh)} : {})
   };
 }
 
@@ -357,17 +380,26 @@ function routeHealth(profile: ProviderConnectionProfile): ModelRouteCatalogEntry
   return "blocked";
 }
 
+function invalidateRemoteCatalog(catalog: VideoStudioProviderCatalog, profile: ProviderConnectionProfile): void {
+  if (profile.discoveryMode !== 'remote') return;
+  catalog.models = catalog.models.filter(model => model.connectionId !== profile.id);
+  if (catalog.refresh) delete catalog.refresh[profile.id];
+}
+
 function routeCatalog(catalog: VideoStudioProviderCatalog): ModelRouteCatalogEntry[] {
   return catalog.models.flatMap(model => {
     const profile = catalog.connections.find(item => item.id === model.connectionId);
-    if (!profile) return [];
+    const manifest = catalog.manifests.find(item => item.id === profile?.manifestId);
+    if (!profile || manifest?.status !== 'approved') return [];
     return [{
       connectionId: model.connectionId,
       modelId: model.remoteId,
       displayName: model.displayName,
-      capabilities: structuredClone(model.capabilities),
+      capabilities: structuredClone(model.capabilities.filter(capability => capability.operationId &&
+        manifest.operations[capability.operationId]?.method === 'POST' && manifest.operations[capability.operationId]?.capability === capability.id)),
       credentialAliases: profile.credentials
         .filter(item => item.enabled && item.health.status !== "blocked")
+        .slice(0, profile.discoveryMode === 'remote' ? 1 : undefined)
         .map(item => item.alias),
       health: routeHealth(profile)
     }];
@@ -429,7 +461,7 @@ export function createVideoStudioService(
       const catalog = await dependencies.providerStore.load();
       const summaries = await Promise.all(catalog.connections.map(async profile => {
         const manifest = catalog.manifests.find(item => item.id === profile.manifestId);
-        const summary = summarizeProvider(profile, manifest);
+        const summary = {...summarizeProvider(profile, manifest), ...(catalog.refresh?.[profile.id] ? {catalogRefresh: catalog.refresh[profile.id]} : {})};
         const credentials = await Promise.all(summary.credentials.map(async credential => {
           const stored = profile.credentials.find(item => item.alias === credential.alias);
           if (!stored) return credential;
@@ -507,13 +539,14 @@ export function createVideoStudioService(
           ...(input.templateId ?? existing?.templateId ? { templateId: input.templateId ?? existing?.templateId } : {}),
           ...(input.agentProtocol ?? existing?.agentProtocol ? {agentProtocol:input.agentProtocol ?? existing?.agentProtocol}:{}),
           manifestId: manifest.id,
-          approvedOrigins: input.approvedOrigins ?? [providerOrigin(input.baseUrl)],
-          allowPrivateNetwork: input.allowPrivateNetwork ?? false,
-          fixedHeaders: input.fixedHeaders ?? {},
-          fixedQuery: input.fixedQuery ?? {},
-          discoveryMode: liblib ? "manual" : input.discoveryMode ?? "remote",
+          approvedOrigins: input.approvedOrigins ?? (existing && providerOrigin(existing.baseUrl) === providerOrigin(input.baseUrl) ? existing.approvedOrigins : [providerOrigin(input.baseUrl)]),
+          allowPrivateNetwork: input.allowPrivateNetwork ?? existing?.allowPrivateNetwork ?? false,
+          fixedHeaders: input.fixedHeaders ?? existing?.fixedHeaders ?? {},
+          fixedQuery: input.fixedQuery ?? existing?.fixedQuery ?? {},
+          discoveryMode: liblib ? "manual" : input.discoveryMode ?? existing?.discoveryMode ?? "remote",
           credentials: existing?.credentials ?? []
         });
+        if (profile.discoveryMode === 'remote' && input.manualModelIds?.length) throw Error('手动补充型号前请切换为手动目录，远端目录不会混入预设或手填结果。');
         const previousModels = catalog.models.filter(model => model.connectionId === profile.id);
         // Only seed an empty catalog on its own built-in adapter. A key change never
         // replaces saved private endpoints, custom adapters or capability decisions.
@@ -527,13 +560,16 @@ export function createVideoStudioService(
         }
         const submissionOperations = Object.values(manifest.operations).filter(operation => operation.method === "POST");
         const sameApi = existing && existing.baseUrl === profile.baseUrl
+          && existing.agentProtocol === profile.agentProtocol
+          && JSON.stringify(existing.approvedOrigins) === JSON.stringify(profile.approvedOrigins)
+          && existing.allowPrivateNetwork === profile.allowPrivateNetwork
           && JSON.stringify(existing.fixedHeaders) === JSON.stringify(profile.fixedHeaders)
           && JSON.stringify(existing.fixedQuery) === JSON.stringify(profile.fixedQuery)
           && (upgradeKling || JSON.stringify(previousManifest) === JSON.stringify(manifest));
         const manualModels = [...new Set(modelIds.map(id => id.trim()))].map(remoteId => {
           const previous = sameApi ? previousModels.find(model => model.remoteId === remoteId) : undefined;
           if (previous) return previous;
-          const model = classifyModelCapabilities({ connectionId: profile.id, remoteId, displayName: remoteId, rawMetadata: {}, capabilities: [], discoveredAt: now() }, manifest);
+          const model = classifyModelCapabilities({ connectionId: profile.id, remoteId, displayName: remoteId, rawMetadata: {catalogSource: seed?.includes(remoteId) ? 'preset' : 'manual'}, capabilities: [], discoveredAt: now() }, manifest);
           const names = liblib ? LIBLIB_MODELS : jimeng ? JIMENG_MODELS : manifest.id==='kling' ? KLING_MODELS : manifest.id==='vidu' ? VIDU_MODELS : undefined;
           if (names && Object.hasOwn(names,remoteId)) {
             model.displayName=names[remoteId];
@@ -545,6 +581,10 @@ export function createVideoStudioService(
           }
           return model;
         });
+        const sharedManifest = catalog.manifests.find(item => item.id === manifest.id);
+        if (sharedManifest && !isDeepStrictEqual(sharedManifest, manifest) && catalog.connections.some(item => item.id !== profile.id && item.manifestId === manifest.id)) {
+          throw Error('该协议仍被其他连接使用，请为新协议使用独立 ID，避免改变其他账号的能力。');
+        }
         const primary = profile.credentials.find(item => item.alias === "primary");
         const previousSecret = hasNewApiKey && primary
           ? await dependencies.secrets.get(primary.secretRef)
@@ -570,8 +610,10 @@ export function createVideoStudioService(
         }
         catalog.connections = replaceById(catalog.connections, profile);
         catalog.manifests = replaceById(catalog.manifests, manifest);
-        const retainedModels = sameApi && !seed && input.manualModelIds === undefined && existing.discoveryMode === profile.discoveryMode
-          ? previousModels : manualModels;
+        const remoteIdentityChanged = profile.discoveryMode === 'remote' && (!sameApi || hasNewApiKey && previousSecret !== newSecretValue);
+        const retainedModels = !remoteIdentityChanged && sameApi && !seed && input.manualModelIds === undefined && existing.discoveryMode === profile.discoveryMode
+          ? previousModels : profile.discoveryMode === 'remote' ? [] : manualModels;
+        if ((remoteIdentityChanged || existing?.discoveryMode !== profile.discoveryMode) && catalog.refresh) delete catalog.refresh[profile.id];
         catalog.models = [...catalog.models.filter(model => model.connectionId !== profile.id), ...retainedModels];
         try {
           await dependencies.providerStore.save(catalog);
@@ -620,6 +662,7 @@ export function createVideoStudioService(
           }]
         });
         catalog.connections = replaceById(catalog.connections, profile);
+        invalidateRemoteCatalog(catalog, profile);
         try {
           await dependencies.providerStore.save(catalog);
         } catch (error) {
@@ -642,6 +685,7 @@ export function createVideoStudioService(
           credentials: existing.credentials.map(item => item.alias === alias ? { ...item, enabled } : item)
         });
         catalog.connections = replaceById(catalog.connections, profile);
+        if (existing.credentials.find(item => item.alias === alias)?.enabled !== enabled) invalidateRemoteCatalog(catalog, profile);
         await dependencies.providerStore.save(catalog);
         return summarizeProvider(profile, catalog.manifests.find(item => item.id === profile.manifestId));
       });
@@ -660,6 +704,7 @@ export function createVideoStudioService(
           credentials: existing.credentials.filter(item => item.alias !== alias)
         });
         catalog.connections = replaceById(catalog.connections, profile);
+        invalidateRemoteCatalog(catalog, profile);
         try {
           await dependencies.providerStore.save(catalog);
         } catch (error) {
@@ -675,7 +720,9 @@ export function createVideoStudioService(
     setModelCapabilityStatus(connectionId, modelId, capabilityId, status) {
       return enqueue(async () => {
         const catalog = await dependencies.providerStore.load();
-        requireProvider(catalog, connectionId);
+        const profile = requireProvider(catalog, connectionId);
+        const manifest = catalog.manifests.find(item => item.id === profile.manifestId);
+        if (manifest?.status !== 'approved') throw Error('Model capability changes require an approved provider manifest.');
         const index = catalog.models.findIndex(item =>
           item.connectionId === connectionId && item.remoteId === modelId
         );
@@ -683,6 +730,13 @@ export function createVideoStudioService(
         const model = applyManualCapabilityOverrides(catalog.models[index], {
           [capabilityId]: status === "confirmed"
         });
+        const capability = model.capabilities.find(item => item.id === capabilityId)!;
+        const operation = Object.values(manifest.operations).filter(op => op.method === 'POST' && op.capability === capabilityId);
+        if (!capability.operationId && operation.length === 1) capability.operationId = operation[0].id;
+        const selectedOperation = capability.operationId ? manifest.operations[capability.operationId] : undefined;
+        if (status === 'confirmed' && (!selectedOperation || selectedOperation.method !== 'POST' || selectedOperation.capability !== capabilityId)) {
+          throw Error('当前协议没有唯一合法的能力操作，不能确认执行；请先配置并批准对应协议。');
+        }
         catalog.models[index] = normalizeDiscoveredModel(model);
         await dependencies.providerStore.save(catalog);
         return structuredClone(catalog.models[index]);
@@ -707,9 +761,12 @@ export function createVideoStudioService(
         if (Object.keys(profile.fixedHeaders).length || Object.keys(profile.fixedQuery).length) continue;
         const credential = profile.credentials.find(c => c.enabled && c.health.status !== "blocked");
         if (!credential && (!local || profile.credentials.length)) continue;
-        const models = catalog.models.filter(m => m.connectionId === profile.id && m.rawMetadata.chatSelectable !== false && (m.capabilities.length === 0 || m.capabilities.some(c =>
-          (c.id === "chat.completions" || c.id === "responses") && c.status !== "rejected"
-        ))).map(m => m.remoteId);
+        const manifest = catalog.manifests.find(item => item.id === profile.manifestId);
+        if (manifest?.status !== 'approved') continue;
+        const models = catalog.models.filter(m => m.connectionId === profile.id && m.rawMetadata.chatSelectable !== false && m.capabilities.some(c =>
+          (c.id === "chat.completions" || c.id === "responses") && (c.status === "confirmed" || c.status === undefined && c.verified) &&
+          c.operationId && manifest.operations[c.operationId]?.method === 'POST' && manifest.operations[c.operationId]?.capability === c.id
+        )).map(m => m.remoteId);
         if (!models.length) continue;
         const provider = "studio-api-" + profile.id;
         const apiKey = selectedProvider === provider && credential ? await dependencies.secrets.get(credential.secretRef) : undefined;
@@ -730,6 +787,25 @@ export function createVideoStudioService(
           api: profile.agentProtocol ?? (templateId === "openai-gpt" ? "openai-responses" : "openai-completions"), ...(apiKey ? {apiKey} : {}) });
       }
       return result;
+    },
+
+    async getDeepSeekConnection() {
+      const catalog = await dependencies.providerStore.load();
+      for (const profile of catalog.connections) {
+        if (profile.templateId !== 'deepseek-text' || profile.baseUrl !== 'https://api.deepseek.com' ||
+            !profile.approvedOrigins.includes('https://api.deepseek.com') ||
+            Object.keys(profile.fixedHeaders).length || Object.keys(profile.fixedQuery).length) continue;
+        const manifest = catalog.manifests.find(item => item.id === profile.manifestId);
+        if (manifest?.status !== 'approved') continue;
+        const models = catalog.models.filter(model => model.connectionId === profile.id && model.capabilities.some(capability =>
+          capability.id === 'chat.completions' && (capability.status === 'confirmed' || capability.status === undefined && capability.verified) &&
+          capability.operationId && manifest.operations[capability.operationId]?.method === 'POST' && manifest.operations[capability.operationId]?.capability === capability.id)).map(model => model.remoteId);
+        if (!models.length) continue;
+        const credential = profile.credentials.find(item => item.enabled && item.health.status !== 'blocked');
+        const apiKey = credential ? await dependencies.secrets.get(credential.secretRef) : undefined;
+        if (apiKey?.trim()) return {apiKey: apiKey.trim(), models};
+      }
+      return undefined;
     },
 
     async getDeepSeekApiKey() {
@@ -792,6 +868,7 @@ export function createVideoStudioService(
         }
         catalog.connections = catalog.connections.filter(item => item.id !== connectionId);
         catalog.models = catalog.models.filter(item => item.connectionId !== connectionId);
+        if (catalog.refresh) delete catalog.refresh[connectionId];
         try {
           await dependencies.providerStore.save(catalog);
         } catch (error) {
@@ -812,17 +889,35 @@ export function createVideoStudioService(
         const connection = providerConnectionForExecution(profile);
         const manifest = catalog.manifests.find(item => item.id === profile.manifestId);
         if (!manifest) throw new Error(`Video Studio provider manifest ${profile.manifestId} was not found.`);
-        if(profile.manifestId==='liblibai')return structuredClone(catalog.models.filter(m=>m.connectionId===profile.id));
-        const models = await readModels(profile, connection, manifest);
-        if (!models.length) throw Error('平台未返回模型，已保留原目录。请检查账号权限后重新读取。');
+        if (profile.discoveryMode !== 'remote') throw Error('此渠道使用手动/预设目录，不支持远端刷新。');
+        let models: DiscoveredModel[];
+        const attemptedAt = now();
+        try {
+          if (profile.credentials.length && !connection.secretRef) throw Error('Provider discovery has no enabled credential.');
+          models = await readModels(profile, connection, manifest);
+        } catch (error) {
+          catalog.refresh = {...catalog.refresh, [connectionId]: {state: 'error', attemptedAt,
+            ...(catalog.refresh?.[connectionId]?.lastSuccessAt ? {lastSuccessAt: catalog.refresh[connectionId].lastSuccessAt} : {})}};
+          await dependencies.providerStore.save(catalog);
+          throw error;
+        }
+        if (!models.length) {
+          catalog.refresh = {...catalog.refresh, [connectionId]: {state: 'empty', attemptedAt,
+            ...(catalog.refresh?.[connectionId]?.lastSuccessAt ? {lastSuccessAt: catalog.refresh[connectionId].lastSuccessAt} : {})}};
+          await dependencies.providerStore.save(catalog);
+          throw Error('平台未返回模型，已保留原目录。请检查账号权限后重新读取。');
+        }
+        catalog.refresh = {...catalog.refresh, [connectionId]: {state: 'success', attemptedAt, lastSuccessAt: attemptedAt}};
         const previous = new Map(catalog.models.filter(m => m.connectionId === connectionId).map(m => [m.remoteId, m]));
         for (const model of models) {
           const stored = previous.get(model.remoteId);
+          model.rawMetadata.catalogSource = 'remote';
           if (!stored) continue;
           // Discovery is not an approval. Carry user decisions only across identical operations.
-          model.capabilities = model.capabilities.map(cap => stored.capabilities.find(old =>
-            old.id === cap.id && old.operationId === cap.operationId && old.source === 'manual' &&
-            (old.status === 'confirmed' || old.status === 'rejected')) ?? cap);
+          const manual = stored.capabilities.filter(old => old.source === 'manual' &&
+            (old.status === 'confirmed' || old.status === 'rejected') && old.operationId &&
+            manifest.operations[old.operationId]?.capability === old.id);
+          model.capabilities = [...model.capabilities.filter(cap => !manual.some(old => old.id === cap.id)), ...manual];
         }
         catalog.models = [
           ...catalog.models.filter(model => model.connectionId !== profile.id),

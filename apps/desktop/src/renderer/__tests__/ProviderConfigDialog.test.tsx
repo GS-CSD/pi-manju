@@ -463,7 +463,7 @@ it('offers CLI browser login in model providers without API credentials or a dup
   const changed=vi.fn();
   render(<ProviderConfigDialog {...fixture([])} storageBridge={{libtvAccount} as unknown as import('../../videoStudioBridge').VideoStudioBridge} onCatalogChanged={changed}/>);
   fireEvent.click(screen.getByRole('button',{name:/LibTV CLI 登录/}));
-  await screen.findByText('等待登录');
+  await screen.findByText('已安装 · 等待登录');
   expect(screen.queryByLabelText('连接 API Key')).toBeNull();
   fireEvent.click(screen.getByRole('button',{name:'浏览器登录'}));
   expect(await screen.findByText(/已登录 · 27 个图片模型 · 43 个视频模型/)).toBeVisible();

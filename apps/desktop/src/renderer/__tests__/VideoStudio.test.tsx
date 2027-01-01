@@ -971,6 +971,10 @@ describe("AI Video Studio", () => {
 
     fireEvent.change(within(dialog).getByLabelText("凭证别名"), { target: { value: "image-backup" } });
     fireEvent.change(within(dialog).getByLabelText("新 API Key"), { target: { value: "test-image-key" } });
+    vi.mocked(bridge.addProviderCredential).mockImplementationOnce(async () => {
+      vi.mocked(bridge.listModels).mockResolvedValue([]);
+      return provider;
+    });
     fireEvent.click(within(dialog).getByRole("button", { name: "添加凭证" }));
     await waitFor(() => expect(bridge.addProviderCredential).toHaveBeenCalledWith({
       connectionId: "relay",
@@ -978,7 +982,16 @@ describe("AI Video Studio", () => {
       apiKey: "test-image-key"
     }));
 
-    fireEvent.click(within(dialog).getByRole("button", { name: "确认能力 gpt-image-2 image.generate" }));
+    // A changed credential pool invalidates the old account's candidates.
+    await waitFor(() => expect(within(dialog).queryByRole('button', {name: '确认能力 gpt-image-2 image.generate'})).toBeNull());
+    expect(bridge.setModelCapabilityStatus).not.toHaveBeenCalled();
+    const fresh = (await bridge.discoverModels('relay'));
+    vi.mocked(bridge.discoverModels).mockClear();
+    vi.mocked(bridge.listModels).mockResolvedValue(fresh);
+    fireEvent.click(within(dialog).getByRole('button', {name: '读取模型'}));
+    await waitFor(() => expect(bridge.discoverModels).toHaveBeenCalledWith('relay'));
+    fireEvent.click(await within(dialog).findByRole('button', {name: '配置模型 gpt-image-2'}));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "确认能力 gpt-image-2 image.generate" }));
     await waitFor(() => expect(bridge.setModelCapabilityStatus).toHaveBeenCalledWith({
       connectionId: "relay",
       modelId: "gpt-image-2",

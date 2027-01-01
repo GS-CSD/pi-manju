@@ -1,23 +1,25 @@
 import {execFile} from 'node:child_process';
 import {createHash} from 'node:crypto';
-import {mkdir} from 'node:fs/promises';
+import {access,mkdir} from 'node:fs/promises';
 import {homedir} from 'node:os';
 import path from 'node:path';
 import {z} from 'zod';
 import {LIBTV_CLI,LIBTV_PREFIX,LibTVError,seedanceReferenceLimit,PROVIDER_PROFILE_SCHEMA_VERSION,libtvManifest,
   type LibTVKind,type LibTVSpec,type LibTVStatus,type ProviderConnectionProfile,type DiscoveredModel} from '@jarvis/runtime/videoStudio/browser';
+import {managedLibTVPath} from './install';
 import type {VideoStudioProviderStore,VideoStudioService} from '../videoStudioService';
 
 export type Invoke=(args:string[],cwd:string)=>Promise<string>;
 export class CliExit extends Error {
   constructor(readonly watermarkMismatch=false,readonly terminalFailure=false){super('LibTV CLI failed');}
 }
-export const invoke:Invoke=(args,cwd)=>new Promise((resolve,reject)=>{
-  const file=process.env.JARVIS_LIBTV_EXECUTABLE||path.join(homedir(),'.libtv',process.platform==='win32'?'libtv.exe':'libtv');
+export const invoke:Invoke=(args,cwd)=>invokeFile(process.env.JARVIS_LIBTV_EXECUTABLE||path.join(homedir(),'.libtv',process.platform==='win32'?'libtv.exe':'libtv'),args,cwd);
+export function invokeFile(file:string,args:string[],cwd:string,isolatedHome=false):Promise<string>{return new Promise((resolve,reject)=>{
   if(!path.isAbsolute(file))return reject(new CliExit());
   const env:NodeJS.ProcessEnv={};
   for(const name of ['HOME','USERPROFILE','TMPDIR','TEMP','TMP','PATH','SystemRoot','APPDATA','LOCALAPPDATA','LANG'])
     if(process.env[name])env[name]=process.env[name];
+  if(isolatedHome)Object.assign(env,{HOME:cwd,USERPROFILE:cwd,APPDATA:cwd,LOCALAPPDATA:cwd});
   const child=execFile(file,args,{cwd,env,windowsHide:true,shell:false,encoding:'utf8',maxBuffer:8*1024*1024,
     // node --run owns its synchronous wait and must finish its remote writeback.
     timeout:args.includes('--run')?0:args[0]==='login'?300000:args[0]==='download'?180000:30000
@@ -28,7 +30,7 @@ export const invoke:Invoke=(args,cwd)=>new Promise((resolve,reject)=>{
     reject(new CliExit(/watermark|水印/i.test(stderr)&&/false/.test(stderr),terminal));
   });
   child.stdin?.end();
-});
+});}
 export function json(out:string){
   try{return JSON.parse(out.trim());}catch{throw new CliExit();}
 }
@@ -39,12 +41,29 @@ const values=(field:any):string[]=>Array.isArray(field?.enum)?field.enum.map((v:
 type Entry={key:string;name:string;kind:LibTVKind;remoteId:string};
 type Snapshot={status:LibTVStatus;rows:Entry[]};
 
-export function createLibTVClient(directory:string,call:Invoke=invoke){
+export function createLibTVClient(directory:string,override?:Invoke){
   const root=path.join(directory,'libtv-cli');
+  // One resolver for status, login, catalog and all generation commands. Explicit host override wins.
+  const call:Invoke=override??(async(args,cwd)=>{
+    if(!process.env.JARVIS_LIBTV_EXECUTABLE){
+      const managed=managedLibTVPath(directory);
+      try{await access(managed);return await invokeFile(managed,args,cwd);}catch(error){
+        if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;
+      }
+    }
+    return invoke(args,cwd);
+  });
   let cache:Promise<Snapshot>|undefined,expires=0,login:Promise<LibTVStatus>|undefined;
   async function account(){
     await mkdir(root,{recursive:true,mode:0o700});
-    const data=json(await call(['status'],root)),auth=data.auth;
+    let data:any;
+    try{data=json(await call(['status'],root));}
+    catch{
+      const version=(await call(['--version'],root)).trim();
+      if(!/^\d+\.\d+\.\d+$/.test(version))throw new CliExit();
+      return {installed:true,loggedIn:false,version,images:0,videos:0,error:'CLI 已安装，但账号状态不可用。请按官方说明升级到支持 status 命令的版本后重新检测。'};
+    }
+    const auth=data.auth;
     if(!auth?.loggedIn)return {installed:true,loggedIn:false,version:data.cliVersion,images:0,videos:0};
     if(!auth.userUuid || !auth.activeAccountId || data.apiHost!=='https://api.liblib.tv')throw new CliExit();
     const hash=createHash('sha256').update(JSON.stringify([auth.userUuid,auth.activeAccountId,auth.activeTeamId??0])).digest('hex');
@@ -76,7 +95,7 @@ export function createLibTVClient(directory:string,call:Invoke=invoke){
     if(action!=='login')return (await snapshot(action==='refresh')).status;
     return login??=(async()=>{
       const status=(await snapshot(true)).status;
-      if(!status.installed)return status;
+      if(!status.installed || (!status.loggedIn&&status.error))return status;
       try{await call(['login','web','--open'],root);}
       catch{return {...status,error:'登录未完成，请检查本机浏览器。'};}
       return (await snapshot(true)).status;
